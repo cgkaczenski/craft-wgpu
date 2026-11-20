@@ -107,8 +107,9 @@ namespace
 		glm::vec4 shellColour;       // rgb linear, w 1 for the layer view
 		glm::vec4 shellShade;        // x the occlusion's attenuation, y its bias, z the push's strength
 		glm::vec4 ripples[64];       // the rings on the water, two each (Lighting's ripples); animation.w how many
+		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all
 	};
-	static_assert(sizeof(Uniforms) == 1856, "uniform layout must match world.wgsl");
+	static_assert(sizeof(Uniforms) == 1872, "uniform layout must match world.wgsl");
 
 	// The PSX look's lines down the screen: the PlayStation's usual 240.
 	constexpr float psxLines = 240.f;
@@ -851,6 +852,8 @@ namespace
 		// The share of the bush's cards kept in the far band
 		// (setGrassBushKeepFar, bushCardsForBand).
 		float bushKeepFar = grassDetailKeepFar[1];
+		// The far grass cards' fade (setGrassFarCards), in blocks.
+		glm::vec2 grassFar = glm::vec2(0.f);
 		// The grass's counts (grassCounts): this frame's draws, on the CPU,
 		// and its fragments, counted on the GPU by a pass of its own
 		// (fs_*Count: an atomic per fragment the cut leaves, and another
@@ -6019,6 +6022,16 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	const int rippleCount = glm::clamp(lighting.rippleCount, 0, 32);
 	uniforms.animation = glm::vec4(lighting.animationTime, lighting.waterMove, lighting.waveTime, (float)rippleCount);
 	for (int i = 0; i < 64; i++) { uniforms.ripples[i] = i < rippleCount * 2 ? lighting.ripples[i] : glm::vec4(0.f); }
+	// OURCRAFT_GRASS_FAR=start,end overrides the far cards' fade, for test
+	// runs (0,0 keeps them all; 0,0.001 draws none).
+	static const glm::vec2 farFromEnvironment = []()
+	{
+		glm::vec2 v(-1.f);
+		if (const char *env = std::getenv("OURCRAFT_GRASS_FAR")) { std::sscanf(env, "%f,%f", &v.x, &v.y); }
+		return v;
+	}();
+	if (farFromEnvironment.x >= 0.f) { w.grassFar = farFromEnvironment; }
+	uniforms.grassFar = glm::vec4(w.grassFar, 0.f, 0.f);
 	// The weather's fog, and the PSX look on a grid of psxLines
 	// lines, as wide as the screen's aspect makes it. Indoors the grid goes
 	// to three times as fine, the textures stop warping halfway in, and the
@@ -7288,6 +7301,7 @@ void setGrassOwnPass(bool on) { w.grassOwnPass = on; }
 
 void setGrassNearBush(bool on) { w.bushWanted = on; }
 void setGrassBushKeepFar(float share) { w.bushKeepFar = glm::clamp(share, 0.f, 1.f); }
+void setGrassFarCards(float fadeStart, float gone) { w.grassFar = glm::vec2(std::max(fadeStart, 0.f), std::max(gone, 0.f)); }
 
 GrassCounts grassCounts()
 {

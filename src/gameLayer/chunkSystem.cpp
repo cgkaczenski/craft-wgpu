@@ -131,9 +131,8 @@ static glm::ivec2 minPosGlobal;
 static glm::ivec3 playerBlockPositionGlobal;
 static Renderer *mainRenderer;
 
-int determineLodLevel(glm::ivec2 playerChunkPosition, glm::ivec2 chunkPosition)
+int lodFullDetailChunks()
 {
-
 	// OURCRAFT_LOD_STRENGTH=0..5 overrides the setting, for test runs.
 	static const int lodFromEnvironment = []()
 	{
@@ -142,16 +141,22 @@ int determineLodLevel(glm::ivec2 playerChunkPosition, glm::ivec2 chunkPosition)
 	}();
 	auto lodStrength = lodFromEnvironment >= 0 ? lodFromEnvironment : getShadingSettings().lodStrength;
 	auto viewDist = getShadingSettings().viewDistance;
-	if (lodStrength == 0) { return 0; }
-
-	glm::vec2 diff = playerChunkPosition - chunkPosition;
-	float distSquared = glm::dot(diff, diff);
+	if (lodStrength == 0) { return -1; }
 
 	float distPercent[6] = {0, 0.8f, 0.7f, 0.6f, 0.5f, 0.5f};
 	int distMax[6] = {99, 30, 24, 16, 12, 8};
 
 	int firstLod = distPercent[lodStrength] * viewDist;
-	firstLod = std::min(firstLod, (int)distMax[lodStrength]);
+	return std::min(firstLod, (int)distMax[lodStrength]);
+}
+
+int determineLodLevel(glm::ivec2 playerChunkPosition, glm::ivec2 chunkPosition)
+{
+	const int firstLod = lodFullDetailChunks();
+	if (firstLod < 0) { return 0; }
+
+	glm::vec2 diff = playerChunkPosition - chunkPosition;
+	float distSquared = glm::dot(diff, diff);
 
 	if (distSquared > firstLod * firstLod)
 	{

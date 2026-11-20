@@ -205,6 +205,12 @@ namespace wgpuWorld
 	// medium, high, ultra. Medium's 32 of 128 cards hold 47% of the bush's
 	// area and looked the same as all of them in still shots.
 	constexpr float grassDetailKeepFar[4] = {0.15f, 0.25f, 0.5f, 1.f};
+	// The far grass cards end here, in blocks, by the Grass detail setting
+	// (0: no end of their own), and in any case a chunk before half-detail
+	// chunks begin, where they used to vanish at once. They fade out over
+	// the last grassFarFadeShare of that.
+	constexpr float grassDetailFarCards[4] = {64.f, 128.f, 256.f, 0.f};
+	constexpr float grassFarFadeShare = 0.3f;
 	struct GrassGroup
 	{
 		uint32_t firstCell = 0, cells = 0;
@@ -512,6 +518,11 @@ namespace wgpuWorld
 	// every card everywhere; the Grass detail setting's, or
 	// OURCRAFT_GRASS_BUSH_KEEP at the start).
 	void setGrassBushKeepFar(float share);
+	// The far grass cards (the chunks' tall-grass faces) fade out from
+	// `fadeStart` to `gone` blocks from the camera, a texel at a time, and
+	// are not drawn past it, in the shadow maps too. `gone` 0 keeps them
+	// all (OURCRAFT_GRASS_FAR=start,end overrides it).
+	void setGrassFarCards(float fadeStart, float gone);
 
 	// What the grass drew in the last frame: the cells in view (tufts and
 	// bare tops), the instances and triangles the vertex stage makes

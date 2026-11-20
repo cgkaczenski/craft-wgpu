@@ -159,3 +159,8 @@ struct ChunkSystem
 };
 
 bool isChunkInRadius(glm::ivec2 playerPos, glm::ivec2 chunkPos, int squareSize);
+
+// How far chunks stay at full detail, in chunks from the player's chunk
+// (the LOD strength setting, or OURCRAFT_LOD_STRENGTH): beyond it they are
+// baked at half detail. -1 when every chunk is full detail.
+int lodFullDetailChunks();

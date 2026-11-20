@@ -1220,8 +1220,31 @@ high 1.90, 411k; ultra 2.75, 589k. Low buys little over medium: by then the
 near bands, drawn whole, are most of the cost. `OURCRAFT_GRASS_BUSH_KEEP`
 still overrides it, and bug snapshots record it. The hand-off distance stays
 fixed: `bladeSpriteShare` is shared with the far cards and the blades, and
-moving it belongs with them. Next: the far cards themselves, which are drawn by every chunk at
-full detail out to where half-detail chunks begin and vanish there at once.
+moving it belongs with them.
+
+**The far cards fade out (2026-11-19).** The chunks' tall-grass faces were
+drawn by every full-detail chunk, out to where half-detail chunks begin (30
+chunks, 480 blocks, at LOD strength 1 and view distance 50), and vanished
+there at once. Now they fade a texel at a time into the ground's grass tint
+over the last 30% of their distance and are collapsed past it, in every
+shadow cascade too (`u.grassFar`, `faceVertex`). The distance is the Grass
+detail setting's (64, 128, 256 blocks, none at ultra:
+`grassDetailFarCards`), never short of 1.4 times the blades' reach, and in
+any case a chunk and a half before half-detail chunks (`lodFullDetailChunks`
+in `chunkSystem.cpp`). `OURCRAFT_GRASS_FAR=start,end` overrides it (0,0 the
+old way).
+
+Measured on `debug-grass` with "Cards 48" at 1920×1080, medium, two runs
+each, every card against the fade: at LOD strength 1, eye level opaque
+5.95 to 3.50 ms and the frame 13.6 to 11.3; horizon opaque 8.7 to 5.1, the
+far cascade 3.45 to 2.77, the frame 16.0 to 12.6. At LOD strength 5 (half
+detail from 8 chunks; the cards already ended near 128 blocks) opaque 1.18
+to 1.11 at eye level, 1.20 to 1.08 at the horizon. Full-size horizon shots
+differ only in the last rows before the horizon, cards a few pixels tall
+giving way to the tinted ground. Collapsed cards still cost their vertex
+work (the faces are in the chunk meshes); leaving them out of far chunks'
+meshes would need those chunks rebaked as the player walks. Seen and not
+looked into: a bluish patch at the horizon at LOD 5, there before and after.
 
 #### Not taking
 

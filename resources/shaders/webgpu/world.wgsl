@@ -121,6 +121,10 @@ struct Uniforms {
     // its strength, y its life in seconds, z its first radius in blocks, w 1
     // for a splash.
     ripples: array<vec4f, 64>,
+    // The far grass cards (chunkFaces.wgsl's faceVertex): x where they start
+    // fading, y where they are gone, in blocks from the camera; y 0 keeps
+    // them all (wgpuWorld's setGrassFarCards).
+    grassFar: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 

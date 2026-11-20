@@ -2798,8 +2798,22 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 				glm::clamp(grassClumps, 0.f, 1.f), shells.count >= 2, grassCellsSeen, grassGroups);
 		}
 		wgpuWorld::setGrassCells(grassCellsSeen, grassGroups);
-		wgpuWorld::setGrassBushKeepFar(
-			wgpuWorld::grassDetailKeepFar[glm::clamp(getShadingSettings().grassDetail, 0, 3)]);
+		const int detail = glm::clamp(getShadingSettings().grassDetail, 0, 3);
+		wgpuWorld::setGrassBushKeepFar(wgpuWorld::grassDetailKeepFar[detail]);
+		// The far cards end at the Grass detail setting's distance, past
+		// the near bush's hand-off, and in any case before half-detail
+		// chunks, which have no grass: a chunk is half detail when its
+		// chunk-grid distance passes lodFullDetailChunks, so its nearest
+		// block can be about a chunk and a half nearer than that.
+		{
+			constexpr float none = 1e9f;
+			float gone = wgpuWorld::grassDetailFarCards[detail] > 0.f ? wgpuWorld::grassDetailFarCards[detail] : none;
+			if (blades) { gone = std::max(gone, grassRadius * 1.4f); }
+			const int fullChunks = lodFullDetailChunks();
+			if (fullChunks >= 0) { gone = std::min(gone, std::max((fullChunks - 1.5f) * CHUNK_SIZE, 8.f)); }
+			if (gone >= none) { wgpuWorld::setGrassFarCards(0.f, 0.f); }
+			else { wgpuWorld::setGrassFarCards(gone * (1.f - wgpuWorld::grassFarFadeShare), gone); }
+		}
 		lighting.grassRadius = blades ? grassRadius : 0.f;
 		lighting.grassDensity = grassDensity;
 		lighting.grassClumps = grassClumps;

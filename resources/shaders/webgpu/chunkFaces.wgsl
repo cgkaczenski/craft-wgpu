@@ -617,6 +617,15 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         dissolve = 1.0 - spriteShare;
         if (dissolve >= 1.0) { shape = vec3f(0.0, -0.5, 0.0); }
     }
+    // Far out the cards fade the same way, a texel at a time, into the
+    // ground's grass tint, and are not drawn past u.grassFar.y, in every
+    // shadow cascade too: before half-detail chunks begin, where they used
+    // to vanish all at once (wgpuWorld's setGrassFarCards).
+    if (tuft && u.grassFar.y > 0.0) {
+        let away = length(vec2f(blockPosition.xz - u.positionInt.xz) - u.positionFloat.xz);
+        dissolve = max(dissolve, smoothstep(u.grassFar.x, u.grassFar.y, away));
+        if (dissolve >= 1.0) { shape = vec3f(0.0, -0.5, 0.0); }
+    }
 
     // Integer difference first, then the fraction: exact however far the
     // world is from the origin.
