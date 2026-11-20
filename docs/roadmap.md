@@ -1189,6 +1189,30 @@ cards beyond), and the hand-offs dissolve as `spriteDissolved` does now.
 **Done when:** walking, no band's edge is seen; a preset's time is below the
 near technique's alone at full reach.
 
+**Started (2026-11-19): the card bush thins with distance.** The bush drew
+all 128 cards at every distance, and at reach 48 most copies are in the
+outer band, already dissolving into the far cards. Now its cards are sorted
+largest first when the model loads (`sortBushCardsLargestFirst`; the
+largest 16, 32, 64 and 96 hold 27%, 47%, 74% and 90% of the area), and the
+share kept falls from all of them at 0.2 of the reach to 25% (32 cards) at
+0.62, where the hand-off to the far cards starts (`grassBushKeep*` in
+`wgpuWorld.h`, `bushCardGone` in `chunkFaces.wgsl`). A card past the share
+fades out a texel at a time over 8% of it, so there is no ring; each band
+draws only the cards not wholly gone at its inner edge (`bushCardsForBand`),
+in the shadow, prepass and colour passes alike. `OURCRAFT_GRASS_BUSH_KEEP=1`
+keeps every card; the bench has a "Cards 48" preset (the game's reach).
+
+Measured with "Cards 48" on `debug-grass`, two runs each, all cards against
+thinned: eye level 2.54/2.45 to 1.51/1.40 ms at 960×540 and 2.69/2.70 to
+1.62/1.61 at 1920×1080 (the frame 11.3 to 8.7 ms there); horizon 2.66 to
+1.45 at 1920×1080; triangles 581k to 305k; looking down (60 near copies)
+unchanged. The fragments on top of the scene are the same (1.18 million),
+and full-size shots differ in 0.5% of their pixels on `debug-grass` and
+0.6% on `test2`'s plain (scattered tufts and short grass). Not yet looked
+at walking. Next: LOD strength choosing the far share and the hand-off
+distance, and the far cards themselves, which are drawn by every chunk at
+full detail out to where half-detail chunks begin and vanish there at once.
+
 #### Not taking
 
 - **Either game's assets or look copied whole.** The techniques are

@@ -956,6 +956,27 @@ fn bushCorner(row: i32, corner: u32, facePosition: vec3f, scaleXZ: f32, scaleY: 
 const clumpTilesAxis = 4u;
 const clumpTiles = 16u;
 const tuftInstanceBase = 1u << 28u;
+
+// The near bush's cards thin out with distance (wgpuWorld's grassBushKeep*:
+// keep them alike). Its cards are sorted largest first, so a card's place
+// is its rank. The share kept falls from all of them at bushKeepStart of
+// the reach to u.bush.z at bushKeepEnd; a card whose rank is past that share
+// fades out over bushKeepSoft of it, a texel at a time (spriteDissolved),
+// so cards leave one by one and no ring shows where they go.
+const bushKeepStart = 0.2;
+const bushKeepEnd = 0.62;
+const bushKeepSoft = 0.08;
+
+fn bushCardsKeptShare(away: f32) -> f32 {
+    let t = smoothstep(u.grass.x * bushKeepStart, u.grass.x * bushKeepEnd, away);
+    return mix(1.0, u.bush.z, t);
+}
+
+// How much of card `quad` of `quads` has gone `away` from the camera, 0..1.
+fn bushCardGone(quad: u32, quads: u32, away: f32) -> f32 {
+    let rank = (f32(quad) + 0.5) / f32(quads);
+    return clamp((rank - bushCardsKeptShare(away)) / bushKeepSoft + 0.5, 0.0, 1.0);
+}
 const clumpModelCentre = vec2f(0.075, 0.002);
 
 fn clumpModelCentreFor(turn: u32) -> vec2f {
@@ -1030,7 +1051,7 @@ fn bushVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput 
     let cellRelative = vec3f(cell.xyz - u.positionInt.xyz) - u.positionFloat.xyz;
     let away = length(cellRelative.xz);
     if (u.grass.x <= 0.0 || away >= u.grass.x) { return out; }
-    var gone = bladeSpriteShare(away);
+    var gone = max(bladeSpriteShare(away), bushCardGone(quad, quads, away));
     if (forShadow) { gone = max(gone, 1.0 - bladeShadowShare(away)); }
     if (gone >= 1.0) { return out; }
 

@@ -1536,8 +1536,63 @@ void Renderer::create(ModelsManager &modelsManager)
 	created = true;
 }
 
+// The near bush's cards, largest first (by area), so a card's place is its
+// rank: farther out the grass draws only the first ones and the bush keeps
+// its biggest cards (chunkFaces.wgsl's bushCardKept, wgpuWorld's
+// bushCardsKept). A card is 4 corners (12 floats), 8 UVs and, with the
+// rooibos atlas, 8 atlas UVs, kept together. The corners go round the card,
+// so its diagonals are 0-2 and 1-3. Sorting twice changes nothing.
+static void sortBushCardsLargestFirst(BlockModel &model)
+{
+	const size_t cards = model.vertices.size() / 12;
+	if (cards < 2 || model.uvs.size() != cards * 8) { return; }
+	const bool atlas = model.atlasUvs.size() == model.uvs.size();
+	auto corner = [&](size_t card, int k)
+	{
+		const float *v = &model.vertices[card * 12 + k * 3];
+		return glm::vec3(v[0], v[1], v[2]);
+	};
+	std::vector<std::pair<float, size_t>> order(cards);
+	for (size_t c = 0; c < cards; c++)
+	{
+		const glm::vec3 d0 = corner(c, 2) - corner(c, 0), d1 = corner(c, 3) - corner(c, 1);
+		order[c] = {0.5f * glm::length(glm::cross(d0, d1)), c};
+	}
+	// Stable, ties keep the model's order: the same ranks on every load.
+	std::stable_sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+
+	std::vector<float> vertices(model.vertices.size()), uvs(model.uvs.size()), atlasUvs(model.atlasUvs.size());
+	for (size_t to = 0; to < cards; to++)
+	{
+		const size_t from = order[to].second;
+		std::copy_n(&model.vertices[from * 12], 12, &vertices[to * 12]);
+		std::copy_n(&model.uvs[from * 8], 8, &uvs[to * 8]);
+		if (atlas) { std::copy_n(&model.atlasUvs[from * 8], 8, &atlasUvs[to * 8]); }
+	}
+	model.vertices = std::move(vertices);
+	model.uvs = std::move(uvs);
+	if (atlas) { model.atlasUvs = std::move(atlasUvs); }
+
+	// How the cover falls off with the cards dropped, for tuning the budget.
+	float total = 0;
+	for (const auto &o : order) { total += o.first; }
+	float sum = 0;
+	std::cout << "Grass bush: " << cards << " cards, share of the area in the largest";
+	for (size_t c = 0; c < cards; c++)
+	{
+		sum += order[c].first;
+		const size_t n = c + 1;
+		if (n == cards / 8 || n == cards / 4 || n == cards / 2 || n == cards * 3 / 4)
+		{
+			std::cout << " " << n << ": " << (total > 0 ? sum / total : 0.f);
+		}
+	}
+	std::cout << "\n";
+}
+
 void Renderer::recreateBlockGeometryData(ModelsManager &modelsManager)
 {
+	sortBushCardsLargestFirst(modelsManager.blockModels[ModelsManager::grassBushNearModel]);
 
 	auto noRotation = [&](int i)
 	{
@@ -1993,7 +2048,8 @@ namespace
 	{
 		// Where each band starts; the last is where the blades give way to
 		// the sprites (chunkFaces.wgsl's bladeSpriteShare).
-		const float bandStart[wgpuWorld::grassBands] = {0.f, radius * 0.38f, radius * 0.62f};
+		const float bandStart[wgpuWorld::grassBands] = {radius * wgpuWorld::grassBandStart[0],
+			radius * wgpuWorld::grassBandStart[1], radius * wgpuWorld::grassBandStart[2]};
 		const glm::mat4 projection = c.getProjectionMatrix();
 		const glm::mat4 viewProjection = projection * c.getViewMatrix();
 		// A cell's blades reach this far from its middle: clip space's

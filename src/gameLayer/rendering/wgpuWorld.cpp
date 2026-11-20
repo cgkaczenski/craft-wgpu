@@ -96,7 +96,7 @@ namespace
 		glm::vec4 heldLight;         // the held light: x its level (0 none), y reach, z bands, w dithered share
 		glm::vec4 wet;               // x how wet the ground is, y how hard it rains now (the puddles' rings)
 		glm::vec4 grass;             // x the blades' reach (0 off), y the wind, z the density, w a clump's blades (vs_blade)
-		glm::vec4 bush;              // x the near bush's first corner row, y its quads (vs_bush); y 0 keeps the blades. z is unused (far grass stays the sprite). w 1 when the atlas UVs are loaded
+		glm::vec4 bush;              // x the near bush's first corner row, y its quads (vs_bush); y 0 keeps the blades. z the share of its cards kept in the far band (bushCardGone; far grass stays the sprite). w 1 when the atlas UVs are loaded
 		glm::vec4 horizonFog;        // x where the world has gone into the sky, y where the fog starts (blocks)
 		glm::vec4 skyZenith;         // rgb the sky straight up, as sky.wgsl draws it (the water mirrors it)
 		glm::vec4 skyHorizon;        // rgb what the sky gains toward the horizon
@@ -848,6 +848,9 @@ namespace
 		// (setGrassNearBush). bushLoadedQuads is setGrassBush's.
 		bool bushWanted = true;
 		uint32_t bushLoadedQuads = 0;
+		// The share of the bush's cards kept in the far band
+		// (setGrassBushKeepFar, bushCardsForBand).
+		float bushKeepFar = grassBushKeepFar;
 		// The grass's counts (grassCounts): this frame's draws, on the CPU,
 		// and its fragments, counted on the GPU by a pass of its own
 		// (fs_*Count: an atomic per fragment the cut leaves, and another
@@ -1431,6 +1434,24 @@ namespace
 	// too and throw all but the first away in the vertex stage: 15 of every
 	// 16 vertices in a tuft field, in the shadow, prepass and colour passes.
 	struct BushInstances { uint32_t count, first; };
+
+	// The share of the bush's cards kept `away` from the camera (as
+	// chunkFaces.wgsl's bushCardsKeptShare), and from it the cards a band
+	// draws: those not wholly gone at its inner edge, half a block nearer
+	// for the cells right on it. The rest would only be hidden by the
+	// vertex stage.
+	float bushCardsKeptShare(float away)
+	{
+		const float a = w.grassRadius * grassBushKeepStart, b = w.grassRadius * grassBushKeepEnd;
+		const float t = glm::clamp((away - a) / std::max(b - a, 0.001f), 0.f, 1.f);
+		return glm::mix(1.f, w.bushKeepFar, t * t * (3.f - 2.f * t));
+	}
+	uint32_t bushCardsForBand(int band)
+	{
+		const float inner = std::max(w.grassRadius * grassBandStart[band] - 0.5f, 0.f);
+		const float share = bushCardsKeptShare(inner) + 0.5f * grassBushKeepSoft;
+		return std::min(w.bushQuads, (uint32_t)std::ceil(share * (float)w.bushQuads));
+	}
 	BushInstances bushInstances(const GrassGroup &group, bool tuft)
 	{
 		if (tuft) { return {group.cells, grassTuftInstanceBase + group.firstCell}; }
@@ -6017,9 +6038,15 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	w.grassRadius = w.grassCells ? std::max(lighting.grassRadius, 0.f) : 0.f;
 	// Roadmap G0: the card bush, or the generated blades in its place.
 	w.bushQuads = w.bushWanted ? w.bushLoadedQuads : 0;
+	static const bool keepFromEnvironment = []()
+	{
+		if (const char *env = std::getenv("OURCRAFT_GRASS_BUSH_KEEP")) { setGrassBushKeepFar((float)std::atof(env)); }
+		return true;
+	}();
+	(void)keepFromEnvironment;
 	// Far grass is the sprite. The near card clump ignores this and samples
 	// its own atlas (mixRooibos, blade.w 2).
-	uniforms.bush = glm::vec4((float)w.bushFirst, (float)w.bushQuads, 0.f, w.bushAtlas ? 1.f : 0.f);
+	uniforms.bush = glm::vec4((float)w.bushFirst, (float)w.bushQuads, w.bushKeepFar, w.bushAtlas ? 1.f : 0.f);
 	uniforms.grass = glm::vec4(w.grassRadius, glm::clamp(lighting.wind, 0.f, 1.f),
 		glm::clamp(lighting.grassDensity, 0.f, 1.f), grassClumpBlades * glm::clamp(lighting.grassClumps, 0.f, 1.f));
 	// Shells: over the blades' cells, so off without them. The layers past
@@ -6329,7 +6356,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 							bushBound = true;
 						}
 						const BushInstances range = bushInstances(group, (g % 2) == 1);
-						for (uint32_t q = 0; q < w.bushQuads; q++)
+						const uint32_t cards = bushCardsForBand(g / 2);
+						for (uint32_t q = 0; q < cards; q++)
 						{
 							shadowPass.draw(4, range.count, q * 4, range.first);
 						}
@@ -6424,7 +6452,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						bladesBound = false;
 					}
 					const BushInstances range = bushInstances(group, (g % 2) == 1);
-					for (uint32_t q = 0; q < w.bushQuads; q++)
+					const uint32_t cards = bushCardsForBand(g / 2);
+					for (uint32_t q = 0; q < cards; q++)
 					{
 						target.draw(4, range.count, q * 4, range.first);
 					}
@@ -6550,9 +6579,10 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				{
 					const uint64_t copies = tuft ? group.cells
 						: (lighting.grassClumps > 0.f ? (uint64_t)group.cells * grassClumpTiles : 0);
+					const uint32_t cards = bushCardsForBand(g / 2);
 					counts.instances += copies;
-					counts.triangles += copies * w.bushQuads * 2;
-					counts.draws += w.bushQuads;
+					counts.triangles += copies * cards * 2;
+					counts.draws += cards;
 				}
 				else if (group.bladesPerCell)
 				{
@@ -7255,6 +7285,7 @@ double gpuTimestampNsPerTick()
 void setGrassOwnPass(bool on) { w.grassOwnPass = on; }
 
 void setGrassNearBush(bool on) { w.bushWanted = on; }
+void setGrassBushKeepFar(float share) { w.bushKeepFar = glm::clamp(share, 0.f, 1.f); }
 
 GrassCounts grassCounts()
 {

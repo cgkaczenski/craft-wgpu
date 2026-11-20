@@ -103,7 +103,12 @@ namespace
 		Preset shells = cards;
 		shells.name = "Shells";
 		shells.shells.count = 16;
-		return {cards, blades, none, shells};
+		// The game's default reach (Renderer::grassRadius), where the
+		// bush's distance thinning shows (grassBushKeep*).
+		Preset cards48 = cards;
+		cards48.name = "Cards 48";
+		cards48.reach = 48;
+		return {cards, blades, none, shells, cards48};
 	}
 
 	struct Tile
