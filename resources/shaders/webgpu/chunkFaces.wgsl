@@ -943,7 +943,8 @@ fn bushCorner(row: i32, corner: u32, facePosition: vec3f, scaleXZ: f32, scaleY: 
 
 // Copies of the near clump across a bare grass top (wgpuWorld's
 // grassClumpTiles: keep them alike). The draw passes that many instances
-// per cell, tufts included; a tuft keeps the first and drops the rest.
+// per bare cell; a tuft group passes one per cell, numbered from
+// tuftInstanceBase (wgpuWorld's grassTuftInstanceBase: keep them alike).
 // 4x4. The outer copies are centred on the block's edges (±0.5), so the
 // copy on the next grass block lands on the same edge and the two overlap
 // there. A 3x3 left a thin line of ground on that edge: the clumps sat
@@ -954,6 +955,7 @@ fn bushCorner(row: i32, corner: u32, facePosition: vec3f, scaleXZ: f32, scaleY: 
 // square and the edge opens up again.
 const clumpTilesAxis = 4u;
 const clumpTiles = 16u;
+const tuftInstanceBase = 1u << 28u;
 const clumpModelCentre = vec2f(0.075, 0.002);
 
 fn clumpModelCentreFor(turn: u32) -> vec2f {
@@ -989,10 +991,15 @@ fn bushVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput 
     if (quads == 0u || quad >= quads) { return out; }
     let corner = stripToCorner[vertexIndex % 4u];
 
-    // One cell, clumpTiles copies. The group's first instance is its first
-    // cell times that, so dividing lands back on the cell.
-    let cellIndex = instance / clumpTiles;
-    let tile = instance % clumpTiles;
+    // A bare cell, clumpTiles copies: the group's first instance is its
+    // first cell times that, so dividing lands back on the cell. A tuft
+    // group draws one instance per cell from tuftInstanceBase.
+    var cellIndex = instance / clumpTiles;
+    var tile = instance % clumpTiles;
+    if (instance >= tuftInstanceBase) {
+        cellIndex = instance - tuftInstanceBase;
+        tile = 0u;
+    }
     let cell = grassCells[cellIndex];
     let packed = u32(cell.w);
     let tuft = ((packed >> 19u) & 1u) != 0u;

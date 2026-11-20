@@ -1425,6 +1425,18 @@ namespace
 		return wgpuDevice().createPipelineLayout(layoutDesc);
 	}
 
+	// A group's instances for one of the bush's quads (chunkFaces.wgsl's
+	// bushVertex): clumpTiles copies of each bare cell, or one instance per
+	// tuft, from grassTuftInstanceBase. Tufts used to take clumpTiles copies
+	// too and throw all but the first away in the vertex stage: 15 of every
+	// 16 vertices in a tuft field, in the shadow, prepass and colour passes.
+	struct BushInstances { uint32_t count, first; };
+	BushInstances bushInstances(const GrassGroup &group, bool tuft)
+	{
+		if (tuft) { return {group.cells, grassTuftInstanceBase + group.firstCell}; }
+		return {group.cells * grassClumpTiles, group.firstCell * grassClumpTiles};
+	}
+
 	// The grass blades' bind group layout (group 2 of vs_blade): the cells.
 	bool createGrassResources()
 	{
@@ -6316,12 +6328,10 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 							shadowPass.setBindGroup(2, w.grassBindGroup, 0, nullptr);
 							bushBound = true;
 						}
+						const BushInstances range = bushInstances(group, (g % 2) == 1);
 						for (uint32_t q = 0; q < w.bushQuads; q++)
 						{
-							// clumpTiles copies of each cell (chunkFaces.wgsl's
-							// bushVertex). A tuft group discards all but the first.
-							shadowPass.draw(4, group.cells * grassClumpTiles, q * 4,
-								group.firstCell * grassClumpTiles);
+							shadowPass.draw(4, range.count, q * 4, range.first);
 						}
 					}
 					else if (group.bladesPerCell)
@@ -6413,12 +6423,10 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						bushBound = true;
 						bladesBound = false;
 					}
+					const BushInstances range = bushInstances(group, (g % 2) == 1);
 					for (uint32_t q = 0; q < w.bushQuads; q++)
 					{
-						// clumpTiles copies of each cell (chunkFaces.wgsl's
-						// bushVertex). A tuft group discards all but the first.
-						target.draw(4, group.cells * grassClumpTiles, q * 4,
-							group.firstCell * grassClumpTiles);
+						target.draw(4, range.count, q * 4, range.first);
 					}
 				}
 				else if (group.bladesPerCell && bladePipe)

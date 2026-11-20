@@ -180,8 +180,13 @@ namespace wgpuWorld
 	// Copies of the near card clump across a bare grass top. The outer ones
 	// sit on the block's edges, so the next grass block's copy meets them
 	// (chunkFaces.wgsl's clumpTiles: keep them alike). A tuft stays one
-	// bush; the shader drops the extra copies.
+	// bush, drawn as one instance per cell.
 	constexpr uint32_t grassClumpTiles = 16;
+	// A tuft group's bush draw starts its instances here, so the shader
+	// reads an instance at or past it as a cell, not a cell's copy
+	// (chunkFaces.wgsl's tuftInstanceBase: keep them alike). Bare cells'
+	// copies stay below it up to 16 million cells.
+	constexpr uint32_t grassTuftInstanceBase = 1u << 28;
 	struct GrassGroup
 	{
 		uint32_t firstCell = 0, cells = 0;

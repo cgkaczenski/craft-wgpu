@@ -1115,6 +1115,25 @@ pass 0.72 ms. Most of the bush's fragments are hidden behind others, which
 is what G1 onward can work on. While the sheet runs the HUD, the held item
 (now hidden with the UI, like the hand) and the block outline are off.
 
+**Not fill-bound (2026-11-19).** The "Cards" sheet at 480×270, 960×540
+and 1920×1080 (two runs each): from eye level the fragments went 0.94, 3.78,
+14.7 million and the grass pass 3.15, 2.56, 2.01 ms. The frame reads about
+10 ms at every size, so the GPU's clock follows the load and absolute times
+stretch; but against passes that only fill pixels (post, the count pass),
+whose share of the frame grows with the size, the grass pass's share fell
+(30% to 20%). It followed the bush copies instead: at 480×270, eye level
+(564 copies) cost 5.8 times looking down (60) for 1.8 times the
+fragments. The cause found: a tuft group drew `grassClumpTiles` (16)
+instances per cell and `bushVertex` threw away all but the first, so 15 of
+16 vertices in a tuft field were wasted, in the shadow, prepass and colour
+passes alike. Tuft groups now draw one instance per cell, numbered from
+`grassTuftInstanceBase` (`bushInstances` in `wgpuWorld.cpp`). Eye level,
+grass pass before and after: 3.15 to 1.61 ms (480×270), 2.56 to 1.17
+(960×540), 2.01 to 1.24 (1920×1080); shadow 0 1.85 to 0.73 at 1920×1080.
+Looking down (60 copies) is unchanged. The fragment counts and the picture
+are the same to the last fragment (`debug-grass` is nearly all tufts; the
+bare cells' copies are drawn as before and were not looked at on a lawn).
+
 A note for scripted runs from zsh: `OURCRAFT_INPUT="$frames:quit"` reads
 `:q` as a modifier and the run never quits; write `"${frames}:quit"`.
 
