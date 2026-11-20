@@ -142,7 +142,7 @@ struct Renderer
 	float roughnessOverride = 0.9f, metallicOverride = 0.f;
 	// Grass blades (chunkFaces.wgsl's vs_blade, on with the Grass setting):
 	// how far from the camera they reach, in blocks, and how dense, 0..1.
-	float grassRadius = 22.f;
+	float grassRadius = 48.f;
 	float grassDensity = 1.f;
 	// The short grass on bare grass tops, between the tufts: how full it is,
 	// 0 (none) to 1. At 1 it covers the block, out to the next grass block.

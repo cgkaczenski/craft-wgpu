@@ -41,7 +41,7 @@ std::string getSkinName();
 struct ShadingSettings
 {
 
-	int viewDistance = 15;
+	int viewDistance = 50;
 	int tonemapper = 0;
 	int shadows = 0;
 	int waterType = 1;
