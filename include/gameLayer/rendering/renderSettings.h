@@ -99,6 +99,10 @@ struct ShadingSettings
 	// Grass blades near the camera instead of flat grass (chunkFaces.wgsl's
 	// vs_blade): 0 off, 1 on.
 	int grassBlades = 1;
+	// How much of the near grass bush is kept farther out: 0 low, 1
+	// medium, 2 high, 3 ultra (wgpuWorld's grassDetailKeepFar: the share of
+	// its cards kept in the far band).
+	int grassDetail = 1;
 
 	glm::vec3 toneMapLift = glm::vec3(0.5);
 	glm::vec3 toneMapGain = glm::vec3(0.5);

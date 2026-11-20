@@ -1209,8 +1209,18 @@ thinned: eye level 2.54/2.45 to 1.51/1.40 ms at 960×540 and 2.69/2.70 to
 unchanged. The fragments on top of the scene are the same (1.18 million),
 and full-size shots differ in 0.5% of their pixels on `debug-grass` and
 0.6% on `test2`'s plain (scattered tufts and short grass). Not yet looked
-at walking. Next: LOD strength choosing the far share and the hand-off
-distance, and the far cards themselves, which are drawn by every chunk at
+at walking.
+
+**The Grass detail setting (2026-11-19)** chooses the far share, its own
+setting rather than LOD strength (which is about chunk geometry far out;
+grass is vertex work within its reach): low 15%, medium 25% (the default),
+high 50%, ultra 100% (`grassDetailKeepFar`). Eye level at 1920×1080 with
+"Cards 48", grass pass and triangles: low 1.54 ms, 269k; medium 1.64, 309k;
+high 1.90, 411k; ultra 2.75, 589k. Low buys little over medium: by then the
+near bands, drawn whole, are most of the cost. `OURCRAFT_GRASS_BUSH_KEEP`
+still overrides it, and bug snapshots record it. The hand-off distance stays
+fixed: `bladeSpriteShare` is shared with the far cards and the blades, and
+moving it belongs with them. Next: the far cards themselves, which are drawn by every chunk at
 full detail out to where half-detail chunks begin and vanish there at once.
 
 #### Not taking

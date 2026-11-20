@@ -850,7 +850,7 @@ namespace
 		uint32_t bushLoadedQuads = 0;
 		// The share of the bush's cards kept in the far band
 		// (setGrassBushKeepFar, bushCardsForBand).
-		float bushKeepFar = grassBushKeepFar;
+		float bushKeepFar = grassDetailKeepFar[1];
 		// The grass's counts (grassCounts): this frame's draws, on the CPU,
 		// and its fragments, counted on the GPU by a pass of its own
 		// (fs_*Count: an atomic per fragment the cut leaves, and another
@@ -6038,12 +6038,14 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	w.grassRadius = w.grassCells ? std::max(lighting.grassRadius, 0.f) : 0.f;
 	// Roadmap G0: the card bush, or the generated blades in its place.
 	w.bushQuads = w.bushWanted ? w.bushLoadedQuads : 0;
-	static const bool keepFromEnvironment = []()
+	// OURCRAFT_GRASS_BUSH_KEEP overrides the Grass detail setting's share,
+	// for test runs.
+	static const float keepFromEnvironment = []()
 	{
-		if (const char *env = std::getenv("OURCRAFT_GRASS_BUSH_KEEP")) { setGrassBushKeepFar((float)std::atof(env)); }
-		return true;
+		const char *env = std::getenv("OURCRAFT_GRASS_BUSH_KEEP");
+		return env ? (float)std::atof(env) : -1.f;
 	}();
-	(void)keepFromEnvironment;
+	if (keepFromEnvironment >= 0.f) { setGrassBushKeepFar(keepFromEnvironment); }
 	// Far grass is the sprite. The near card clump ignores this and samples
 	// its own atlas (mixRooibos, blade.w 2).
 	uniforms.bush = glm::vec4((float)w.bushFirst, (float)w.bushQuads, w.bushKeepFar, w.bushAtlas ? 1.f : 0.f);

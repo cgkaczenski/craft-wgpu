@@ -193,15 +193,18 @@ namespace wgpuWorld
 	// The near bush's cards thin out with distance (chunkFaces.wgsl's
 	// bushCardGone: keep them alike). The cards are sorted largest first
 	// (renderer.cpp's sortBushCardsLargestFirst), and the share kept falls
-	// from all of them at grassBushKeepStart of the reach to
-	// grassBushKeepFar at grassBushKeepEnd, where the bush starts giving way
+	// from all of them at grassBushKeepStart of the reach to the Grass
+	// detail setting's grassDetailKeepFar at grassBushKeepEnd, where the bush starts giving way
 	// to the far cards. A card fades out over grassBushKeepSoft of that
 	// share, a texel at a time, so no ring is seen where it goes. Each band
 	// draws only the cards still kept at its inner edge.
 	constexpr float grassBushKeepStart = 0.2f;
 	constexpr float grassBushKeepEnd = 0.62f;
-	constexpr float grassBushKeepFar = 0.25f;
 	constexpr float grassBushKeepSoft = 0.08f;
+	// By the Grass detail setting (ShadingSettings::grassDetail): low,
+	// medium, high, ultra. Medium's 32 of 128 cards hold 47% of the bush's
+	// area and looked the same as all of them in still shots.
+	constexpr float grassDetailKeepFar[4] = {0.15f, 0.25f, 0.5f, 1.f};
 	struct GrassGroup
 	{
 		uint32_t firstCell = 0, cells = 0;
@@ -506,7 +509,7 @@ namespace wgpuWorld
 	// generated blades in its place.
 	void setGrassNearBush(bool on);
 	// The share of the near bush's cards kept in the far band (1 keeps
-	// every card everywhere; grassBushKeepFar by default, or
+	// every card everywhere; the Grass detail setting's, or
 	// OURCRAFT_GRASS_BUSH_KEEP at the start).
 	void setGrassBushKeepFar(float share);
 

@@ -146,6 +146,11 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.toggleOptions("Grass: ", "FLAT|BLADES", &getShadingSettings().grassBlades, true,
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
 
+	programData.ui.menuRenderer.Text("Grass detail: how much of each tuft is kept farther from you...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass detail: ", "LOW|MEDIUM|HIGH|ULTRA",
+		&getShadingSettings().grassDetail, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
+
 	programData.ui.menuRenderer.Text("The PlayStation look: wobbling vertices, warping textures, 15-bit color...",
 		Colors_White);
 	programData.ui.menuRenderer.toggleOptions("PSX look: ", "OFF|IN SNOW|ALWAYS", &getShadingSettings().psxLook, true,
@@ -838,6 +843,7 @@ void saveShadingSettings()
 	SET_INT(psxLook);
 	SET_INT(debugMenus);
 	SET_INT(grassBlades);
+	SET_INT(grassDetail);
 	SET_VEC3(toneMapLift);
 	SET_VEC3(toneMapGain);
 
@@ -892,6 +898,7 @@ void loadShadingSettings()
 		GET_INT(psxLook);
 		GET_INT(debugMenus);
 		GET_INT(grassBlades);
+		GET_INT(grassDetail);
 
 
 		void *rawData = 0;
@@ -1633,6 +1640,7 @@ void ShadingSettings::normalize()
 	psxLook = glm::clamp(psxLook, 0, 2);
 	debugMenus = glm::clamp(debugMenus, 0, 1);
 	grassBlades = glm::clamp(grassBlades, 0, 1);
+	grassDetail = glm::clamp(grassDetail, 0, 3);
 	glm::vec3 toneMapLift = glm::clamp(toneMapLift ,glm::vec3(0.f), glm::vec3(1));
 	glm::vec3 toneMapGain = glm::clamp(toneMapGain, glm::vec3(0.f), glm::vec3(1));
 

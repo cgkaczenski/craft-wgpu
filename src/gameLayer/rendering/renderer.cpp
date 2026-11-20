@@ -2798,6 +2798,8 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 				glm::clamp(grassClumps, 0.f, 1.f), shells.count >= 2, grassCellsSeen, grassGroups);
 		}
 		wgpuWorld::setGrassCells(grassCellsSeen, grassGroups);
+		wgpuWorld::setGrassBushKeepFar(
+			wgpuWorld::grassDetailKeepFar[glm::clamp(getShadingSettings().grassDetail, 0, 3)]);
 		lighting.grassRadius = blades ? grassRadius : 0.f;
 		lighting.grassDensity = grassDensity;
 		lighting.grassClumps = grassClumps;
