@@ -768,6 +768,38 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 		}
 	};
 
+	// Half detail meets full detail at a chunk's edge: a half-detail block is
+	// solid if any of its 2x2x2 blocks is, so it can stand a block higher
+	// than the neighbour drawn at full detail, and its side face, hidden by
+	// the neighbour's half-detail block, left a one-block opening there
+	// that showed the sky (bug snapshot 2026-11-19_21-40-28). So a side face
+	// at the edge is drawn when any of the four full-detail blocks behind it
+	// is open, whatever detail the neighbour is drawn at (nothing needs
+	// rebaking when the boundary moves; next to a half-detail neighbour the
+	// face is inside that neighbour's block and hidden). Returns the open
+	// block, the most sky-lit one, to light the face from; null if none.
+	auto lodSeamOpening = [&](int x, int y, int z, int i) -> Block *
+	{
+		const int half = CHUNK_SIZE / 2;
+		Chunk *next = nullptr;
+		int nx = 0, nz = 0;   // the first of the two blocks behind the face, in `next`
+		int ax = 0, az = 0;   // the step to the second
+		if (i == FRONT && z == half - 1) { next = front; nx = x * 2; nz = 0; ax = 1; }
+		else if (i == BACK && z == 0) { next = back; nx = x * 2; nz = CHUNK_SIZE - 1; ax = 1; }
+		else if (i == RIGHT && x == half - 1) { next = right; nx = 0; nz = z * 2; az = 1; }
+		else if (i == LEFT && x == 0) { next = left; nx = CHUNK_SIZE - 1; nz = z * 2; az = 1; }
+		if (!next) { return nullptr; }
+		Block *open = nullptr;
+		for (int k = 0; k < 2; k++)
+			for (int dy = 0; dy < 2; dy++)
+			{
+				Block &n = next->unsafeGet(nx + ax * k, y * 2 + dy, nz + az * k);
+				if (n.isOpaque()) { continue; }
+				if (!open || n.getSkyLight() > open->getSkyLight()) { open = &n; }
+			}
+		return open;
+	};
+
 	auto blockBakeLogicForLods = [&](int x, int y, int z,
 		std::vector<int> *currentVector, Block &b)
 	{
@@ -778,6 +810,7 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 
 		for (int i = 0; i < 6; i++)
 		{
+			Block *seam = (sides[i] != nullptr && sides[i]->isOpaque()) ? lodSeamOpening(x, y, z, i) : nullptr;
 
 			if (
 				(!(isAnyLeaves(b.getType()) && sides[i] != nullptr && isAnyLeaves((sides[i])->getType()))
@@ -788,8 +821,11 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 				//(i == 3 && y == 0) ||		//display the bottom face
 				(i == 2 && y == CHUNK_HEIGHT/2 - 1) //display the top face
 				)
+				|| seam
 				)
 			{
+				// The face at a seam takes its light from the open block.
+				if (seam) { sides[i] = seam; }
 
 				auto type = b.getType();
 				currentVector->push_back(mergeShorts(i + lod1Parts,

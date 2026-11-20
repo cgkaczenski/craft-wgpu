@@ -134,7 +134,13 @@ static Renderer *mainRenderer;
 int determineLodLevel(glm::ivec2 playerChunkPosition, glm::ivec2 chunkPosition)
 {
 
-	auto lodStrength = getShadingSettings().lodStrength;
+	// OURCRAFT_LOD_STRENGTH=0..5 overrides the setting, for test runs.
+	static const int lodFromEnvironment = []()
+	{
+		const char *env = std::getenv("OURCRAFT_LOD_STRENGTH");
+		return env ? std::clamp(std::atoi(env), 0, 5) : -1;
+	}();
+	auto lodStrength = lodFromEnvironment >= 0 ? lodFromEnvironment : getShadingSettings().lodStrength;
 	auto viewDist = getShadingSettings().viewDistance;
 	if (lodStrength == 0) { return 0; }
 
