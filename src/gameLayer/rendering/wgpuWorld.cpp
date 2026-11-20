@@ -802,6 +802,70 @@ namespace
 		uint64_t lastFacesDrawn = 0;
 		uint64_t lastTransparentFacesDrawn = 0;
 		size_t lastVisibleChunks = 0;
+
+		// Roadmap G0, the grass bench: GPU time per pass. Each timed pass
+		// takes two timestamps of the query set (its start and end, through
+		// the pass's timestampWrites: Apple's GPUs time whole passes only).
+		// At the end of the frame the set is resolved and copied into one
+		// of a ring of mappable buffers, read a few frames later
+		// (serviceReadback); a frame is timed only when a buffer of the ring
+		// is free. The ticks are nanoseconds on Metal; timerTicksPerNs
+		// checks that against the CPU's clock.
+		static constexpr uint32_t timerPasses = 48;   // a frame's timed passes, at most
+		static constexpr uint32_t timerRing = 3;
+		struct TimerFrame
+		{
+			const char *names[timerPasses] = {};      // each pass's group (static strings)
+			uint32_t count = 0;
+			std::chrono::steady_clock::time_point cpuTime = {};
+		};
+		bool timerWanted = false;                     // setGpuTiming
+		QuerySet timerSet = nullptr;
+		Buffer timerResolveBuffer = nullptr;
+		Buffer timerReadBuffers[timerRing] = {};
+		Readback timerStates[timerRing] = {Readback::Idle, Readback::Idle, Readback::Idle};
+		TimerFrame timerInFlight[timerRing];
+		TimerFrame timerNow;                          // the frame being recorded
+		int timerSlot = -1;                           // its ring buffer, -1: this frame is not timed
+		WGPURenderPassTimestampWrites timerWrites[timerPasses] = {};
+		WGPUComputePassTimestampWrites timerComputeWrites[timerPasses] = {};
+		// The readings, by group, in the order first seen: the last 120
+		// frames' milliseconds each (a group's passes summed in a frame).
+		struct TimerStat { const char *name = nullptr; std::vector<double> ms; size_t next = 0; double last = 0; };
+		std::vector<TimerStat> timerStats;
+		uint64_t timerReadings = 0;
+		// The clock check: the first reading's first tick and CPU time,
+		// against the latest's.
+		bool timerBaseSet = false;
+		uint64_t timerBaseTick = 0, timerLastTick = 0;
+		std::chrono::steady_clock::time_point timerBaseCpu = {}, timerLastCpu = {};
+		double timerNsPerTick = 1.0;
+
+		// The grass in a render pass of its own (setGrassOwnPass), loading
+		// what the opaque pass left, so its draws are timed alone.
+		bool grassOwnPass = false;
+		// The card bush, or the generated blades with the bush loaded
+		// (setGrassNearBush). bushLoadedQuads is setGrassBush's.
+		bool bushWanted = true;
+		uint32_t bushLoadedQuads = 0;
+		// The grass's counts (grassCounts): this frame's draws, on the CPU,
+		// and its fragments, counted on the GPU by a pass of its own
+		// (fs_*Count: an atomic per fragment the cut leaves, and another
+		// for those on top of the depth) and read back as the sun's are.
+		GrassCounts grassCountsNow;
+		bool fragmentCountWanted = false;
+		BindGroupLayout countBindGroupLayout = nullptr;
+		PipelineLayout countPipelineLayout = nullptr;
+		RenderPipeline bushCountPipeline = nullptr;
+		RenderPipeline bladeCountPipeline = nullptr;
+		RenderPipeline shellCountPipeline = nullptr;
+		Buffer countBuffer = nullptr;      // two atomics, cleared each counted frame
+		Buffer countReadBuffer = nullptr;
+		Readback countState = Readback::Idle;
+		BindGroup countBindGroup = nullptr;
+		TextureView countBoundDepth = nullptr;
+		uint32_t countShaded = 0, countOnTop = 0;
+		uint64_t countReadings = 0;
 	};
 
 	World w;
@@ -1181,6 +1245,7 @@ namespace
 		Hdr,           // the HDR color alone: the sky bake and sky passes
 		GBufferTransparent, // the four, the color blended, bloom masked: the transparent passes
 		Surface,       // the screen, after the composite: decal, lines
+		HdrMasked,     // the HDR color, nothing written: the grass count pass (roadmap G0)
 	};
 
 	uint32_t colorTargets(ColorTargets kind, const BlendState *blend, ColorTargetState (&out)[GBufferSlots])
@@ -1218,6 +1283,10 @@ namespace
 				out[0].format = wgpuSurfaceFormat();
 				out[0].blend = blend;
 				return 1;
+			case ColorTargets::HdrMasked:
+				out[0].format = gBufferFormat(GColor);
+				out[0].writeMask = ColorWriteMask::None;
+				return 1;
 		}
 		return 0;
 	}
@@ -1240,6 +1309,7 @@ namespace
 		const char *vertexEntry = "vs_main";
 		int shadowCascade = -1;   // the WGSL `shadowCascade` override, -1 to leave it
 		bool faceBuffer = true;   // false: no face arena (vs_blade reads its own storage)
+		bool depth = true;        // false: no depth attachment (the grass count pass)
 	};
 
 	RenderPipeline createFacePipeline(ShaderModule module, const FacePipelineDesc &p)
@@ -1313,7 +1383,7 @@ namespace
 		depth.depthBias = 0;
 		depth.depthBiasSlopeScale = 0.f;
 		depth.depthBiasClamp = 0.f;
-		desc.depthStencil = &depth;
+		desc.depthStencil = p.depth ? &depth : nullptr;
 
 		BlendState blend = Default;
 		blend.color.operation = BlendOperation::Add;
@@ -1346,8 +1416,8 @@ namespace
 
 	PipelineLayout createPipelineLayout(const char *label, BindGroupLayout *groups, uint32_t count)
 	{
-		WGPUBindGroupLayout layouts[3] = {};
-		for (uint32_t i = 0; i < count && i < 3; i++) { layouts[i] = groups[i]; }
+		WGPUBindGroupLayout layouts[4] = {};
+		for (uint32_t i = 0; i < count && i < 4; i++) { layouts[i] = groups[i]; }
 		PipelineLayoutDescriptor layoutDesc = Default;
 		layoutDesc.label = StringView(label);
 		layoutDesc.bindGroupLayoutCount = count;
@@ -1364,7 +1434,29 @@ namespace
 		entry.buffer.hasDynamicOffset = false;
 		entry.buffer.minBindingSize = sizeof(glm::ivec4);
 		w.grassBindGroupLayout = makeLayout("world grass bind group layout", &entry, 1);
-		return w.grassBindGroupLayout != nullptr;
+
+		// Roadmap G0: the grass count pass's group 3, the scene's depth and
+		// two atomics (chunkFaces.wgsl's grassFragments).
+		BindGroupLayoutEntry count[2] = { emptyEntry(0), emptyEntry(1) };
+		count[0].visibility = ShaderStage::Fragment;
+		count[0].texture.sampleType = TextureSampleType::Depth;
+		count[0].texture.viewDimension = TextureViewDimension::_2D;
+		count[0].texture.multisampled = false;
+		count[1].visibility = ShaderStage::Fragment;
+		count[1].buffer.type = BufferBindingType::Storage;
+		count[1].buffer.hasDynamicOffset = false;
+		count[1].buffer.minBindingSize = 8;
+		w.countBindGroupLayout = makeLayout("world grass count bind group layout", count, 2);
+		BufferDescriptor bufferDesc = Default;
+		bufferDesc.label = StringView("world grass fragment count");
+		bufferDesc.size = 8;
+		bufferDesc.usage = BufferUsage::Storage | BufferUsage::CopySrc | BufferUsage::CopyDst;
+		bufferDesc.mappedAtCreation = false;
+		w.countBuffer = wgpuDevice().createBuffer(bufferDesc);
+		bufferDesc.label = StringView("world grass fragment count read");
+		bufferDesc.usage = BufferUsage::MapRead | BufferUsage::CopyDst;
+		w.countReadBuffer = wgpuDevice().createBuffer(bufferDesc);
+		return w.grassBindGroupLayout && w.countBindGroupLayout && w.countBuffer && w.countReadBuffer;
 	}
 
 	bool createPipelines()
@@ -1494,6 +1586,31 @@ namespace
 		shells.targets = ColorTargets::GBufferMasked;
 		w.shellPrepassPipeline = createFacePipeline(module, shells);
 
+		// Roadmap G0: the grass drawn again to count its fragments, with the
+		// prepasses' cuts and no depth (the shader compares with the
+		// scene's), into the HDR color with nothing written.
+		BindGroupLayout countGroups[4] = { w.bindGroupLayout, w.peelBindGroupLayout, w.grassBindGroupLayout,
+			w.countBindGroupLayout };
+		w.countPipelineLayout = createPipelineLayout("world grass count pipeline layout", countGroups, 4);
+		FacePipelineDesc count;
+		count.layout = w.countPipelineLayout;
+		count.faceBuffer = false;
+		count.cull = CullMode::None;
+		count.depth = false;
+		count.targets = ColorTargets::HdrMasked;
+		count.label = "world grass bush, fragment count";
+		count.vertexEntry = "vs_bush";
+		count.fragmentEntry = "fs_bushCount";
+		w.bushCountPipeline = createFacePipeline(module, count);
+		count.label = "world grass blades, fragment count";
+		count.vertexEntry = "vs_blade";
+		count.fragmentEntry = "fs_bladeCount";
+		w.bladeCountPipeline = createFacePipeline(module, count);
+		count.label = "world shells, fragment count";
+		count.vertexEntry = "vs_shell";
+		count.fragmentEntry = "fs_shellCount";
+		w.shellCountPipeline = createFacePipeline(module, count);
+
 		// Pass 4: water into the peel depth, no color (glColorMask 0).
 		FacePipelineDesc waterDepth;
 		waterDepth.label = "world water depth";
@@ -1543,7 +1660,8 @@ namespace
 			&& w.finalPlainPipeline && w.decalPipeline && w.shadowPipelines[0] && w.shadowPipelines[1]
 			&& w.shadowPipelines[2] && w.bladePipeline && w.bladeEqualPipeline && w.bladePrepassPipeline && w.bladeShadowPipeline
 			&& w.bushPipeline && w.bushEqualPipeline && w.bushPrepassPipeline && w.bushShadowPipeline
-			&& w.shellPipeline && w.shellEqualPipeline && w.shellPrepassPipeline && !invalid;
+			&& w.shellPipeline && w.shellEqualPipeline && w.shellPrepassPipeline
+			&& w.bushCountPipeline && w.bladeCountPipeline && w.shellCountPipeline && !invalid;
 	}
 
 	// The dropped block cubes and the gizmo lines (entities.wgsl).
@@ -2104,6 +2222,221 @@ namespace
 		}
 	}
 
+	// ---- Roadmap G0: GPU time per pass -----------------------------------
+
+	// The group a pass's time is shown under, by the pass's label; nullptr
+	// for a pass outside the frame (the block icons, the block textures:
+	// their own command buffers), which is not timed. String literals, so a
+	// group is the same pointer wherever it comes from.
+	const char *timerGroup(const char *label)
+	{
+		if (!label) { return nullptr; }
+		static const std::pair<const char *, const char *> groups[] = {
+			{"world sun shadow pass 0", "shadow 0"}, {"world sun shadow pass 1", "shadow 1"},
+			{"world sun shadow pass 2", "shadow 2"},
+			{"world sky bake pass", "sky"}, {"world sky pass", "sky"},
+			{"world opaque pass", "opaque"},
+			{"world grass pass", "grass"},
+			{"world grass count pass", "grass count"},
+			{"world entity pass", "entities"},
+			{"world water depth pass", "transparent"}, {"world peel pass", "transparent"},
+			{"world transparent pass", "transparent"},
+			{"world snow pass", "snow"},
+			{"world precipitation pass", "weather"}, {"world weather draw pass", "weather"},
+			{"world weather simulation pass", "weather"},
+			{"world sun and moon pass", "sun"}, {"world god rays sun pass", "sun"},
+			{"world god rays mask", "sun"}, {"world god rays blur", "sun"},
+			{"world exposure average", "post"},
+			{"world bloom filter", "bloom"}, {"world bloom down", "bloom"}, {"world bloom tent", "bloom"},
+			{"world bloom blur", "bloom"}, {"world bloom up", "bloom"}, {"world bloom apply", "bloom"},
+			{"world hbao", "ao"}, {"world hbao apply", "ao"},
+			{"world last frame color", "post"}, {"world underwater warp", "post"},
+			{"world tone map pass", "post"},
+			{"world G-buffer view", "debug views"},
+		};
+		for (const auto &g : groups) { if (std::strcmp(g.first, label) == 0) { return g.second; } }
+		// The bloom's passes carry their level in the label.
+		if (std::strncmp(label, "world bloom", 11) == 0) { return "bloom"; }
+		return nullptr;
+	}
+
+	bool ensureTimer()
+	{
+		if (w.timerSet) { return true; }
+		static bool refused = false;
+		if (refused) { return false; }
+		if (!wgpuDevice().hasFeature(FeatureName::TimestampQuery))
+		{
+			refused = true;
+			std::cout << "WebGPU GPU timing: the device has no TimestampQuery\n";
+			return false;
+		}
+		QuerySetDescriptor desc = Default;
+		desc.label = StringView("world pass timestamps");
+		desc.type = QueryType::Timestamp;
+		desc.count = 2 * World::timerPasses;
+		w.timerSet = wgpuDevice().createQuerySet(desc);
+
+		BufferDescriptor bufferDesc = Default;
+		bufferDesc.label = StringView("world pass timestamps resolved");
+		bufferDesc.size = 2 * World::timerPasses * sizeof(uint64_t);
+		bufferDesc.usage = BufferUsage::QueryResolve | BufferUsage::CopySrc;
+		bufferDesc.mappedAtCreation = false;
+		w.timerResolveBuffer = wgpuDevice().createBuffer(bufferDesc);
+		bufferDesc.label = StringView("world pass timestamps read");
+		bufferDesc.usage = BufferUsage::MapRead | BufferUsage::CopyDst;
+		for (Buffer &b : w.timerReadBuffers) { b = wgpuDevice().createBuffer(bufferDesc); }
+		if (!w.timerSet || !w.timerResolveBuffer || !w.timerReadBuffers[World::timerRing - 1])
+		{
+			refused = true;
+			std::cout << "WebGPU GPU timing: could not make the query set\n";
+			return false;
+		}
+		std::cout << "WebGPU GPU timing: on (" << World::timerPasses << " passes a frame, "
+			<< World::timerRing << " readbacks in flight)\n";
+		return true;
+	}
+
+	// At the start of a frame: timed if timing is on and a read buffer is free.
+	void startTimedFrame()
+	{
+		w.timerSlot = -1;
+		w.timerNow.count = 0;
+		if (!w.timerWanted || !ensureTimer()) { return; }
+		for (uint32_t k = 0; k < World::timerRing; k++)
+		{
+			if (w.timerStates[k] == World::Readback::Idle) { w.timerSlot = (int)k; break; }
+		}
+		w.timerNow.cpuTime = std::chrono::steady_clock::now();
+	}
+
+	// The next pass's timestamp writes, for its descriptor: nullptr when the
+	// frame is not timed, the pass is not one of the frame's, or the set is full.
+	const WGPURenderPassTimestampWrites *timePass(const char *label)
+	{
+		const char *group = timerGroup(label);
+		if (w.timerSlot < 0 || !group || w.timerNow.count >= World::timerPasses) { return nullptr; }
+		const uint32_t i = w.timerNow.count++;
+		w.timerNow.names[i] = group;
+		WGPURenderPassTimestampWrites &t = w.timerWrites[i];
+		t.querySet = w.timerSet;
+		t.beginningOfPassWriteIndex = 2 * i;
+		t.endOfPassWriteIndex = 2 * i + 1;
+		return &t;
+	}
+
+	const WGPUComputePassTimestampWrites *timeComputePass(const char *label)
+	{
+		const char *group = timerGroup(label);
+		if (w.timerSlot < 0 || !group || w.timerNow.count >= World::timerPasses) { return nullptr; }
+		const uint32_t i = w.timerNow.count++;
+		w.timerNow.names[i] = group;
+		WGPUComputePassTimestampWrites &t = w.timerComputeWrites[i];
+		t.querySet = w.timerSet;
+		t.beginningOfPassWriteIndex = 2 * i;
+		t.endOfPassWriteIndex = 2 * i + 1;
+		return &t;
+	}
+
+	// After the frame's last timed pass: the timestamps resolved and copied
+	// out, for serviceReadback to read a few frames on.
+	void finishTimedFrame(CommandEncoder encoder)
+	{
+		if (w.timerSlot < 0) { return; }
+		const int slot = w.timerSlot;
+		w.timerSlot = -1;
+		if (!w.timerNow.count || !encoder) { return; }
+		const uint32_t queries = 2 * w.timerNow.count;
+		encoder.resolveQuerySet(w.timerSet, 0, queries, w.timerResolveBuffer, 0);
+		encoder.copyBufferToBuffer(w.timerResolveBuffer, 0, w.timerReadBuffers[slot], 0, queries * sizeof(uint64_t));
+		w.timerInFlight[slot] = w.timerNow;
+		w.timerStates[slot] = World::Readback::Copied;
+	}
+
+	constexpr size_t timerHistory = 120;
+
+	void addTiming(const char *name, double ms)
+	{
+		World::TimerStat *stat = nullptr;
+		for (World::TimerStat &s : w.timerStats) { if (s.name == name) { stat = &s; break; } }
+		if (!stat) { w.timerStats.push_back({}); stat = &w.timerStats.back(); stat->name = name; }
+		if (stat->ms.size() < timerHistory) { stat->ms.push_back(ms); }
+		else { stat->ms[stat->next] = ms; }
+		stat->next = (stat->next + 1) % timerHistory;
+		stat->last = ms;
+	}
+
+	// A frame's timestamps: each group's passes summed, and the frame's
+	// span. A pass the GPU skipped, or wrote no time for, reads 0 or
+	// backwards and is left out.
+	void readTimes(const World::TimerFrame &frame, const uint64_t *ticks)
+	{
+		const char *names[World::timerPasses] = {};
+		double sums[World::timerPasses] = {};
+		uint32_t groups = 0;
+		uint64_t first = UINT64_MAX, last = 0;
+		for (uint32_t i = 0; i < frame.count; i++)
+		{
+			const uint64_t begin = ticks[2 * i], end = ticks[2 * i + 1];
+			if (begin == 0 || end < begin) { continue; }
+			// A pass's start is stamped when its vertex stage starts, which
+			// on a tiled GPU is often long before the pass before it has
+			// finished (it waits there for what that pass drew). So a pass
+			// is timed from the later of its start and the latest end before
+			// it: the time it adds to the frame. The passes then add up to
+			// the frame, less the gaps where nothing timed ran.
+			const uint64_t from = std::max(begin, last == 0 ? begin : last);
+			first = std::min(first, begin);
+			last = std::max(last, end);
+			const double ms = end > from ? (double)(end - from) * w.timerNsPerTick * 1e-6 : 0.0;
+			uint32_t g = 0;
+			while (g < groups && names[g] != frame.names[i]) { g++; }
+			if (g == groups) { names[groups++] = frame.names[i]; }
+			sums[g] += ms;
+		}
+		if (last <= first) { return; }
+		addTiming("frame", (double)(last - first) * w.timerNsPerTick * 1e-6);
+		for (uint32_t g = 0; g < groups; g++) { addTiming(names[g], sums[g]); }
+		w.timerReadings++;
+
+		// The clock check: ticks gone by against the CPU's time, from the
+		// first reading. The CPU time is when the frame was recorded, which
+		// the GPU follows by a frame or two, so it is only good over seconds.
+		if (!w.timerBaseSet)
+		{
+			w.timerBaseSet = true;
+			w.timerBaseTick = first;
+			w.timerBaseCpu = frame.cpuTime;
+		}
+		w.timerLastTick = first;
+		w.timerLastCpu = frame.cpuTime;
+		static bool checked = false;
+		const double cpuNs = std::chrono::duration<double, std::nano>(w.timerLastCpu - w.timerBaseCpu).count();
+		if (!checked && cpuNs > 5e9)
+		{
+			checked = true;
+			const double ticksPerNs = (double)(w.timerLastTick - w.timerBaseTick) / cpuNs;
+			std::cout << "WebGPU GPU timing: " << ticksPerNs << " timestamp ticks per CPU nanosecond over "
+				<< cpuNs * 1e-9 << " s\n";
+			// WebGPU's timestamps are nanoseconds; if these are not, use the
+			// clock check's tick and start the readings again.
+			if (ticksPerNs > 0 && std::abs(ticksPerNs - 1.0) > 0.05)
+			{
+				w.timerNsPerTick = 1.0 / ticksPerNs;
+				w.timerStats.clear();
+				std::cout << "WebGPU GPU timing: the ticks are not nanoseconds; taking " << w.timerNsPerTick
+					<< " ns a tick\n";
+			}
+		}
+	}
+
+	double measuredTicksPerNs()
+	{
+		const double cpuNs = std::chrono::duration<double, std::nano>(w.timerLastCpu - w.timerBaseCpu).count();
+		if (!w.timerBaseSet || cpuNs < 2e9 || w.timerLastTick <= w.timerBaseTick) { return 0; }
+		return (double)(w.timerLastTick - w.timerBaseTick) / cpuNs;
+	}
+
 	// A render pass on the G-buffer's five targets and the depth: the opaque
 	// pass (clearing them) and the entity pass (keeping what is there).
 	// With `keepColor`, a clearing pass still loads the HDR color: the sky
@@ -2141,7 +2474,7 @@ namespace
 		passDesc.colorAttachments = colors;
 		passDesc.depthStencilAttachment = &depthAttachment;
 		passDesc.occlusionQuerySet = nullptr;
-		passDesc.timestampWrites = nullptr;
+		passDesc.timestampWrites = timePass(label);
 		return encoder.beginRenderPass(passDesc);
 	}
 
@@ -2165,7 +2498,7 @@ namespace
 		passDesc.colorAttachments = &color;
 		passDesc.depthStencilAttachment = nullptr;
 		passDesc.occlusionQuerySet = nullptr;
-		passDesc.timestampWrites = nullptr;
+		passDesc.timestampWrites = timePass(label);
 		RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
 		pass.setPipeline(pipeline);
 		pass.setBindGroup(0, group, 0, nullptr);
@@ -2255,6 +2588,19 @@ namespace
 		{
 			w.sunSamples = *static_cast<const uint32_t *>(data);
 			w.sunReadings++;
+		});
+		// Roadmap G0: the passes' timestamps, and the grass's fragments.
+		for (uint32_t k = 0; k < World::timerRing; k++)
+		{
+			serviceReadback(w.timerReadBuffers[k], w.timerStates[k], 2 * World::timerPasses * sizeof(uint64_t),
+				[k](const void *data) { readTimes(w.timerInFlight[k], static_cast<const uint64_t *>(data)); });
+		}
+		serviceReadback(w.countReadBuffer, w.countState, 8, [](const void *data)
+		{
+			const uint32_t *counts = static_cast<const uint32_t *>(data);
+			w.countShaded = counts[0];
+			w.countOnTop = counts[1];
+			w.countReadings++;
 		});
 	}
 
@@ -2481,7 +2827,7 @@ namespace
 				passDesc.colorAttachments = &color;
 				passDesc.depthStencilAttachment = nullptr;
 				passDesc.occlusionQuerySet = nullptr;
-				passDesc.timestampWrites = nullptr;
+				passDesc.timestampWrites = timePass("world G-buffer view");
 				RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
 				pass.setPipeline(w.viewPipelines[i]);
 				pass.setBindGroup(0, w.viewBindGroup, 0, nullptr);
@@ -2519,7 +2865,7 @@ namespace
 			passDesc.colorAttachments = &color;
 			passDesc.depthStencilAttachment = nullptr;
 			passDesc.occlusionQuerySet = nullptr;
-			passDesc.timestampWrites = nullptr;
+			passDesc.timestampWrites = timePass("world tone map pass");
 			RenderPassEncoder toneMapPass = encoder.beginRenderPass(passDesc);
 			toneMapPass.setPipeline(w.toneMapToTexturePipeline);
 			toneMapPass.setBindGroup(0, toneMapGroup, 0, nullptr);
@@ -2530,6 +2876,9 @@ namespace
 			dumpTexture(encoder, w.fxaaInputTexture, DumpKind::Display, "tone-mapped",
 				"Tone map: HDR to display colors, with grading, screen effects and vignette (FXAA comes next)");
 		}
+
+		// Roadmap G0: the frame's timestamps, all its timed passes recorded.
+		finishTimedFrame(wgpuFrameEncoder());
 
 		RenderPassEncoder pass = wgpuCurrentGamePass();
 		if (!pass) { return; }
@@ -4962,7 +5311,7 @@ namespace
 
 		ComputePassDescriptor computeDesc = Default;
 		computeDesc.label = StringView("world weather simulation pass");
-		computeDesc.timestampWrites = nullptr;
+		computeDesc.timestampWrites = timeComputePass("world weather simulation pass");
 		ComputePassEncoder compute = encoder.beginComputePass(computeDesc);
 		compute.setPipeline(w.weatherComputePipeline);
 		compute.setBindGroup(0, w.weatherComputeBindGroup, 0, nullptr);
@@ -5159,7 +5508,7 @@ namespace
 				passDesc.colorAttachments = &color;
 				passDesc.depthStencilAttachment = nullptr;
 				passDesc.occlusionQuerySet = nullptr;
-				passDesc.timestampWrites = nullptr;
+				passDesc.timestampWrites = timePass("world sky bake pass");
 				RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
 				pass.setPipeline(w.skyBakePipeline);
 				pass.setBindGroup(0, w.skyBakeBindGroup, 0, nullptr);
@@ -5257,7 +5606,7 @@ namespace
 		passDesc.colorAttachments = &color;
 		passDesc.depthStencilAttachment = nullptr;
 		passDesc.occlusionQuerySet = nullptr;
-		passDesc.timestampWrites = nullptr;
+		passDesc.timestampWrites = timePass("world god rays sun pass");
 		RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
 		if (drawable && w.sunCountBindGroup)
 		{
@@ -5334,7 +5683,8 @@ namespace
 			&w.weatherDrawPipeline, &w.snowPipeline,
 			&w.bladePipeline, &w.bladeEqualPipeline, &w.bladePrepassPipeline, &w.bladeShadowPipeline,
 			&w.bushPipeline, &w.bushEqualPipeline, &w.bushPrepassPipeline, &w.bushShadowPipeline,
-			&w.shellPipeline, &w.shellEqualPipeline, &w.shellPrepassPipeline };
+			&w.shellPipeline, &w.shellEqualPipeline, &w.shellPrepassPipeline,
+			&w.bushCountPipeline, &w.bladeCountPipeline, &w.shellCountPipeline };
 		for (RenderPipeline *pipeline : pipelines) { onPipeline(*pipeline); }
 		for (RenderPipeline &pipeline : w.shadowPipelines) { onPipeline(pipeline); }
 		for (RenderPipeline &pipeline : w.viewPipelines) { onPipeline(pipeline); }
@@ -5346,7 +5696,7 @@ namespace
 			&w.hbaoPipelineLayout, &w.hbaoApplyPipelineLayout, &w.rayMaskPipelineLayout, &w.rayBlurPipelineLayout,
 			&w.warpPipelineLayout, &w.precipitationPipelineLayout,
 			&w.weatherComputePipelineLayout, &w.weatherDrawPipelineLayout, &w.snowPipelineLayout,
-			&w.bladePipelineLayout };
+			&w.bladePipelineLayout, &w.countPipelineLayout };
 		for (PipelineLayout *layout : layouts) { onLayout(*layout); }
 	}
 
@@ -5568,6 +5918,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	// Milestones 16 and 18: readings copied out in earlier frames.
 	serviceReadbacks();
 	dumpFrameStart(camera, lighting);
+	startTimedFrame();
 
 	// The point lights, as GL gathers them: the visible chunks' lists,
 	// nearest chunk first (the list's end), until maxLights is reached
@@ -5652,6 +6003,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	uniforms.heldLight = glm::vec4((float)glm::clamp(lighting.heldLight, 0, 15), 12.f, 5.f, 0.45f);
 	w.frameHeldLight = uniforms.heldLight;
 	w.grassRadius = w.grassCells ? std::max(lighting.grassRadius, 0.f) : 0.f;
+	// Roadmap G0: the card bush, or the generated blades in its place.
+	w.bushQuads = w.bushWanted ? w.bushLoadedQuads : 0;
 	// Far grass is the sprite. The near card clump ignores this and samples
 	// its own atlas (mixRooibos, blade.w 2).
 	uniforms.bush = glm::vec4((float)w.bushFirst, (float)w.bushQuads, 0.f, w.bushAtlas ? 1.f : 0.f);
@@ -5935,7 +6288,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			shadowPassDesc.colorAttachments = nullptr;
 			shadowPassDesc.depthStencilAttachment = &shadowDepth;
 			shadowPassDesc.occlusionQuerySet = nullptr;
-			shadowPassDesc.timestampWrites = nullptr;
+			shadowPassDesc.timestampWrites = timePass(shadowPassLabels[i]);
 			RenderPassEncoder shadowPass = encoder.beginRenderPass(shadowPassDesc);
 			if (w.arena && shadowCount[i])
 			{
@@ -6016,7 +6369,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			skyPassDesc.colorAttachments = colors;
 			skyPassDesc.depthStencilAttachment = nullptr;
 			skyPassDesc.occlusionQuerySet = nullptr;
-			skyPassDesc.timestampWrites = nullptr;
+			skyPassDesc.timestampWrites = timePass("world sky pass");
 			RenderPassEncoder skyPass = encoder.beginRenderPass(skyPassDesc);
 			skyPass.setPipeline(w.skyPipeline);
 			skyPass.setBindGroup(0, w.skyBindGroup, 0, nullptr);
@@ -6035,9 +6388,13 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		// cell; its blades are one strip, each blade's first and last vertex
 		// doubled to join it to the next (vs_blade).
 		const bool blades = w.bladePipeline && w.grassBindGroup && w.grassCells && w.grassRadius > 0.f;
+		// Roadmap G0: the grass in a pass of its own, after this one.
+		const bool grassApart = w.grassOwnPass;
 		// Up close the grass is the low-poly bush (one strip per card), tufts
 		// and the short clumps both. No bush loaded: the generated blades stay.
-		auto drawBlades = [&](RenderPipeline bladePipe, RenderPipeline bushPipe)
+		// `extra` is the count pass's group 3.
+		auto drawBlades = [&](RenderPassEncoder target, RenderPipeline bladePipe, RenderPipeline bushPipe,
+			BindGroup extra = nullptr)
 		{
 			bool bladesBound = false, bushBound = false;
 			for (int g = 0; g < grassGroups; g++)
@@ -6048,17 +6405,19 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				{
 					if (!bushBound)
 					{
-						pass.setPipeline(bushPipe);
-						pass.setBindGroup(0, w.bindGroup, 0, nullptr);
-						pass.setBindGroup(1, w.peelBindGroup, 0, nullptr);
-						pass.setBindGroup(2, w.grassBindGroup, 0, nullptr);
+						target.setPipeline(bushPipe);
+						target.setBindGroup(0, w.bindGroup, 0, nullptr);
+						target.setBindGroup(1, w.peelBindGroup, 0, nullptr);
+						target.setBindGroup(2, w.grassBindGroup, 0, nullptr);
+						if (extra) { target.setBindGroup(3, extra, 0, nullptr); }
 						bushBound = true;
+						bladesBound = false;
 					}
 					for (uint32_t q = 0; q < w.bushQuads; q++)
 					{
 						// clumpTiles copies of each cell (chunkFaces.wgsl's
 						// bushVertex). A tuft group discards all but the first.
-						pass.draw(4, group.cells * grassClumpTiles, q * 4,
+						target.draw(4, group.cells * grassClumpTiles, q * 4,
 							group.firstCell * grassClumpTiles);
 					}
 				}
@@ -6066,13 +6425,15 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				{
 					if (!bladesBound)
 					{
-						pass.setPipeline(bladePipe);
-						pass.setBindGroup(0, w.bindGroup, 0, nullptr);
-						pass.setBindGroup(1, w.peelBindGroup, 0, nullptr);
-						pass.setBindGroup(2, w.grassBindGroup, 0, nullptr);
+						target.setPipeline(bladePipe);
+						target.setBindGroup(0, w.bindGroup, 0, nullptr);
+						target.setBindGroup(1, w.peelBindGroup, 0, nullptr);
+						target.setBindGroup(2, w.grassBindGroup, 0, nullptr);
+						if (extra) { target.setBindGroup(3, extra, 0, nullptr); }
 						bladesBound = true;
+						bushBound = false;
 					}
-					pass.draw((2 * group.segments + 3) * group.bladesPerCell, group.cells, 0, group.firstCell);
+					target.draw((2 * group.segments + 3) * group.bladesPerCell, group.cells, 0, group.firstCell);
 				}
 			}
 		};
@@ -6080,17 +6441,47 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		// layer's first and last vertex doubled (vs_shell). Every cell in
 		// view; the vertex stage drops those past the shells' reach.
 		const bool shells = blades && w.shellLayers && w.shellPipeline;
-		auto drawShells = [&](RenderPipeline pipeline)
+		auto drawShells = [&](RenderPassEncoder target, RenderPipeline pipeline, BindGroup extra = nullptr)
 		{
-			pass.setPipeline(pipeline);
-			pass.setBindGroup(0, w.bindGroup, 0, nullptr);
-			pass.setBindGroup(1, w.peelBindGroup, 0, nullptr);
-			pass.setBindGroup(2, w.grassBindGroup, 0, nullptr);
-			pass.draw(6 * (w.shellLayers - 1), w.grassCells, 0, 0);
+			target.setPipeline(pipeline);
+			target.setBindGroup(0, w.bindGroup, 0, nullptr);
+			target.setBindGroup(1, w.peelBindGroup, 0, nullptr);
+			target.setBindGroup(2, w.grassBindGroup, 0, nullptr);
+			if (extra) { target.setBindGroup(3, extra, 0, nullptr); }
+			target.draw(6 * (w.shellLayers - 1), w.grassCells, 0, 0);
+		};
+		// The grass's draws, the depth first with the prepass (lit where it
+		// is Equal after), or lit as they go without it.
+		auto drawGrass = [&](RenderPassEncoder target, bool prepassFirst)
+		{
+			if (prepassFirst)
+			{
+				DebugGroup group(target, "grass blades: depth prepass");
+				drawBlades(target, w.bladePrepassPipeline, w.bushPrepassPipeline);
+				if (shells)
+				{
+					DebugGroup group(target, "shells: depth prepass");
+					drawShells(target, w.shellPrepassPipeline);
+				}
+			}
+		};
+		auto shadeGrass = [&](RenderPassEncoder target, bool afterPrepass)
+		{
+			if (blades)
+			{
+				DebugGroup group(target, afterPrepass ? "grass blades (depth Equal)" : "grass blades (depth Less)");
+				drawBlades(target, afterPrepass ? w.bladeEqualPipeline : w.bladePipeline,
+					afterPrepass ? w.bushEqualPipeline : w.bushPipeline);
+			}
+			if (shells)
+			{
+				DebugGroup group(target, afterPrepass ? "shells (depth Equal)" : "shells (depth Less)");
+				drawShells(target, afterPrepass ? w.shellEqualPipeline : w.shellPipeline);
+			}
 		};
 		// With the prepass the blades' depth goes down with the chunks',
 		// before anything is lit.
-		const bool bladesInPrepass = blades && depthPrepass && w.arena && opaqueCount;
+		const bool bladesInPrepass = blades && depthPrepass && w.arena && opaqueCount && !grassApart;
 		if (w.arena && opaqueCount)
 		{
 			if (depthPrepass)
@@ -6099,31 +6490,12 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				bindFaces(pass, w.prepassPipeline, false);
 				drawRecords(pass, mode, 0, opaqueCount);
 			}
-			if (bladesInPrepass)
-			{
-				DebugGroup group(pass, "grass blades: depth prepass");
-				drawBlades(w.bladePrepassPipeline, w.bushPrepassPipeline);
-				if (shells)
-				{
-					DebugGroup group(pass, "shells: depth prepass");
-					drawShells(w.shellPrepassPipeline);
-				}
-			}
+			drawGrass(pass, bladesInPrepass);
 			DebugGroup group(pass, depthPrepass ? "chunks: solid (depth Equal)" : "chunks: solid (depth Less)");
 			bindFaces(pass, depthPrepass ? w.pipeline : w.solidLessPipeline, true);
 			drawRecords(pass, mode, 0, opaqueCount);
 		}
-		if (blades)
-		{
-			DebugGroup group(pass, bladesInPrepass ? "grass blades (depth Equal)" : "grass blades (depth Less)");
-			drawBlades(bladesInPrepass ? w.bladeEqualPipeline : w.bladePipeline,
-				bladesInPrepass ? w.bushEqualPipeline : w.bushPipeline);
-		}
-		if (shells)
-		{
-			DebugGroup group(pass, bladesInPrepass ? "shells (depth Equal)" : "shells (depth Less)");
-			drawShells(bladesInPrepass ? w.shellEqualPipeline : w.shellPipeline);
-		}
+		if (!grassApart) { shadeGrass(pass, bladesInPrepass); }
 
 		// Dropped block items: opaque, so before the transparent passes (GL
 		// draws entities between its solid pass and the depth copy).
@@ -6137,6 +6509,108 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		}
 		pass.end();
 		pass.release();
+
+		// Roadmap G0: the grass alone, loading every target the opaque pass
+		// stored: its depth first, then lit where it is Equal, as above. The
+		// ground under it was lit in the opaque pass whether the grass hides
+		// it or not, so this pass is the grass's own draws, and the frame
+		// is a little dearer than with the grass in the opaque pass.
+		if (grassApart)
+		{
+			RenderPassEncoder grassPass = beginGBufferPass(encoder, false, "world grass pass");
+			const bool prepassHere = blades && depthPrepass;
+			drawGrass(grassPass, prepassHere);
+			shadeGrass(grassPass, prepassHere);
+			grassPass.end();
+			grassPass.release();
+		}
+
+		// Roadmap G0: what the grass draws, counted. The CPU's share from
+		// the draws themselves (as bushVertex, bladeVertex and vs_shell make
+		// them: a tuft keeps one copy of clumpTiles, a bare top's copies go
+		// with the short grass's clumps; a blade's strip has its first and
+		// last vertex doubled, as has a shell layer's).
+		{
+			GrassCounts counts;
+			for (int g = 0; g < grassGroups && blades; g++)
+			{
+				const GrassGroup &group = w.grassGroupsNow[g];
+				if (!group.cells) { continue; }
+				const bool tuft = (g % 2) == 1;
+				(tuft ? counts.tuftCells : counts.bareCells) += group.cells;
+				if (w.bushQuads)
+				{
+					const uint64_t copies = tuft ? group.cells
+						: (lighting.grassClumps > 0.f ? (uint64_t)group.cells * grassClumpTiles : 0);
+					counts.instances += copies;
+					counts.triangles += copies * w.bushQuads * 2;
+					counts.draws += w.bushQuads;
+				}
+				else if (group.bladesPerCell)
+				{
+					counts.instances += group.cells;
+					counts.triangles += (uint64_t)group.cells * group.bladesPerCell * (2 * group.segments - 1);
+					counts.draws += 1;
+				}
+			}
+			if (shells)
+			{
+				counts.instances += w.grassCells;
+				counts.triangles += (uint64_t)w.grassCells * (w.shellLayers - 1) * 2;
+				counts.draws += 1;
+			}
+			w.grassCountsNow = counts;
+		}
+
+		// The fragments, by drawing the grass again (fs_*Count) with no depth
+		// test: each fragment the cut leaves adds one, and one more if it is
+		// on top of the scene's depth. Only while no count is being read.
+		if (w.fragmentCountWanted && blades && w.countState == World::Readback::Idle && w.countBindGroupLayout
+			&& w.bushCountPipeline && w.bladeCountPipeline && w.shellCountPipeline)
+		{
+			if (!w.countBindGroup || w.countBoundDepth != w.depthSampleView)
+			{
+				if (w.countBindGroup) { w.countBindGroup.release(); w.countBindGroup = nullptr; }
+				BindGroupEntry entries[2] = {};
+				for (uint32_t i = 0; i < 2; i++) { entries[i] = Default; entries[i].binding = i; }
+				entries[0].textureView = w.depthSampleView;
+				entries[1].buffer = w.countBuffer;
+				entries[1].offset = 0;
+				entries[1].size = 8;
+				BindGroupDescriptor desc = Default;
+				desc.label = StringView("world grass count bind group");
+				desc.layout = w.countBindGroupLayout;
+				desc.entryCount = 2;
+				desc.entries = entries;
+				w.countBindGroup = wgpuDevice().createBindGroup(desc);
+				w.countBoundDepth = w.depthSampleView;
+			}
+			if (w.countBindGroup)
+			{
+				encoder.clearBuffer(w.countBuffer, 0, 8);
+				RenderPassColorAttachment color = Default;
+				color.view = w.gBufferViews[GColor];
+				color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+				color.resolveTarget = nullptr;
+				color.loadOp = LoadOp::Load;
+				color.storeOp = StoreOp::Store;
+				RenderPassDescriptor passDesc = Default;
+				passDesc.label = StringView("world grass count pass");
+				passDesc.colorAttachmentCount = 1;
+				passDesc.colorAttachments = &color;
+				passDesc.depthStencilAttachment = nullptr;
+				passDesc.occlusionQuerySet = nullptr;
+				passDesc.timestampWrites = timePass("world grass count pass");
+				RenderPassEncoder countPass = encoder.beginRenderPass(passDesc);
+				drawBlades(countPass, w.bladeCountPipeline, w.bushCountPipeline, w.countBindGroup);
+				if (shells) { drawShells(countPass, w.shellCountPipeline, w.countBindGroup); }
+				countPass.end();
+				countPass.release();
+				encoder.copyBufferToBuffer(w.countBuffer, 0, w.countReadBuffer, 0, 8);
+				w.countState = World::Readback::Copied;
+			}
+		}
+		if (!blades) { w.countShaded = 0; w.countOnTop = 0; }
 
 		dumpTexture(encoder, w.gBufferTextures[GColor], DumpKind::Scene, "opaque-color",
 			"Opaque pass: chunks and dropped items, lit, into the G-buffer's HDR color");
@@ -6406,7 +6880,7 @@ void renderTransparent()
 				passDesc.colorAttachments = nullptr;
 				passDesc.depthStencilAttachment = &depthAttachment;
 				passDesc.occlusionQuerySet = nullptr;
-				passDesc.timestampWrites = nullptr;
+				passDesc.timestampWrites = timePass("world water depth pass");
 				RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
 				bindFaces(pass, w.waterDepthPipeline, false);
 				drawRecords(pass, mode, peelFirst, peelCount);
@@ -6681,7 +7155,8 @@ void setSnow(const SnowLayer &snow)
 void setGrassBush(int firstRow, int quads)
 {
 	w.bushFirst = firstRow;
-	w.bushQuads = quads > 0 ? (uint32_t)quads : 0;
+	w.bushLoadedQuads = quads > 0 ? (uint32_t)quads : 0;
+	w.bushQuads = w.bushWanted ? w.bushLoadedQuads : 0;
 }
 
 void setGrassCells(const std::vector<glm::ivec4> &cells, const GrassGroup groups[grassGroups])
@@ -6722,6 +7197,67 @@ void setGrassCells(const std::vector<glm::ivec4> &cells, const GrassGroup groups
 	}
 	w.grassCells = (uint32_t)cells.size();
 }
+
+void setGpuTiming(bool on) { w.timerWanted = on; }
+
+bool gpuTimingAvailable() { return w.timerSet != nullptr; }
+
+std::vector<GpuPassTime> gpuPassTimes(int window)
+{
+	std::vector<GpuPassTime> out;
+	const size_t n = (size_t)std::clamp(window, 1, (int)timerHistory);
+	for (const World::TimerStat &stat : w.timerStats)
+	{
+		GpuPassTime t;
+		t.name = stat.name;
+		t.last = stat.last;
+		// The newest n of the ring: back from the one before `next`.
+		const size_t have = std::min(n, stat.ms.size());
+		double sum = 0, squares = 0;
+		for (size_t i = 0; i < have; i++)
+		{
+			const size_t at = (stat.next + stat.ms.size() - 1 - i) % stat.ms.size();
+			sum += stat.ms[at];
+			squares += stat.ms[at] * stat.ms[at];
+		}
+		t.samples = (int)have;
+		if (have)
+		{
+			t.mean = sum / have;
+			t.spread = std::sqrt(std::max(squares / have - t.mean * t.mean, 0.0));
+		}
+		out.push_back(t);
+	}
+	return out;
+}
+
+void resetGpuTimes()
+{
+	for (World::TimerStat &stat : w.timerStats) { stat.ms.clear(); stat.next = 0; stat.last = 0; }
+}
+
+uint64_t gpuTimingReadings() { return w.timerReadings; }
+
+double gpuTimestampNsPerTick()
+{
+	const double t = measuredTicksPerNs();
+	return t > 0 ? 1.0 / t : w.timerNsPerTick;
+}
+
+void setGrassOwnPass(bool on) { w.grassOwnPass = on; }
+
+void setGrassNearBush(bool on) { w.bushWanted = on; }
+
+GrassCounts grassCounts()
+{
+	GrassCounts c = w.grassCountsNow;
+	c.fragmentsCounted = w.fragmentCountWanted && w.countReadings > 0;
+	c.fragmentsShaded = w.countShaded;
+	c.fragmentsOnTop = w.countOnTop;
+	return c;
+}
+
+void setGrassFragmentCounting(bool on) { w.fragmentCountWanted = on; }
 
 int sunVisibleSamples()
 {
@@ -6894,6 +7430,16 @@ void shutdown()
 				<< 1000.0 * w.recordMsTotal / w.timedFrames << " us, frame "
 				<< w.frameMsTotal / w.timedFrames << " ms\n";
 		}
+		// Roadmap G0: the GPU's time per pass, over the last readings.
+		if (w.timerReadings)
+		{
+			std::cout << "WebGPU GPU time (ms, mean of the last readings; " << w.timerReadings << " readings):";
+			for (const GpuPassTime &t : gpuPassTimes())
+			{
+				std::cout << " " << t.name << " " << t.mean << " +- " << t.spread << ";";
+			}
+			std::cout << " " << gpuTimestampNsPerTick() << " ns a tick\n";
+		}
 	}
 
 	releaseTargets();
@@ -7057,6 +7603,27 @@ void shutdown()
 	w.grassCellCapacity = 0;
 	w.grassCells = 0;
 	w.grassCellsUploaded.clear();
+	// Roadmap G0: the grass count and the pass timestamps.
+	for (RenderPipeline *pipeline : { &w.bushCountPipeline, &w.bladeCountPipeline, &w.shellCountPipeline })
+	{
+		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
+	}
+	if (w.countBindGroup) { w.countBindGroup.release(); w.countBindGroup = nullptr; }
+	w.countBoundDepth = nullptr;
+	if (w.countPipelineLayout) { w.countPipelineLayout.release(); w.countPipelineLayout = nullptr; }
+	if (w.countBindGroupLayout) { w.countBindGroupLayout.release(); w.countBindGroupLayout = nullptr; }
+	if (w.countReadBuffer && w.countState == World::Readback::Mapped) { w.countReadBuffer.unmap(); }
+	w.countState = World::Readback::Idle;
+	for (Buffer *buffer : { &w.countBuffer, &w.countReadBuffer }) { if (*buffer) { buffer->release(); *buffer = nullptr; } }
+	for (uint32_t k = 0; k < World::timerRing; k++)
+	{
+		if (w.timerReadBuffers[k] && w.timerStates[k] == World::Readback::Mapped) { w.timerReadBuffers[k].unmap(); }
+		w.timerStates[k] = World::Readback::Idle;
+		if (w.timerReadBuffers[k]) { w.timerReadBuffers[k].release(); w.timerReadBuffers[k] = nullptr; }
+	}
+	if (w.timerResolveBuffer) { w.timerResolveBuffer.release(); w.timerResolveBuffer = nullptr; }
+	if (w.timerSet) { w.timerSet.release(); w.timerSet = nullptr; }
+	w.timerSlot = -1;
 	// Weather particles.
 	for (BindGroup *group : { &w.weatherComputeBindGroup, &w.weatherDrawBindGroup })
 	{

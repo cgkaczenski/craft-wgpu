@@ -445,6 +445,68 @@ namespace wgpuWorld
 	// and lines). Draws at once, after the world, on its depth.
 	void renderLines(const std::vector<glm::vec3> &points);
 
+	// ---- Roadmap G0: the grass bench's measuring -------------------------
+
+	// GPU time per pass, from timestamp queries (the TimestampQuery
+	// feature). Off by default; on, each timed frame writes two timestamps
+	// per pass. gpuTimingAvailable is false before the first frame and on an
+	// adapter without the feature.
+	void setGpuTiming(bool on);
+	bool gpuTimingAvailable();
+	// The passes' times, by group ("shadow 0", "sky", "opaque", "grass",
+	// "entities", "transparent", "post", ...: a group's passes summed in a
+	// frame), in the order first seen, and "frame": the first timed pass's
+	// start to the last's end. A pass's time is what it adds to the frame:
+	// from the later of its start and the latest end of the passes recorded
+	// before it, to its end (a tiled GPU starts a pass's vertex stage long
+	// before the pass before it is done). Over the last `window` readings (at most
+	// 120): the mean, the spread (the standard deviation of a reading) and
+	// how many there were. The last reading alone in `last`.
+	struct GpuPassTime
+	{
+		const char *name = nullptr;
+		double last = 0, mean = 0, spread = 0;
+		int samples = 0;
+	};
+	std::vector<GpuPassTime> gpuPassTimes(int window = 120);
+	// Forgets every reading, so the next means are of what is drawn now.
+	void resetGpuTimes();
+	// How many readings have come back since the start.
+	uint64_t gpuTimingReadings();
+	// Nanoseconds per timestamp tick, as checked against the CPU's clock
+	// over the run so far (1 is what WebGPU promises).
+	double gpuTimestampNsPerTick();
+
+	// The grass (blades, the card bush, shells) in a render pass of its own
+	// after the opaque pass, loading what that left, so that its GPU time
+	// is read alone. The pass is there even with no grass to draw, so its
+	// cost without grass can be read too.
+	void setGrassOwnPass(bool on);
+	// The card bush up close (true, the default, when it is loaded), or the
+	// generated blades in its place.
+	void setGrassNearBush(bool on);
+
+	// What the grass drew in the last frame: the cells in view (tufts and
+	// bare tops), the instances and triangles the vertex stage makes
+	// (copies a tuft drops are left out; the counts before the distance cut
+	// in the vertex stage), and, while counting is on, its fragments a few
+	// frames ago: every fragment the alpha cut leaves (each layer of
+	// overdraw), and those on top (where the grass is what is seen). The
+	// fragments are counted by drawing the grass again in a pass of its own
+	// ("grass count"), so the count costs time there, not in the grass's
+	// own passes.
+	struct GrassCounts
+	{
+		uint64_t tuftCells = 0, bareCells = 0;
+		uint64_t instances = 0;
+		uint64_t triangles = 0;
+		uint64_t draws = 0;
+		bool fragmentsCounted = false;
+		uint32_t fragmentsShaded = 0, fragmentsOnTop = 0;
+	};
+	GrassCounts grassCounts();
+	void setGrassFragmentCounting(bool on);
+
 	// Milestone 20: rebuilds every pipeline from the WGSL files on disk
 	// (Renderer::reloadShaders: the R key, or a shading setting that GL
 	// recompiles for). All or nothing: if any file fails to compile or a

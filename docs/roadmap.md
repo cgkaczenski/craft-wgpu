@@ -969,7 +969,7 @@ Each of these becomes a switch or a slider in the grass test bench (G1).
 
 ### Grass test bench: techniques and their costs
 
-Ideas; nothing is built. Drafted 2026-11-18. The `debug-grass` world becomes
+Drafted 2026-11-18; G0 (the bench) is built. The `debug-grass` world becomes
 a lab, not a level: one flat field, fixed camera bookmarks, noon held, the
 wind under control, and every grass technique a switch in a panel, so that a
 look and its cost can be compared side by side. The aim is to learn what
@@ -1037,6 +1037,86 @@ is a guess.
 **Done when:** the card bush's time on and off can be read in the panel and
 the difference is steady to a tenth of a millisecond; one command makes a
 contact sheet of two presets.
+
+**Built (2026-11-19),** in `grassBench.cpp` and `wgpuWorld.cpp`:
+- **The timestamps work here.** The M6 offers `TimestampQuery` through Metal
+  (wgpu-native 24.0.3), inside encoders too, and the device now asks for it.
+  wgpu-native has no getter for the timestamp period, so the timer checks
+  its ticks against the CPU clock after 5 s: 0.998 to 1.001 ticks a
+  nanosecond, so a tick is a nanosecond. Every pass of a frame is timed
+  (48 at most, 3 readbacks in flight) and grouped by name: shadow 0/1/2,
+  sky, opaque, grass, grass count, entities, transparent, snow, weather,
+  sun, post, bloom, ao. One-off passes (block textures, icons) are not.
+- **What a pass's time means.** The tiled GPU starts a pass's vertex work
+  before the pass before it ends, so begin to end overcounts (post read
+  15 ms inside a 10 ms frame). A pass's time is what it adds: its end less
+  the later of its begin and the latest end before it. The groups then sum
+  to "frame", from the first begin to the last end. Each group shows the
+  last reading, the mean of the last 120 and the spread; Mark/Reset in the
+  panel starts the means over. Timing costs a little itself: a sample shows
+  wgpu resetting the queries with a blit at each timed pass's end.
+- **Grass in its own pass,** while the bench is on: a "world grass pass"
+  after the opaque one, loading every G-buffer target, with the prepass and
+  then the colour. The first try worked, so the fallback (opaque with less
+  opaque without) is not built. The ground under the grass is then shaded
+  in the opaque pass, so a frame with the bench on costs a little more than
+  one without.
+- **Counts:** grass cells with tufts and bare, bush copies, triangles and
+  draws from the CPU; fragments from a separate count pass (no depth
+  attachment, colour writes off, two atomics: every fragment the cut lets
+  through, and those on top of the scene's depth). Atomics in the colour
+  pass would turn off early-Z and change what is timed; the count pass has
+  its own group, "grass count", outside "grass".
+- **Bookmarks** "Eye level", "Looking down" and "Horizon" on the debug-grass
+  field; F7 the next (Shift+F7 back), F8 lets go, or the panel. While the
+  bench is on it holds noon, the wind (`grassWindOverride`) and the sway,
+  which runs on the animation's clock, not the wind
+  (`animationTimeOverride`, 10 s).
+- **Presets** "Cards", "Blades", "No grass" and "Shells" are built in; the
+  panel saves the current switches by name to `resources/grassBench.txt`
+  (not beside the world: worlds are not in git), with the bookmarks and the
+  held time. `OURCRAFT_GRASS_PRESET=<name>` applies one at the start,
+  `OURCRAFT_GRASS_BOOKMARK=<name or number>` holds a view,
+  `OURCRAFT_GRASS_BENCH=1` opens the window.
+- **The contact sheet:** `OURCRAFT_GRASS_SHEET=Cards,Blades` (or `all`)
+  renders each preset from each bookmark with the HUD hidden, waits for the
+  means to settle, writes `grassContactSheet.png` (or
+  `OURCRAFT_GRASS_SHEET_OUT`) with each tile's times and counts under it,
+  and a `.tsv` of the numbers beside it, then quits.
+
+**Measured (2026-11-19),** at 960×540 (`OURCRAFT_WINDOW=960x540`; the
+window is 500×500 without it), from "Eye level", 1500 frames a run, two runs
+each, the mean of the last 120 readings:
+
+| Preset | grass | its count pass | opaque | frame |
+|---|---|---|---|---|
+| Cards | 2.648, 2.608 ms (spread 0.15, 0.17) | 2.30, 2.29 | 0.89, 0.89 | 9.99, 9.83 |
+| No grass | 0.015, 0.025 (the empty pass) | none | 2.12, 2.09 | 6.36, 6.25 |
+
+The card bush's grass pass reads the same to 0.04 ms from run to run (the
+standard error of a mean of 120 readings is about 0.015), which is G0's tenth of a
+millisecond; an empty grass pass costs about 0.02 ms. Compare a technique by
+its own pass, not by the frame or the passes around it: without the grass
+the opaque pass reads more than twice as long, with five times the spread,
+most likely the GPU's clock falling when the frame is light (not checked).
+
+The contact sheet of "Cards" and "No grass" (six tiles, 2920×1276) takes
+one command and 34 s:
+
+```
+OURCRAFT_WORLD=<a copy of debug-grass> OURCRAFT_SPAWN=0,9,0 OURCRAFT_WINDOW=960x540 \
+OURCRAFT_GRASS_SHEET="Cards,No grass" OURCRAFT_GRASS_SHEET_OUT=sheet.png ./build/ourCraft
+```
+
+Cards: 580 bush copies and 148k triangles at eye level, 3.8 million
+fragments through the cut of which 0.29 million end on top; looking down,
+60 copies, 15k triangles, 2.1 million fragments (0.37 million on top), the
+pass 0.72 ms. Most of the bush's fragments are hidden behind others, which
+is what G1 onward can work on. While the sheet runs the HUD, the held item
+(now hidden with the UI, like the hand) and the block outline are off.
+
+A note for scripted runs from zsh: `OURCRAFT_INPUT="$frames:quit"` reads
+`:q` as a modifier and the run never quits; write `"${frames}:quit"`.
 
 #### G1. What exists, as switches
 
@@ -1113,7 +1193,7 @@ something only a volume can show.
 **What the demo is.** Three parts, about 900 lines.
 
 - **The fill** (`Voxelizer.cs`, `Voxelize.compute`). A grid of quarter-unit
-  cells. The level's meshes are voxelized into a "solid" grid once (a
+  cells. The level's meshes are voxelized into a "solid" grid once (the
   triangle-box test of every cell against every triangle). The smoke's seed
   cell is set to 16. Each pass, an empty cell takes its six neighbours'
   largest value less one; a solid cell beside smoke is set to 1, which stops

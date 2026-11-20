@@ -2593,3 +2593,41 @@ fn fs_decal(in: VertexOutput) -> @location(0) vec4f {
     if (c.a < 0.01) { discard; }
     return vec4f(c.rgb, 1.0);
 }
+
+// ---- Roadmap G0: the grass's fragments, counted ---------------------------
+// The grass drawn again in a pass of its own ("world grass count pass", no
+// depth attachment, nothing written to the colour), each fragment the
+// prepass's cut leaves adding one to grassFragments[0], and one more to [1]
+// if it is on top: its depth no farther than the scene's, which the grass's
+// own prepass wrote. So [0] is every layer of grass a pixel has and [1] the
+// pixels where the grass is what is seen. Atomics in the colour pass would
+// change what is timed there (a fragment stage that writes memory loses the
+// early depth test), hence the pass of its own.
+@group(3) @binding(0) var countDepth: texture_depth_2d;
+@group(3) @binding(1) var<storage, read_write> grassFragments: array<atomic<u32>, 2>;
+
+fn countGrassFragment(in: VertexOutput) {
+    atomicAdd(&grassFragments[0], 1u);
+    let scene = textureLoad(countDepth, vec2i(in.position.xy), 0);
+    if (in.position.z <= scene) { atomicAdd(&grassFragments[1], 1u); }
+}
+
+@fragment
+fn fs_bushCount(in: VertexOutput) {
+    let sampled = textureSample(blockTextures, blockSampler, faceUV(in), in.layer);
+    let albedo = mixRooibos(in, sampled, vec3f(0.5, 0.5, 1.0), vec3f(1.0, 0.0, 0.0)).albedo;
+    if (albedo.a <= 0.0 || spriteDissolved(in)) { return; }
+    countGrassFragment(in);
+}
+
+@fragment
+fn fs_bladeCount(in: VertexOutput) {
+    if (bladeDissolved(in)) { return; }
+    countGrassFragment(in);
+}
+
+@fragment
+fn fs_shellCount(in: VertexOutput) {
+    if (shellCut(in)) { return; }
+    countGrassFragment(in);
+}

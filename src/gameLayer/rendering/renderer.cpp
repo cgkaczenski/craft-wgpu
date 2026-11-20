@@ -2613,6 +2613,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	{
 		static const auto animationStart = std::chrono::steady_clock::now();
 		lighting.animationTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - animationStart).count();
+		if (animationTimeOverride >= 0.f) { lighting.animationTime = animationTimeOverride; }
 	}
 	lighting.waveTime = waveTime;
 	lighting.waterMove = waterTimer;
@@ -2683,7 +2684,8 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 			const char *env = std::getenv("OURCRAFT_GRASS");
 			return env ? std::atoi(env) : -1;
 		}();
-		const bool blades = environmentGrass >= 0 ? environmentGrass != 0 : getShadingSettings().grassBlades != 0;
+		bool blades = environmentGrass >= 0 ? environmentGrass != 0 : getShadingSettings().grassBlades != 0;
+		if (grassBladesOverride >= 0) { blades = grassBladesOverride != 0; }
 		// Shells (roadmap S0): the panel's, or the environment's for
 		// scripted screenshots.
 		static bool shellsStarted = false;
@@ -2743,7 +2745,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		lighting.grassRadius = blades ? grassRadius : 0.f;
 		lighting.grassDensity = grassDensity;
 		lighting.grassClumps = grassClumps;
-		lighting.wind = waveWind;
+		lighting.wind = grassWindOverride >= 0.f ? grassWindOverride : waveWind;
 	}
 	// OURCRAFT_PREPASS=0|1 sets the depth prepass (the panel's zprepass), for
 	// timing one against the other.
@@ -3110,6 +3112,7 @@ void Renderer::renderEntities(
 	// block draws nothing, as in GL).
 	int heldItemType = 0;
 	int heldModelBlock = 0;
+	if (showHand) // with the UI hidden the held item goes with the hand
 	{
 		const int held = heldTypeOf(entityManager, currentHeldItemIndex);
 		if (held >= ItemsStartPoint) { heldItemType = held; }

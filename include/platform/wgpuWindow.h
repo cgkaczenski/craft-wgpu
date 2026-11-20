@@ -7,7 +7,9 @@
 
 
 
+#include <functional>
 #include <string>
+#include <vector>
 
 struct GLFWwindow;
 
@@ -27,6 +29,10 @@ namespace wgpuWindow
 	// Saves this frame, as drawn (UI included), as a PNG at `path` when
 	// endFrame presents it. For the game's bug snapshots (Command+F2).
 	void requestScreenshot(const std::string &path);
+
+	// Hands this frame, as drawn, to `take` (RGBA, rows top first) when
+	// endFrame presents it: the grass bench's contact sheet (roadmap G0).
+	void requestScreenshotPixels(std::function<void(const std::vector<unsigned char> &, int, int)> take);
 
 	void shutdown();
 

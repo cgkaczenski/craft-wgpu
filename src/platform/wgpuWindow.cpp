@@ -130,6 +130,13 @@ static std::string requestedScreenshot; // requestScreenshot's path, until endFr
 
 void requestScreenshot(const std::string &path) { requestedScreenshot = path; }
 
+static std::function<void(const std::vector<unsigned char> &, int, int)> requestedPixels;
+
+void requestScreenshotPixels(std::function<void(const std::vector<unsigned char> &, int, int)> take)
+{
+	requestedPixels = std::move(take);
+}
+
 void endFrame()
 {
 	// WGPU_SCREENSHOT_FRAME=N saves frame N as screenshot-frameN.png in the
@@ -140,18 +147,22 @@ void endFrame()
 	static const char *shotAt = std::getenv("WGPU_SCREENSHOT_FRAME");
 	++frameIndex;
 	bool shoot = false;
+	bool scheduled = false; // one of WGPU_SCREENSHOT_FRAME's frames
 	for (const char *p = shotAt; p && *p; )
 	{
 		char *end = nullptr;
 		const long long frame = std::strtoll(p, &end, 10);
 		if (end == p) { break; }
-		if (frame == frameIndex) { shoot = true; }
+		if (frame == frameIndex) { shoot = true; scheduled = true; }
 		p = (*end == ',') ? end + 1 : end;
 	}
 
 	std::string requested;
 	requested.swap(requestedScreenshot);
 	if (!requested.empty()) { shoot = true; }
+	std::function<void(const std::vector<unsigned char> &, int, int)> take;
+	take.swap(requestedPixels);
+	if (take) { shoot = true; }
 
 	// The capture is taken inside wgpuEndFrame, so ask before it.
 	if (shoot) { render::wgpuRequestFrameCapture(); }
@@ -162,6 +173,12 @@ void endFrame()
 	int width = 0, height = 0;
 	if (shoot && render::wgpuTakeFrameCapture(pixels, width, height))
 	{
+		if (take)
+		{
+			take(pixels, width, height);
+			// Only the pixels were asked for this frame.
+			if (requested.empty() && !scheduled) { return; }
+		}
 		std::string name = requested.empty()
 			? "screenshot-frame" + std::to_string(frameIndex) + ".png" : requested;
 		if (stbi_write_png(name.c_str(), width, height, 4, pixels.data(), width * 4))

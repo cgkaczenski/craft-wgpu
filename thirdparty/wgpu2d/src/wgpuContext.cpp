@@ -3163,13 +3163,16 @@ bool wgpuInit(WGPUSurface surface, int width, int height)
 	// of the face arena) and, for one call per pass, wgpu-native's
 	// MultiDrawIndirect. Its G-buffer's HDR color and bloom targets are
 	// rg11b10ufloat, which a render pass may only draw into with
-	// RG11B10UfloatRenderable. Callers check device.hasFeature before using
-	// them.
+	// RG11B10UfloatRenderable. TimestampQuery times its passes on the GPU
+	// (the grass bench, roadmap G0); asking for it costs nothing until a
+	// pass is given timestamp writes. Callers check device.hasFeature before
+	// using them.
 	std::vector<WGPUFeatureName> requiredFeatures;
 	const WGPUFeatureName wanted[] = {
 		WGPUFeatureName_IndirectFirstInstance,
 		(WGPUFeatureName)WGPUNativeFeature_MultiDrawIndirect,
 		WGPUFeatureName_RG11B10UfloatRenderable,
+		WGPUFeatureName_TimestampQuery,
 	};
 	for (WGPUFeatureName f : wanted)
 	{

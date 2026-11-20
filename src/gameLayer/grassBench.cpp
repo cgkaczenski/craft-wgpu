@@ -1,0 +1,917 @@
+#include "grassBench.h"
+#include "rendering/renderer.h"
+#include "rendering/wgpuWorld.h"
+#include "wgpuWindow.h"
+#include "platformInput.h"
+
+#include <imgui.h>
+#include <stb_image_write/stb_image_write.h>
+#include <stb_truetype/stb_truetype.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace grassBench
+{
+namespace
+{
+	// ---- Presets and bookmarks --------------------------------------------
+
+	// Every grass switch the bench knows, by name. The renderer's own
+	// (reach, density, clumps, shells) are copied onto it when a preset is
+	// applied, and can be moved after; the rest the bench holds each frame.
+	struct Preset
+	{
+		std::string name;
+		int grass = 1;         // the grass drawn at all (the Grass setting held)
+		int bush = 1;          // the card bush up close; 0: the generated blades
+		float reach = 22;      // Renderer::grassRadius
+		float density = 1;     // Renderer::grassDensity
+		float clumps = 1;      // Renderer::grassClumps
+		float wind = 0.35f;    // the wind, 0..1 (0.35 clear weather, 1 a storm)
+		int still = 1;         // the animation's clock held: nothing sways
+		int prepass = -1;      // the depth prepass: -1 as it is, 0 off, 1 on
+		ShellSettings shells;
+	};
+
+	struct Field
+	{
+		const char *key;
+		float *f;
+		int *i;
+	};
+
+	std::vector<Field> fields(Preset &p)
+	{
+		ShellSettings &s = p.shells;
+		return {
+			{"grass", nullptr, &p.grass}, {"bush", nullptr, &p.bush},
+			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
+			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
+			{"shells.count", nullptr, &s.count}, {"shells.length", &s.length, nullptr},
+			{"shells.distanceAttenuation", &s.distanceAttenuation, nullptr}, {"shells.density", &s.density, nullptr},
+			{"shells.noiseMin", &s.noiseMin, nullptr}, {"shells.noiseMax", &s.noiseMax, nullptr},
+			{"shells.thickness", &s.thickness, nullptr}, {"shells.curvature", &s.curvature, nullptr},
+			{"shells.displacementStrength", &s.displacementStrength, nullptr},
+			{"shells.red", &s.color.r, nullptr}, {"shells.green", &s.color.g, nullptr},
+			{"shells.blue", &s.color.b, nullptr},
+			{"shells.occlusionAttenuation", &s.occlusionAttenuation, nullptr},
+			{"shells.occlusionBias", &s.occlusionBias, nullptr}, {"shells.reach", &s.reach, nullptr},
+			{"shells.view", nullptr, &s.view},
+		};
+	}
+
+	// A fixed view on the field: the eye's place (the feet 1.5 below) and
+	// where it looks, in degrees.
+	struct Bookmark
+	{
+		std::string name;
+		glm::dvec3 eye = {0.5, 10.0, 0.5};
+		float yaw = 0, pitch = 0;
+	};
+
+	// The debug-grass field: grass blocks at y 8 (their tops at 8.5), a tuft
+	// on each at y 9, so a standing eye is at 10.
+	std::vector<Bookmark> defaultBookmarks()
+	{
+		return {
+			{"Eye level", {0.5, 10.0, 0.5}, 75.9f, -13.5f},
+			{"Looking down", {0.5, 10.0, 0.5}, 75.9f, -60.f},
+			{"Horizon", {0.5, 10.0, 0.5}, 75.9f, -2.f},
+		};
+	}
+
+	std::vector<Preset> defaultPresets()
+	{
+		Preset cards;
+		cards.name = "Cards";
+		Preset blades = cards;
+		blades.name = "Blades";
+		blades.bush = 0;
+		Preset none = cards;
+		none.name = "No grass";
+		none.grass = 0;
+		Preset shells = cards;
+		shells.name = "Shells";
+		shells.shells.count = 16;
+		return {cards, blades, none, shells};
+	}
+
+	struct Tile
+	{
+		std::string preset, bookmark;
+		std::vector<unsigned char> rgba;
+		int width = 0, height = 0;
+		std::vector<wgpuWorld::GpuPassTime> times;
+		wgpuWorld::GrassCounts counts;
+	};
+
+	// The contact sheet's run: each preset from each bookmark, in turn.
+	struct Sheet
+	{
+		bool active = false;
+		std::vector<int> presets;
+		size_t tile = 0;            // presets x bookmarks, bookmarks fastest
+		int phase = 0;              // 0 waiting for the world, 1 settling, 2 timing, 3 waiting for the pixels
+		int frames = 0;             // in this phase
+		std::vector<Tile> tiles;
+		std::string out = "grassContactSheet.png";
+		bool pixelsIn = false;
+		std::vector<unsigned char> pixels;
+		int pixelWidth = 0, pixelHeight = 0;
+		bool done = false;
+		bool quitAfter = false;     // a scripted sheet ends the run
+	};
+
+	// How long a tile takes: the world settles (the grass's cells, the
+	// shadows, the auto exposure), then its times are gathered.
+	constexpr int sheetStartFrames = 360;
+	constexpr int sheetSettleFrames = 150;
+	constexpr int sheetTimeFrames = 180;
+
+	struct Bench
+	{
+		bool loaded = false;
+		std::string path = RESOURCES_PATH "grassBench.txt";
+		std::vector<Preset> presets;
+		std::vector<Bookmark> bookmarks;
+		float dayTime = 0.25f;     // noon
+		float stillTime = 10.f;    // the clock, in seconds, while it is held
+
+		bool on = false;           // holding: the day time, wind, clock, the preset's switches
+		Preset current;            // the switches held (and the last applied preset's name)
+		int bookmark = -1;
+		bool holdCamera = false;
+		bool timing = true;
+		bool ownPass = true;
+		bool countFragments = true;
+		bool window = false;
+		char saveName[64] = "";
+		std::string message;
+		std::vector<wgpuWorld::GpuPassTime> mark; // "Mark": the times compared against
+		Sheet sheet;
+		bool quit = false;
+		long long frame = 0;
+	};
+
+	Bench &bench()
+	{
+		static Bench b;
+		return b;
+	}
+
+	std::string trim(const std::string &s)
+	{
+		const size_t a = s.find_first_not_of(" \t\r\n");
+		if (a == std::string::npos) { return ""; }
+		const size_t b = s.find_last_not_of(" \t\r\n");
+		return s.substr(a, b - a + 1);
+	}
+
+	// The file: "[preset Name]" and "[bookmark Name]" sections of
+	// "key = value" lines, and a "[bench]" section; # starts a comment.
+	bool loadFile()
+	{
+		Bench &b = bench();
+		std::ifstream in(b.path);
+		if (!in) { return false; }
+		std::vector<Preset> presets;
+		std::vector<Bookmark> bookmarks;
+		enum { None, InBench, InPreset, InBookmark } section = None;
+		std::string line;
+		int number = 0;
+		while (std::getline(in, line))
+		{
+			number++;
+			if (const size_t hash = line.find('#'); hash != std::string::npos) { line = line.substr(0, hash); }
+			line = trim(line);
+			if (line.empty()) { continue; }
+			if (line.front() == '[' && line.back() == ']')
+			{
+				const std::string head = trim(line.substr(1, line.size() - 2));
+				if (head == "bench") { section = InBench; }
+				else if (head.rfind("preset ", 0) == 0)
+				{
+					section = InPreset;
+					presets.push_back({});
+					presets.back().name = trim(head.substr(7));
+				}
+				else if (head.rfind("bookmark ", 0) == 0)
+				{
+					section = InBookmark;
+					bookmarks.push_back({});
+					bookmarks.back().name = trim(head.substr(9));
+				}
+				else { std::cout << "grass bench: " << b.path << ":" << number << ": unknown section " << head << "\n"; section = None; }
+				continue;
+			}
+			const size_t equals = line.find('=');
+			if (equals == std::string::npos) { continue; }
+			const std::string key = trim(line.substr(0, equals));
+			const std::string value = trim(line.substr(equals + 1));
+			bool known = false;
+			if (section == InBench)
+			{
+				if (key == "dayTime") { b.dayTime = (float)std::atof(value.c_str()); known = true; }
+				if (key == "stillTime") { b.stillTime = (float)std::atof(value.c_str()); known = true; }
+			}
+			else if (section == InPreset)
+			{
+				for (const Field &f : fields(presets.back()))
+				{
+					if (key != f.key) { continue; }
+					if (f.f) { *f.f = (float)std::atof(value.c_str()); } else { *f.i = std::atoi(value.c_str()); }
+					known = true;
+				}
+			}
+			else if (section == InBookmark)
+			{
+				Bookmark &m = bookmarks.back();
+				if (key == "eye")
+				{
+					known = std::sscanf(value.c_str(), "%lf , %lf , %lf", &m.eye.x, &m.eye.y, &m.eye.z) == 3;
+				}
+				if (key == "look") { known = std::sscanf(value.c_str(), "%f , %f", &m.yaw, &m.pitch) == 2; }
+			}
+			if (!known) { std::cout << "grass bench: " << b.path << ":" << number << ": not understood: " << line << "\n"; }
+		}
+		if (!presets.empty()) { b.presets = presets; }
+		if (!bookmarks.empty()) { b.bookmarks = bookmarks; }
+		return true;
+	}
+
+	bool saveFile()
+	{
+		Bench &b = bench();
+		std::ofstream out(b.path);
+		if (!out) { return false; }
+		out << "# The grass test bench (docs/roadmap.md, G0): named presets of the grass\n"
+			"# settings and the camera's bookmarks on the debug-grass field. The game\n"
+			"# writes this file when a preset is saved from the bench's window.\n\n";
+		out << "[bench]\ndayTime = " << b.dayTime << "   # 0.25 is noon\nstillTime = " << b.stillTime
+			<< "   # the animation's clock while it is held, seconds\n\n";
+		for (Bookmark &m : b.bookmarks)
+		{
+			out << "[bookmark " << m.name << "]\neye = " << m.eye.x << ", " << m.eye.y << ", " << m.eye.z
+				<< "\nlook = " << m.yaw << ", " << m.pitch << "   # yaw, pitch in degrees\n\n";
+		}
+		for (Preset &p : b.presets)
+		{
+			out << "[preset " << p.name << "]\n";
+			for (const Field &f : fields(p))
+			{
+				out << f.key << " = ";
+				if (f.f) { out << *f.f; } else { out << *f.i; }
+				out << "\n";
+			}
+			out << "\n";
+		}
+		return (bool)out;
+	}
+
+	void load()
+	{
+		Bench &b = bench();
+		b.loaded = true;
+		b.presets = defaultPresets();
+		b.bookmarks = defaultBookmarks();
+		if (loadFile())
+		{
+			std::cout << "grass bench: " << b.presets.size() << " presets, " << b.bookmarks.size()
+				<< " bookmarks from " << b.path << "\n";
+		}
+		else
+		{
+			std::cout << "grass bench: no " << b.path << "; the built-in presets and bookmarks\n";
+		}
+	}
+
+	int findPreset(const std::string &name)
+	{
+		const Bench &b = bench();
+		for (size_t i = 0; i < b.presets.size(); i++) { if (b.presets[i].name == name) { return (int)i; } }
+		return -1;
+	}
+
+	int findBookmark(const std::string &name)
+	{
+		const Bench &b = bench();
+		for (size_t i = 0; i < b.bookmarks.size(); i++) { if (b.bookmarks[i].name == name) { return (int)i; } }
+		const int n = std::atoi(name.c_str());
+		if (n >= 1 && n <= (int)b.bookmarks.size()) { return n - 1; }
+		return -1;
+	}
+
+	void applyPreset(int index, Renderer &renderer)
+	{
+		Bench &b = bench();
+		if (index < 0 || index >= (int)b.presets.size()) { return; }
+		const Preset &p = b.presets[index];
+		b.current = p;
+		renderer.grassRadius = p.reach;
+		renderer.grassDensity = p.density;
+		renderer.grassClumps = p.clumps;
+		renderer.shells = p.shells;
+		if (p.prepass >= 0) { renderer.zprepass = p.prepass != 0; }
+		b.on = true;
+		wgpuWorld::resetGpuTimes();
+	}
+
+	// The renderer's settings and the bench's switches, as a preset.
+	Preset capture(const Renderer &renderer, const std::string &name)
+	{
+		Preset p = bench().current;
+		p.name = name;
+		p.reach = renderer.grassRadius;
+		p.density = renderer.grassDensity;
+		p.clumps = renderer.grassClumps;
+		p.shells = renderer.shells;
+		return p;
+	}
+
+	void holdBookmark(int index)
+	{
+		Bench &b = bench();
+		if (b.bookmarks.empty()) { return; }
+		const int n = (int)b.bookmarks.size();
+		b.bookmark = ((index % n) + n) % n;
+		b.holdCamera = true;
+		b.on = true;
+		wgpuWorld::resetGpuTimes();
+	}
+
+	const wgpuWorld::GpuPassTime *findTime(const std::vector<wgpuWorld::GpuPassTime> &times, const char *name)
+	{
+		for (const auto &t : times) { if (t.name && std::strcmp(t.name, name) == 0) { return &t; } }
+		return nullptr;
+	}
+
+	std::string shortCount(double v)
+	{
+		char text[32];
+		if (v >= 1e6) { std::snprintf(text, sizeof(text), "%.2fM", v / 1e6); }
+		else if (v >= 1e4) { std::snprintf(text, sizeof(text), "%.1fk", v / 1e3); }
+		else { std::snprintf(text, sizeof(text), "%.0f", v); }
+		return text;
+	}
+
+	// ---- The contact sheet -------------------------------------------------
+
+	struct Font
+	{
+		std::vector<unsigned char> data;
+		stbtt_fontinfo info = {};
+		float scale = 0;
+		int ascent = 0;
+		bool ok = false;
+	};
+
+	bool loadFont(Font &font, float pixelHeight)
+	{
+		std::ifstream in(RESOURCES_PATH "assets/ui/font.ttf", std::ios::binary);
+		if (!in) { return false; }
+		font.data.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		if (!stbtt_InitFont(&font.info, font.data.data(), stbtt_GetFontOffsetForIndex(font.data.data(), 0))) { return false; }
+		font.scale = stbtt_ScaleForPixelHeight(&font.info, pixelHeight);
+		int descent = 0, gap = 0;
+		stbtt_GetFontVMetrics(&font.info, &font.ascent, &descent, &gap);
+		font.ok = true;
+		return true;
+	}
+
+	// Text onto an RGBA picture, its top at y.
+	void drawText(std::vector<unsigned char> &image, int width, int height, int x, int y, const std::string &text,
+		const Font &font, glm::vec3 colour)
+	{
+		if (!font.ok) { return; }
+		const int baseline = y + (int)std::lround(font.ascent * font.scale);
+		float pen = (float)x;
+		for (size_t i = 0; i < text.size(); i++)
+		{
+			const int c = (unsigned char)text[i];
+			int advance = 0, bearing = 0;
+			stbtt_GetCodepointHMetrics(&font.info, c, &advance, &bearing);
+			int w = 0, h = 0, xoff = 0, yoff = 0;
+			unsigned char *bitmap = stbtt_GetCodepointBitmap(&font.info, 0, font.scale, c, &w, &h, &xoff, &yoff);
+			for (int by = 0; bitmap && by < h; by++)
+			{
+				for (int bx = 0; bx < w; bx++)
+				{
+					const int px = (int)pen + xoff + bx, py = baseline + yoff + by;
+					if (px < 0 || py < 0 || px >= width || py >= height) { continue; }
+					const float a = bitmap[by * w + bx] / 255.f;
+					unsigned char *d = &image[((size_t)py * width + px) * 4];
+					for (int k = 0; k < 3; k++) { d[k] = (unsigned char)std::lround(d[k] * (1.f - a) + colour[k] * 255.f * a); }
+				}
+			}
+			if (bitmap) { stbtt_FreeBitmap(bitmap, nullptr); }
+			pen += advance * font.scale;
+			if (i + 1 < text.size()) { pen += font.scale * stbtt_GetCodepointKernAdvance(&font.info, c, (unsigned char)text[i + 1]); }
+		}
+	}
+
+	// A tile's three lines: what it is, its GPU times, its counts.
+	std::vector<std::string> tileLines(const Tile &t)
+	{
+		char text[256];
+		std::vector<std::string> lines;
+		lines.push_back(t.preset + "  /  " + t.bookmark);
+		const auto *grass = findTime(t.times, "grass");
+		const auto *opaque = findTime(t.times, "opaque");
+		const auto *frame = findTime(t.times, "frame");
+		const auto *count = findTime(t.times, "grass count");
+		std::snprintf(text, sizeof(text), "GPU ms: grass %.2f +- %.2f   opaque %.2f   frame %.2f   (%d readings%s)",
+			grass ? grass->mean : 0.0, grass ? grass->spread : 0.0, opaque ? opaque->mean : 0.0,
+			frame ? frame->mean : 0.0, grass ? grass->samples : 0,
+			count ? ", the count pass apart" : "");
+		lines.push_back(text);
+		const auto &c = t.counts;
+		std::string fragments = c.fragmentsCounted
+			? shortCount(c.fragmentsShaded) + " fragments, " + shortCount(c.fragmentsOnTop) + " on top"
+			: "fragments not counted";
+		lines.push_back("cells " + shortCount((double)c.tuftCells) + " tufts + " + shortCount((double)c.bareCells)
+			+ " bare   instances " + shortCount((double)c.instances) + "   triangles " + shortCount((double)c.triangles)
+			+ "   " + fragments);
+		return lines;
+	}
+
+	void writeSheet()
+	{
+		Bench &b = bench();
+		Sheet &s = b.sheet;
+		if (s.tiles.empty()) { std::cout << "grass bench: no tiles to write\n"; return; }
+		const int columns = std::max<int>(1, (int)b.bookmarks.size());
+		const int rows = ((int)s.tiles.size() + columns - 1) / columns;
+		// Each picture brought down by a whole factor, to about 640 across.
+		const int factor = std::max(1, s.tiles[0].width / 640);
+		const int tileW = s.tiles[0].width / factor, tileH = s.tiles[0].height / factor;
+		const int margin = 10, lineH = 18, labelH = 3 * lineH + 8, headerH = 2 * lineH + 16;
+		const int width = margin + columns * (tileW + margin);
+		const int height = headerH + rows * (tileH + labelH + margin);
+		std::vector<unsigned char> image((size_t)width * height * 4, 0);
+		for (size_t i = 0; i < image.size(); i += 4) { image[i] = 24; image[i + 1] = 26; image[i + 2] = 30; image[i + 3] = 255; }
+
+		Font font;
+		if (!loadFont(font, 15.f)) { std::cout << "grass bench: no font for the labels\n"; }
+		char header[256];
+		const std::time_t now = std::time(nullptr);
+		char when[64];
+		std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M", std::localtime(&now));
+		std::snprintf(header, sizeof(header), "Grass bench contact sheet, %s. Frames %dx%d, day time %.3f, wind and clock held.",
+			when, s.tiles[0].width, s.tiles[0].height, b.dayTime);
+		drawText(image, width, height, margin, 8, header, font, {0.95f, 0.95f, 0.95f});
+		drawText(image, width, height, margin, 8 + lineH,
+			"GPU ms: timestamp queries, the mean of the readings and its spread (one reading's standard deviation).",
+			font, {0.7f, 0.7f, 0.7f});
+
+		for (size_t t = 0; t < s.tiles.size(); t++)
+		{
+			const Tile &tile = s.tiles[t];
+			const int col = (int)t % columns, row = (int)t / columns;
+			const int x0 = margin + col * (tileW + margin), y0 = headerH + row * (tileH + labelH + margin);
+			for (int y = 0; y < tileH; y++)
+			{
+				for (int x = 0; x < tileW; x++)
+				{
+					int sum[3] = {};
+					for (int dy = 0; dy < factor; dy++)
+					{
+						for (int dx = 0; dx < factor; dx++)
+						{
+							const int sx = std::min(x * factor + dx, tile.width - 1), sy = std::min(y * factor + dy, tile.height - 1);
+							const unsigned char *p = &tile.rgba[((size_t)sy * tile.width + sx) * 4];
+							for (int k = 0; k < 3; k++) { sum[k] += p[k]; }
+						}
+					}
+					unsigned char *d = &image[((size_t)(y0 + y) * width + x0 + x) * 4];
+					for (int k = 0; k < 3; k++) { d[k] = (unsigned char)(sum[k] / (factor * factor)); }
+				}
+			}
+			const std::vector<std::string> lines = tileLines(tile);
+			for (size_t l = 0; l < lines.size(); l++)
+			{
+				drawText(image, width, height, x0, y0 + tileH + 4 + (int)l * lineH, lines[l], font,
+					l == 0 ? glm::vec3(1.f, 0.9f, 0.6f) : glm::vec3(0.85f, 0.85f, 0.85f));
+			}
+		}
+
+		if (stbi_write_png(s.out.c_str(), width, height, 4, image.data(), width * 4))
+		{
+			std::cout << "grass bench: contact sheet " << s.out << " (" << width << "x" << height << ", "
+				<< s.tiles.size() << " tiles)\n";
+		}
+		else { std::cout << "grass bench: could not write " << s.out << "\n"; }
+
+		// The numbers, a row a tile.
+		std::string tsvPath = s.out;
+		if (const size_t dot = tsvPath.rfind('.'); dot != std::string::npos) { tsvPath = tsvPath.substr(0, dot); }
+		tsvPath += ".tsv";
+		std::ofstream tsv(tsvPath);
+		std::vector<const char *> names;
+		for (const Tile &tile : s.tiles)
+		{
+			for (const auto &time : tile.times)
+			{
+				if (std::none_of(names.begin(), names.end(), [&](const char *n) { return std::strcmp(n, time.name) == 0; }))
+				{
+					names.push_back(time.name);
+				}
+			}
+		}
+		tsv << "preset\tbookmark\ttuft cells\tbare cells\tinstances\ttriangles\tfragments\tfragments on top";
+		for (const char *n : names) { tsv << "\t" << n << " ms\t" << n << " spread\t" << n << " readings"; }
+		tsv << "\n";
+		for (const Tile &tile : s.tiles)
+		{
+			const auto &c = tile.counts;
+			tsv << tile.preset << "\t" << tile.bookmark << "\t" << c.tuftCells << "\t" << c.bareCells << "\t"
+				<< c.instances << "\t" << c.triangles << "\t";
+			if (c.fragmentsCounted) { tsv << c.fragmentsShaded << "\t" << c.fragmentsOnTop; } else { tsv << "\t"; }
+			for (const char *n : names)
+			{
+				const auto *time = findTime(tile.times, n);
+				if (time) { tsv << "\t" << time->mean << "\t" << time->spread << "\t" << time->samples; }
+				else { tsv << "\t\t\t"; }
+			}
+			tsv << "\n";
+			for (const std::string &line : tileLines(tile)) { std::cout << "grass bench:   " << line << "\n"; }
+		}
+		std::cout << "grass bench: numbers in " << tsvPath << "\n";
+	}
+
+	void startSheet(const std::string &list)
+	{
+		Bench &b = bench();
+		Sheet &s = b.sheet;
+		s = Sheet{};
+		if (list == "all" || list.empty())
+		{
+			for (size_t i = 0; i < b.presets.size(); i++) { s.presets.push_back((int)i); }
+		}
+		else
+		{
+			std::stringstream names(list);
+			std::string name;
+			while (std::getline(names, name, ','))
+			{
+				const int index = findPreset(trim(name));
+				if (index < 0) { std::cout << "grass bench: no preset named " << trim(name) << "\n"; continue; }
+				s.presets.push_back(index);
+			}
+		}
+		if (s.presets.empty() || b.bookmarks.empty())
+		{
+			std::cout << "grass bench: nothing to put on a contact sheet\n";
+			return;
+		}
+		s.active = true;
+		b.timing = true;
+		b.on = true;
+		std::cout << "grass bench: a contact sheet of " << s.presets.size() << " presets from "
+			<< b.bookmarks.size() << " bookmarks\n";
+	}
+
+	void stepSheet(Renderer &renderer)
+	{
+		Bench &b = bench();
+		Sheet &s = b.sheet;
+		if (!s.active) { return; }
+		s.frames++;
+		const size_t tiles = s.presets.size() * b.bookmarks.size();
+		switch (s.phase)
+		{
+			case 0: // the world loading and the first readings coming
+				if (s.frames < sheetStartFrames || !wgpuWorld::gpuTimingAvailable()) { return; }
+				s.phase = 1;
+				s.frames = 0;
+				[[fallthrough]];
+			case 1:
+				if (s.frames == 1 || s.frames == 0)
+				{
+					const int preset = s.presets[s.tile / b.bookmarks.size()];
+					applyPreset(preset, renderer);
+					holdBookmark((int)(s.tile % b.bookmarks.size()));
+					std::cout << "grass bench: tile " << s.tile + 1 << " of " << tiles << ": "
+						<< b.presets[preset].name << " / " << b.bookmarks[b.bookmark].name << "\n";
+				}
+				if (s.frames < sheetSettleFrames) { return; }
+				wgpuWorld::resetGpuTimes();
+				s.phase = 2;
+				s.frames = 0;
+				return;
+			case 2:
+				if (s.frames < sheetTimeFrames) { return; }
+				{
+					Tile tile;
+					tile.preset = b.presets[s.presets[s.tile / b.bookmarks.size()]].name;
+					tile.bookmark = b.bookmarks[s.tile % b.bookmarks.size()].name;
+					tile.times = wgpuWorld::gpuPassTimes();
+					tile.counts = wgpuWorld::grassCounts();
+					s.tiles.push_back(std::move(tile));
+				}
+				s.pixelsIn = false;
+				wgpuWindow::requestScreenshotPixels([](const std::vector<unsigned char> &pixels, int width, int height)
+				{
+					Sheet &sheet = bench().sheet;
+					sheet.pixels = pixels;
+					sheet.pixelWidth = width;
+					sheet.pixelHeight = height;
+					sheet.pixelsIn = true;
+				});
+				s.phase = 3;
+				s.frames = 0;
+				return;
+			case 3:
+				if (!s.pixelsIn)
+				{
+					if (s.frames > 60) { std::cout << "grass bench: no frame captured; stopping\n"; s.active = false; b.quit = true; }
+					return;
+				}
+				{
+					Tile &tile = s.tiles.back();
+					tile.rgba.swap(s.pixels);
+					tile.width = s.pixelWidth;
+					tile.height = s.pixelHeight;
+				}
+				s.tile++;
+				s.frames = 0;
+				if (s.tile < tiles) { s.phase = 1; return; }
+				writeSheet();
+				s.active = false;
+				s.done = true;
+				b.quit = s.quitAfter;
+				return;
+		}
+	}
+
+	void followEnvironment(Renderer &renderer)
+	{
+		Bench &b = bench();
+		if (const char *env = std::getenv("OURCRAFT_GRASS_BENCH")) { b.window = std::atoi(env) != 0; }
+		if (const char *env = std::getenv("OURCRAFT_GRASS_PRESET"))
+		{
+			const int index = findPreset(env);
+			if (index >= 0) { applyPreset(index, renderer); }
+			else { std::cout << "grass bench: OURCRAFT_GRASS_PRESET: no preset named " << env << "\n"; }
+		}
+		if (const char *env = std::getenv("OURCRAFT_GRASS_BOOKMARK"))
+		{
+			const int index = findBookmark(env);
+			if (index >= 0) { holdBookmark(index); }
+			else { std::cout << "grass bench: OURCRAFT_GRASS_BOOKMARK: no bookmark " << env << "\n"; }
+		}
+		if (const char *env = std::getenv("OURCRAFT_GRASS_SHEET"))
+		{
+			if (const char *out = std::getenv("OURCRAFT_GRASS_SHEET_OUT")) { b.sheet.out = out; }
+			const std::string out = b.sheet.out;
+			startSheet(env);
+			b.sheet.out = out;
+			b.sheet.quitAfter = true;
+		}
+	}
+}
+
+void update(Renderer &renderer)
+{
+	Bench &b = bench();
+	b.frame++;
+	if (!b.loaded)
+	{
+		load();
+		followEnvironment(renderer);
+	}
+	stepSheet(renderer);
+
+	if (b.on)
+	{
+		renderer.grassBladesOverride = b.current.grass != 0 ? 1 : 0;
+		renderer.grassWindOverride = std::clamp(b.current.wind, 0.f, 1.f);
+		renderer.animationTimeOverride = b.current.still ? b.stillTime : -1.f;
+	}
+	else
+	{
+		renderer.grassBladesOverride = -1;
+		renderer.grassWindOverride = -1.f;
+		renderer.animationTimeOverride = -1.f;
+	}
+	wgpuWorld::setGpuTiming(b.timing && (b.on || b.window || b.sheet.active));
+	wgpuWorld::setGrassOwnPass(b.on && b.ownPass);
+	wgpuWorld::setGrassNearBush(!b.on || b.current.bush != 0);
+	wgpuWorld::setGrassFragmentCounting(b.on && b.countFragments);
+}
+
+void handleKeys()
+{
+	Bench &b = bench();
+	if (b.sheet.active || b.bookmarks.empty()) { return; }
+	if (platform::isKeyPressedOn(platform::Button::F7))
+	{
+		const bool back = platform::isKeyHeld(platform::Button::LeftShift);
+		holdBookmark(b.bookmark < 0 ? (back ? -1 : 0) : b.bookmark + (back ? -1 : 1));
+	}
+	if (platform::isKeyPressedOn(platform::Button::F8)) { b.holdCamera = false; }
+}
+
+bool heldCamera(glm::dvec3 &eye, float &yawDegrees, float &pitchDegrees)
+{
+	const Bench &b = bench();
+	if (!b.on || !b.holdCamera || b.bookmark < 0 || b.bookmark >= (int)b.bookmarks.size()) { return false; }
+	const Bookmark &m = b.bookmarks[b.bookmark];
+	eye = m.eye;
+	yawDegrees = m.yaw;
+	pitchDegrees = m.pitch;
+	return true;
+}
+
+bool heldDayTime(float &dayTime)
+{
+	const Bench &b = bench();
+	if (!b.on) { return false; }
+	dayTime = b.dayTime;
+	return true;
+}
+
+bool &windowOpen() { return bench().window; }
+
+bool sheetRunning() { return bench().sheet.active; }
+
+bool wantsQuit() { return bench().quit; }
+
+// A section's title over a line (ImGui's SeparatorText is newer than ours).
+static void heading(const char *text)
+{
+	ImGui::Spacing();
+	ImGui::TextUnformatted(text);
+	ImGui::Separator();
+}
+
+void panel(Renderer &renderer)
+{
+	Bench &b = bench();
+	if (!b.window || b.sheet.active) { return; }
+	ImGui::SetNextWindowSize({460, 640}, ImGuiCond_FirstUseEver);
+	if (!ImGui::Begin("Grass bench", &b.window))
+	{
+		ImGui::End();
+		return;
+	}
+
+	ImGui::Checkbox("Bench on: hold the day time, wind, clock and bookmark", &b.on);
+
+	// Presets.
+	heading("Presets");
+	static int chosen = 0;
+	chosen = std::clamp(chosen, 0, std::max(0, (int)b.presets.size() - 1));
+	if (!b.presets.empty())
+	{
+		ImGui::SetNextItemWidth(200);
+		if (ImGui::BeginCombo("##preset", b.presets[chosen].name.c_str()))
+		{
+			for (int i = 0; i < (int)b.presets.size(); i++)
+			{
+				if (ImGui::Selectable(b.presets[i].name.c_str(), i == chosen)) { chosen = i; }
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Apply")) { applyPreset(chosen, renderer); }
+		ImGui::SameLine();
+		if (ImGui::Button("Delete") && b.presets.size() > 1)
+		{
+			b.presets.erase(b.presets.begin() + chosen);
+			b.message = saveFile() ? "Deleted; saved " + b.path : "Could not write " + b.path;
+		}
+	}
+	ImGui::SetNextItemWidth(200);
+	ImGui::InputTextWithHint("##saveName", "name", b.saveName, sizeof(b.saveName));
+	ImGui::SameLine();
+	if (ImGui::Button("Save current") && b.saveName[0])
+	{
+		const Preset p = capture(renderer, b.saveName);
+		const int at = findPreset(p.name);
+		if (at >= 0) { b.presets[at] = p; chosen = at; } else { b.presets.push_back(p); chosen = (int)b.presets.size() - 1; }
+		b.current.name = p.name;
+		b.message = saveFile() ? "Saved " + p.name + " to " + b.path : "Could not write " + b.path;
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Reload file")) { load(); b.message = "Reloaded " + b.path; }
+	if (!b.message.empty()) { ImGui::TextDisabled("%s", b.message.c_str()); }
+
+	// The switches held, and the renderer's own.
+	heading("Switches");
+	ImGui::TextDisabled("Held while the bench is on; last applied: %s",
+		b.current.name.empty() ? "(none)" : b.current.name.c_str());
+	bool grass = b.current.grass != 0, bush = b.current.bush != 0, still = b.current.still != 0;
+	ImGui::Checkbox("Grass", &grass);
+	ImGui::SameLine();
+	ImGui::Checkbox("Card bush (off: blades)", &bush);
+	ImGui::SameLine();
+	ImGui::Checkbox("Still", &still);
+	b.current.grass = grass; b.current.bush = bush; b.current.still = still;
+	ImGui::PushItemWidth(200);
+	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
+	{
+		int prepass = b.current.prepass + 1;
+		if (ImGui::Combo("Depth prepass", &prepass, "as it is\0off\0on\0")) { b.current.prepass = prepass - 1; }
+		if (b.current.prepass >= 0 && b.on) { renderer.zprepass = b.current.prepass != 0; }
+	}
+	ImGui::SliderFloat("Reach", &renderer.grassRadius, 4, 48);
+	ImGui::SliderFloat("Density", &renderer.grassDensity, 0, 1);
+	ImGui::SliderFloat("Short grass clumps", &renderer.grassClumps, 0, 1);
+	ImGui::SliderInt("Shell layers", &renderer.shells.count, 0, 64);
+	ImGui::PopItemWidth();
+
+	// Bookmarks.
+	heading("Bookmarks (F7 next, Shift+F7 back, F8 let go)");
+	for (int i = 0; i < (int)b.bookmarks.size(); i++)
+	{
+		if (i) { ImGui::SameLine(); }
+		const bool held = b.holdCamera && b.bookmark == i;
+		if (held) { ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.2f, 0.5f, 0.3f, 1.f)); }
+		if (ImGui::Button(b.bookmarks[i].name.c_str())) { holdBookmark(i); }
+		if (held) { ImGui::PopStyleColor(); }
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Let go")) { b.holdCamera = false; }
+	ImGui::SetNextItemWidth(200);
+	ImGui::SliderFloat("Day time (0.25 noon)", &b.dayTime, 0, 1);
+
+	// Measuring.
+	heading("GPU time");
+	ImGui::Checkbox("Timestamps", &b.timing);
+	ImGui::SameLine();
+	ImGui::Checkbox("Grass in its own pass", &b.ownPass);
+	ImGui::SameLine();
+	ImGui::Checkbox("Count fragments", &b.countFragments);
+	if (!wgpuWorld::gpuTimingAvailable())
+	{
+		ImGui::TextDisabled("No timestamps yet (or the device has no TimestampQuery).");
+	}
+	static int window = 120;
+	ImGui::SetNextItemWidth(120);
+	ImGui::SliderInt("Readings averaged", &window, 1, 120);
+	ImGui::SameLine();
+	if (ImGui::Button("Reset")) { wgpuWorld::resetGpuTimes(); }
+	ImGui::SameLine();
+	if (ImGui::Button("Mark")) { b.mark = wgpuWorld::gpuPassTimes(window); }
+	const std::vector<wgpuWorld::GpuPassTime> times = wgpuWorld::gpuPassTimes(window);
+	if (ImGui::BeginTable("gpuTimes", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+	{
+		ImGui::TableSetupColumn("pass");
+		ImGui::TableSetupColumn("last");
+		ImGui::TableSetupColumn("mean ms");
+		ImGui::TableSetupColumn("+-");
+		ImGui::TableSetupColumn("n");
+		ImGui::TableSetupColumn("- mark");
+		ImGui::TableHeadersRow();
+		for (const auto &t : times)
+		{
+			if (!t.samples) { continue; }
+			ImGui::TableNextRow();
+			ImGui::TableNextColumn(); ImGui::TextUnformatted(t.name);
+			ImGui::TableNextColumn(); ImGui::Text("%.3f", t.last);
+			ImGui::TableNextColumn(); ImGui::Text("%.3f", t.mean);
+			ImGui::TableNextColumn(); ImGui::Text("%.3f", t.spread);
+			ImGui::TableNextColumn(); ImGui::Text("%d", t.samples);
+			ImGui::TableNextColumn();
+			if (const auto *m = findTime(b.mark, t.name)) { ImGui::Text("%+.3f", t.mean - m->mean); }
+		}
+		ImGui::EndTable();
+	}
+	ImGui::TextDisabled("A pass's time is what it adds: its end less the later of its start and the end before it.");
+	ImGui::TextDisabled("%llu readings; %.4f ns a tick.", (unsigned long long)wgpuWorld::gpuTimingReadings(),
+		wgpuWorld::gpuTimestampNsPerTick());
+
+	heading("Grass counts (last frame)");
+	const wgpuWorld::GrassCounts c = wgpuWorld::grassCounts();
+	ImGui::Text("cells: %llu tufts, %llu bare tops", (unsigned long long)c.tuftCells, (unsigned long long)c.bareCells);
+	ImGui::Text("instances %s, triangles %s, %llu draws", shortCount((double)c.instances).c_str(),
+		shortCount((double)c.triangles).c_str(), (unsigned long long)c.draws);
+	if (c.fragmentsCounted)
+	{
+		ImGui::Text("fragments %s, on top %s (%.1f layers a covered pixel)", shortCount(c.fragmentsShaded).c_str(),
+			shortCount(c.fragmentsOnTop).c_str(), c.fragmentsOnTop ? (double)c.fragmentsShaded / c.fragmentsOnTop : 0.0);
+	}
+	else { ImGui::TextDisabled("fragments: not counted (bench on, Count fragments)"); }
+
+	heading("Contact sheet");
+	if (ImGui::Button("Every preset from every bookmark"))
+	{
+		startSheet("all");
+		b.sheet.phase = 1; // the world is already here
+	}
+	ImGui::TextDisabled("Writes %s (and a .tsv) in the working directory.", b.sheet.out.c_str());
+
+	ImGui::End();
+}
+
+}

@@ -42,6 +42,7 @@
 #include <climits>
 #include "rendering/wgpuWorld.h"
 #include "wgpuWindow.h"
+#include "grassBench.h"
 #include <filesystem>
 #include <fstream>
 #include <ctime>
@@ -1155,6 +1156,23 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 		}
 		
 
+		// The grass bench's bookmark: the player put there and the camera
+		// turned that way every frame while it holds.
+		{
+			glm::dvec3 eye = {};
+			float yaw = 0, pitch = 0;
+			if (grassBench::heldCamera(eye, yaw, pitch))
+			{
+				auto &entity = gameData.entityManager.localPlayer.entity;
+				entity.position = eye - glm::dvec3(0, 1.5, 0);
+				entity.lastPosition = entity.position;
+				entity.forces = {};
+				gameData.c.yaw = glm::radians(yaw);
+				gameData.c.pitch = glm::radians(pitch);
+				gameData.c.rotateCamera({0, 0});
+			}
+		}
+
 		gameData.c.position = gameData.entityManager.localPlayer.entity.position
 			+ glm::dvec3(0,1.5,0);
 
@@ -1333,7 +1351,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 			blockToPlace = {};
 		}
 
-		if (raycastBlock)
+		if (raycastBlock && !grassBench::sheetRunning()) // the sheet's tiles: no outline
 		{
 			//todo special function here
 			if (raycastBlock->getType() != BlockTypes::water)
@@ -1933,6 +1951,13 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 		}();
 		if (environmentDayTime >= 0) { dayTime = environmentDayTime; }
 	}
+	// The grass bench (roadmap G0): its presets, bookmarks and contact
+	// sheet, and the day time it holds. The sheet's tiles are the world
+	// alone: no HUD (nor debug windows, below).
+	grassBench::update(programData.renderer);
+	grassBench::handleKeys();
+	if (float held = 0; grassBench::heldDayTime(held)) { dayTime = held; }
+	if (grassBench::sheetRunning()) { gameData.showUI = false; }
 	programData.renderer.sunPos = calculateSunPosition(dayTime);
 
 	programData.renderer.weather = worldClock.look();
@@ -2394,7 +2419,8 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 #if REMOVE_IMGUI == 0
 
-	if (getShadingSettings().debugMenus)
+	grassBench::panel(programData.renderer);
+	if (getShadingSettings().debugMenus && !grassBench::sheetRunning())
 	{
 		gameData.gameplayFrameProfiler.startSubProfile("imgui");
 
@@ -2534,6 +2560,8 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				ImGui::SliderFloat("Grass blade reach", &programData.renderer.grassRadius, 4, 48);
 				ImGui::SliderFloat("Grass blade density", &programData.renderer.grassDensity, 0, 1);
 				ImGui::SliderFloat("Short grass clumps", &programData.renderer.grassClumps, 0, 1);
+				// Roadmap G0: GPU times, presets, bookmarks, contact sheet.
+				ImGui::Checkbox("Grass bench window", &grassBench::windowOpen());
 				// Roadmap S0: the shell-texturing demo on the grass tops,
 				// with the demo's own parameters.
 				if (ImGui::TreeNode("Shells"))

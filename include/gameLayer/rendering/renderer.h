@@ -151,6 +151,14 @@ struct Renderer
 	// looking at. The panel's "Shells", or OURCRAFT_SHELLS=<layers>,
 	// OURCRAFT_SHELL_VIEW=1 and OURCRAFT_SHELL_SET="length=0.2,density=32".
 	ShellSettings shells;
+	// The grass bench (roadmap G0) holds these while it is on: the grass on
+	// or off whatever the Grass setting (-1: the setting's), and the wind
+	// the grass and water take, 0..1 (below 0: the weather's).
+	int grassBladesOverride = -1;
+	float grassWindOverride = -1.f;
+	// And the animation's clock in seconds (below 0: running), which sways
+	// the grass cards: held, the field stands still.
+	float animationTimeOverride = -1.f;
 
 	// How much the sun shines into the lens, 0..1: on screen, toward the
 	// middle, not behind blocks or clouds. The lens flare measures it each

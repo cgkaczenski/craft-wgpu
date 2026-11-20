@@ -1,3 +1,4 @@
+#include "grassBench.h"
 #include "gameLayer.h"
 #include "gl2d/gl2d.h"
 #include "platformInput.h"
@@ -592,7 +593,7 @@ bool gameLogic(float deltaTime)
 
 		#if REMOVE_IMGUI == 0
 
-			if (getShadingSettings().debugMenus)
+			if (getShadingSettings().debugMenus && !grassBench::sheetRunning())
 			{
 
 				auto s = getServerSettingsCopy();
@@ -735,7 +736,8 @@ bool gameLogic(float deltaTime)
 
 	programData.ui.renderer2d.flush();
 
-	return true;
+	// The grass bench's scripted contact sheet is written: end the run.
+	return !grassBench::wantsQuit();
 #pragma endregion
 
 }
