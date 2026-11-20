@@ -1253,6 +1253,158 @@ looked into: a bluish patch at the horizon at LOD 5, there before and after.
 - **Grass in the game's settings menu** before the bench has picked what
   works: the bench's panel is for trying, not for players.
 
+### Performance: what the grass and LOD work left
+
+Drafted 2026-11-19, after the grass optimisations above (the tufts' sixteen
+copies, the bush's card budget, the Grass detail setting, the far cards'
+fade) and the three LOD fixes (the seam, half-detail light, the height and
+tint). Each item below was seen or measured during that work; none is built.
+What was learnt is worked example 18 in
+[`shader-effects-learning-outline.md`](shader-effects-learning-outline.md).
+
+| # | Milestone | Depends on | Type |
+|---|---|---|---|
+| P1 | Water in half-detail chunks | | Fix |
+| P2 | Far tufts out of the vertex stage | | Speed |
+| P3 | Fewer half-detail faces | | Speed |
+| P4 | Grass cells culled on the GPU | P8 to time it | Speed, learning |
+| P5 | Bare-top copies by band | P8's lawn | Speed |
+| P6 | The bush's hand-off by Grass detail | | Speed, look |
+| P7 | Less overdraw on the cards | P2, P5 first | Speed |
+| P8 | The bench holds the world's settings | | Bench |
+| P9 | Walking checks | | Check |
+
+#### P1. Water in half-detail chunks
+
+**Seen:** `test2` from 110 blocks up at LOD strength 5, against 0: past
+where half detail begins (8 chunks) the river is flat and pale, with no
+waves, glints or depth colour, and a one-block stream across the sand is
+gone altogether.
+
+**Why, from the code:**
+- Half-detail water is baked (`Chunk::bake`'s `currentLod == 1` transparent
+  loop) and drawn in the transparent pass, but left out of the water depth
+  peel (`c->currentLod != 0` in `wgpuWorld.cpp`'s draw list), so the water
+  shader has nothing to measure the depth under its surface against.
+- Its surface corners, flow and shore bits are baked at full detail only
+  (`lod == 0` in `blockBakeLogicForTransparentBlocks`), so it is a flat lid.
+- The downsample (`chunkLod1`) keeps the commonest type of the eight blocks,
+  so a one-wide stream in sand becomes sand.
+
+**Options, cheapest first:** put half-detail water in the peel; keep a cell
+water when its top layer has water (so streams survive, a block wide at
+half detail); give far water the waves' normals without the corner heights.
+Since `halfDetailY`, half-detail water is drawn a block low too, and should
+be checked against the shore.
+
+**Done when:** `test2`'s river and streams at LOD 5 read as at LOD 0 from 110
+blocks up and from the ground.
+
+#### P2. Far tufts out of the vertex stage
+
+The far cards now fade out and collapse to a point in `faceVertex`, which
+saves their fragments and shadows but not their vertex launches: twelve
+faces a tuft, four corners each, in every full-detail chunk. At LOD strength
+1 (full detail to 30 chunks) the opaque pass still read 3.5 ms at eye level
+and 5.1 at the horizon after the fade.
+
+**Here:** bake each chunk's tuft faces last in its opaque range and keep
+their count; a chunk wholly past the far cards' end (`u.grassFar.y`) draws
+`faceCount` less that, and one across it draws them all. No rebaking as the
+player walks, and the shadow cascades take the same shortened draws.
+
+**Done when:** the opaque pass at LOD 1, horizon, is timed against today's
+5.1 ms with the picture unchanged.
+
+#### P3. Fewer half-detail faces
+
+At LOD strength 1 and view distance 50, `debug-grass` draws 1.97 million
+opaque faces (353 thousand at LOD 5), and the far shadow cascade read
+2.8 ms at the horizon. Half-detail chunks are baked a face per block side.
+Greedy meshing (merging coplanar faces of one texture into rectangles)
+suits them best: they are far, flat, and lit per face. Or a third level,
+4×4×4, farther out. Either needs the seam work above (`lodSeamOpening`,
+`halfDetailY`) to hold.
+
+**Done when:** the face count and the opaque and far-cascade times at LOD 1
+are here before and after, and the seam still shows nothing from the ground
+or from above.
+
+#### P4. Grass cells culled on the GPU
+
+Every frame `grassCellsInView` (`renderer.cpp`) walks every grass cell
+within reach, about 7,000 at reach 48 on `debug-grass` and growing with the
+square of the reach, tests each against the view and sorts it into the six
+groups. Not timed: the temporary timer round `wgpuWorld::render` (0.25 to
+0.36 ms) did not include it. Time it first. If it matters, a compute pass
+can do the cull, the bands and the compaction, write `drawIndirect`
+arguments (this Mac has `IndirectFirstInstance` and `MultiDrawIndirect`),
+and leave the cell buffer uploaded only when cells change. It pairs with
+G3, where the same pass would make the blades once for the shadow, prepass
+and colour passes.
+
+**Done when:** the CPU time of the grass's cells is here at reach 22 and 48,
+and, if built, against the compute pass's GPU time.
+
+#### P5. Bare-top copies by band
+
+A bare grass top draws sixteen copies of the bush (`clumpTiles`) in every
+band. The card budget thins each copy's cards, but the copies stay sixteen
+out to the edge of the reach. `debug-grass` has three bare cells, so the
+bench has never measured this; `test2`'s lawns are mostly bare tops. Fewer,
+wider copies in the outer band (four, or one), dissolving between as the
+cards do.
+
+**Done when:** a lawn bookmark (P8) shows its time before and after, with no
+ring where the copies change.
+
+#### P6. The bush's hand-off by Grass detail
+
+The bush gives way to the far cards from 0.62 to 0.95 of the reach
+(`bladeSpriteShare`), fixed, because the blades, the far cards' fade-in and
+the ground's dither all share it. `u.grassFar` has two spare components now;
+moving the hand-off there lets Low hand off earlier. Low has an overlap to
+fix with it: its far cards end at 1.4 times the reach (67 blocks at 48), so
+they fade in from 30 and out again by 67.
+
+**Done when:** each Grass detail level's time and look are here, and Low has
+no band where cards come and go at once.
+
+#### P7. Less overdraw on the cards
+
+Before the vertex fixes the bush drew 3.8 million fragments for 0.29 million
+on top (about 13 layers), and the resolution test showed fill was not yet
+what cost. With the vertex work cut (P2, P5) it may become so: re-run the
+resolution test first. Then: trim each card's quad to its alpha outline
+(fewer fragments to discard), and draw near to far inside a band so the
+depth prepass rejects more.
+
+**Done when:** the resolution test says fill matters, and then the fragment
+counts and the pass's time are here before and after.
+
+#### P8. The bench holds the world's settings
+
+A comparison went wrong because the view distance changed between two
+builds' runs (131 visible chunks against 296): the bench's presets hold the
+grass switches but not the view distance, LOD strength or Grass detail,
+which come from the player's settings file. Add them to the presets (as
+`OURCRAFT_VIEW_DISTANCE`, `OURCRAFT_LOD_STRENGTH` and
+`OURCRAFT_GRASS_BUSH_KEEP` do for a run), write them into the sheet's TSV,
+and add a lawn bookmark in `test2` for P5.
+
+**Done when:** a sheet's TSV says every setting its times depend on.
+
+#### P9. Walking checks
+
+Every change above was checked in still frames. Walk through `debug-grass`
+and `test2` at reach 48 and LOD 5 for: cards leaving the bush (no ring at
+0.2 to 0.62 of the reach), the far cards' fade (no ring near 73 to 104
+blocks), the half-detail boundary (no step, line or colour edge as it moves
+with the player), and jumping, which first showed the seam.
+
+**Done when:** a scripted walk (`N:hold@W,frames` with
+`WGPU_SCREENSHOT_FRAME` at several frames) shows none of these.
+
 ### Volumes: ideas from Acerola's CS2 smoke
 
 Ideas; nothing is built. Drafted 2026-11-16 from
