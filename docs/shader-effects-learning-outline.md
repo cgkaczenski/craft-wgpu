@@ -1380,6 +1380,217 @@ for a shipped ocean and its floating ships · Catlike Coding's
 
 ---
 
+## 18. Worked example: the grass, and what it costs
+
+A third effect, and the one that taught the most about _cost_: how to find
+where a frame's time goes, why the first guess was wrong, and how level of
+detail (LOD) is done for grass and for the chunks it stands on without the
+player seeing the joins. The plans and the raw measurements are in the
+render roadmap ([`roadmap.md`](roadmap.md), "Grass test bench", G0 and G5);
+this section is what they taught.
+
+**What the grass is made of.** Four kinds of geometry, each with its own
+textures, drawn by distance from the player:
+
+- **The tuft blocks.** Terrain generation places a tall-grass block
+  (`BlockTypes::grass`) on top of a grass block. Its 2D picture is the
+  tall-grass sprite, [`resources/assets/blocks/grass.png`](../resources/assets/blocks/grass.png)
+  (128×128, read at the blocks' 16 texels a block like every block face).
+- **The near bush.** Within the grass's reach (`Renderer::grassRadius`, 48
+  blocks by default) each tuft is drawn as a low-poly bush,
+  [`grassCardBench.glb`](../resources/assets/models/grassCardBench.glb): 128
+  _cards_ (a card is one textured quad, alpha-tested so the empty texels are
+  cut out). Its second UV set addresses a 1024² card atlas,
+  `grassCardBench_albedo.png`, `_normal.png` and `_material.png` in
+  [`resources/assets/textures/`](../resources/assets/textures/). Bare grass
+  tops get the same bush, sixteen shorter copies per block in a 4×4 grid
+  (`clumpTiles`), so the short grass covers the seam to the next block.
+- **The far cards.** Past the bush, a tuft is part of its chunk's mesh: the
+  far bush [`grassBushFar.glb`](../resources/assets/models/grassBushFar.glb),
+  six cards, each given a back by `addCardBacks` in `model.cpp` (the face
+  renderer culls back faces), so twelve faces a tuft, painted with the
+  sprite.
+- **The ground under it.** Grass tops carry two flags from the mesher
+  (`Chunk::bake`): "grass ground" and "a tuft above". The shader tints
+  flagged ground toward `grassRootColour`, a dark olive (`grassGroundTint`
+  in `chunkFaces.wgsl`), so between two cards the eye meets the colour of
+  roots, not the block's bright top.
+
+The near bush is drawn from a list of cells, not from the chunk meshes.
+Each frame `collectGrassCells` and `grassCellsInView` (`renderer.cpp`) find
+the grass cells within reach and in view and sort them into six _groups_:
+three distance bands (`grassBandStart`, 0, 0.38 and 0.62 of the reach)
+times tuft or bare top. `setGrassCells` (`wgpuWorld.cpp`) uploads them to a
+storage buffer only when they change. A draw is then one card of the bush
+for every cell in a group: `draw(4, instances, card * 4, first)`, and
+`bushVertex` in `chunkFaces.wgsl` builds the corner from `vertex_index`
+(which card and corner) and `instance_index` (which cell and copy). That is
+GPU instancing with no vertex buffer at all (the 3D outline's 5d and 6a).
+
+**Measure before optimising: the bench.** `grassBench.cpp` and the timer in
+`wgpuWorld.cpp` (`GpuPassTime`) time every render pass on the GPU with
+WebGPU timestamp queries, hold the camera at bookmarks, the sun at noon and
+the wind still, and render a contact sheet of presets ("Cards", "Cards 48",
+...) with the times under each tile. Four lessons came out of using it:
+
+- **The frame time lies twice.** The "frame" line is held to the display's
+  refresh (vsync), so a light scene reads 13.3 ms however light it is. And
+  the GPU's clock follows the load: at 480×270, 960×540 and 1920×1080 the
+  frame read about 10 ms each time, every pass stretching to fill it. So
+  compare a pass against the passes beside it in the same run (its _share_
+  of the frame), not its milliseconds against another run's.
+- **A tiled GPU overlaps passes.** On Apple's GPUs the next pass's vertex
+  work starts before the last one ends, so begin-to-end overcounts (post
+  read 15 ms inside a 10 ms frame). A pass's time is what it _adds_: its
+  end less the later of its begin and the end before it.
+- **Count as well as time.** The bench counts the grass's instances,
+  triangles and fragments, the last in a separate pass with two atomics
+  (`fs_bushCount`): every fragment the alpha cut lets through, and those
+  that end up on top of the scene. "On top" unchanged is the best proof an
+  optimisation did not change the picture; full-size screenshots differed
+  in under 1% of their pixels as a second check.
+- **Keep the rest of the world still.** One comparison went wrong because
+  the view distance changed between two builds' runs (the player's own
+  settings file had been edited by playing): 131 visible chunks against
+  296. Build A and B back to back with the same settings, and check the
+  log's chunk count matches before believing a difference.
+
+**The first guess was wrong: not fill, vertices.** The bush's pass took
+2.6 ms with 3.8 million fragments drawn and only 0.29 million on top, about
+13 layers of overdraw on alpha-tested cards. That looked like a fill
+problem, and alpha test (`discard`) is known to hurt tiled GPUs, which can
+otherwise skip hidden fragments before shading them. The test that settles
+it is cheap: change only the resolution. Fragments grew 16 times from
+480×270 to 1920×1080 (0.94 to 14.7 million) and the grass pass fell, 3.15
+to 2.01 ms, while the passes that only fill pixels (post, the count pass)
+took a growing share of the frame. A fill-bound pass would have grown with
+them. The cost followed the bush copies instead.
+
+**The waste: instances launched only to be thrown away.** Every group drew
+sixteen copies per cell, because a bare top needs sixteen, and `bushVertex`
+returned at once for copies 1 to 15 of a tuft. The vertex stage still ran
+for each: about 8,400 instances (526 cells times 16) where the counts said 571, times 128 cards
+times four corners, in the shadow pass, the depth prepass and the colour
+pass. Now a tuft group draws one instance per cell, numbered from
+`grassTuftInstanceBase` (2²⁸) so the shader can tell a tuft from a copy of
+a bare top (`bushInstances` in `wgpuWorld.cpp`). The grass pass at eye
+level: 3.15 to 1.61 ms (480×270), 2.56 to 1.17 (960×540), 2.01 to 1.24
+(1920×1080), the same fragments to the last one. The lesson is general: a
+shader that returns early still costs its launch, and what the CPU counts
+is not what the GPU runs.
+
+**A "fix" that measured worse: one draw instead of 128.** Merging the
+bush's 128 per-card draws into one indexed triangle list (indices
+`card * 4 + {0, 1, 2, 1, 3, 2}`, so the shader's corner numbering stayed and
+shared corners could be reused) cut the draw calls a frame from well over a
+thousand to a dozen and saved 0.12 ms of CPU. But the grass pass got 0.15 to 0.35 ms
+slower, and the saving was fixed while the loss grew with the number of
+bushes, so it was reverted. Draw order matters to a GPU: the old loop draws
+one card across every bush, then the next card; the merged draw finishes
+each bush in turn. Draw calls are cheap on this renderer, and "fewer draws
+is faster" is a rule to measure, not assume.
+
+**LOD for an instanced mesh: keep the biggest cards.** At reach 48 most
+bushes are in the outer band (a circle's area is mostly near its edge),
+drawn with all 128 cards while they fade into far cards anyway. The fix is a
+prefix of the mesh:
+
+- **Sort once, by importance.** `sortBushCardsLargestFirst` (`renderer.cpp`)
+  sorts the bush's cards by area when the model loads, keeping each card's
+  corners, UVs and atlas UVs together. A card's place in the mesh is then
+  its rank, and "the first N cards" is the best N. The largest 16, 32, 64
+  and 96 hold 27%, 47%, 74% and 90% of the area.
+- **Thin smoothly, draw by band.** The share kept falls from all cards at 0.2
+  of the reach to the Grass detail setting's share at 0.62
+  (`bushCardsKeptShare`, in both C++ and WGSL). A card past the share fades
+  out a texel at a time (`bushCardGone`, then `spriteDissolved`: a hash per
+  16th of a block against the fade amount, the same dither as section 3), so
+  cards leave one by one and no ring shows where they go. Each band draws
+  only the cards still visible at its inner edge (`bushCardsForBand`), so
+  dropped cards cost nothing, not even a vertex launch.
+- **What it bought.** At reach 48, 1920×1080, eye level: 2.7 to 1.6 ms, 581k
+  to 305k triangles, the same 1.18 million fragments on top. A dense field
+  hides the thinning best; on a sparse lawn the screenshots still differed
+  in only 0.6% of their pixels.
+
+This is the same idea as a mip level (9) or the water's waves too small to
+draw (17): detail the eye cannot resolve is not computed. It is also the
+mesh LOD trick engines use for trees and foliage, done here with one mesh
+and a draw count instead of separate meshes per level.
+
+**One setting per kind of cost.** Grass detail is its own setting (Low 15%,
+Medium 25%, High 50%, Ultra 100% of the cards kept far out:
+`grassDetailKeepFar`), not part of LOD strength. LOD strength cuts chunk
+geometry hundreds of blocks out; grass is vertex work within 48 blocks.
+They load different hardware and act at different distances, and one
+slider meaning both would hide which one a player is trading. Presets that
+set every slider at once (Low, Medium, High) are the usual way to keep it
+simple without losing control. Low bought little over Medium (1.54 against
+1.64 ms): by then the near bands, drawn whole, are most of the cost.
+
+**The far cards: a fade where the mesh cannot be cut.** The far cards are
+faces in each chunk's mesh, so the renderer cannot skip them by distance
+without rebaking chunks as the player walks. The vertex shader can still
+remove them: past a distance it puts all four corners on one point, a
+degenerate quad that rasterises nothing (`faceVertex`, the uniform
+`grassFar`, set by `setGrassFarCards`). That saves their fragments and their
+shadows, not their vertex launches. They fade by the same texel dither into
+the tinted ground beneath them, over the last 30% of a distance set by
+Grass detail (`grassDetailFarCards`, `grassFarFadeShare`) and always before
+half-detail chunks begin (`lodFullDetailChunks` in `chunkSystem.cpp`),
+where they used to vanish at once. At LOD strength 1 (full detail out to
+480 blocks) the horizon view went from 16.0 to 12.6 ms. Adding the uniform
+meant appending a `vec4` to the end of the `Uniforms` struct on both sides:
+the C++ struct in `wgpuWorld.cpp` has a `static_assert` on its size, and
+`world.wgsl`'s copy must match member for member.
+
+**Chunk LOD and its seams.** Beyond `lodFullDetailChunks` a chunk is baked
+at half detail: each 2×2×2 group of blocks becomes one block
+(`chunkLod1`, built in `Chunk::bake`), drawn twice the size from its own
+corner rows (`lod1Parts`). Grass work exposed three bugs at the join, each a
+classic of terrain LOD:
+
+- **A crack.** A half-detail block is solid if _any_ of its eight is, so it
+  stood up to a block higher than the full-detail neighbour, and its side
+  face was culled against the neighbour's half-detail block, which is solid.
+  The one-block opening showed the sky as a thin pink line at dusk. The
+  usual cure is a _skirt_ (a strip of wall hung along a LOD tile's edge, as
+  in Thatcher Ulrich's chunked LOD); here `lodSeamOpening` draws the side
+  face when any of the four full-detail blocks behind it is open, which
+  needs no rebaking when the boundary moves.
+- **Unlit ground.** A face takes its light from the block in front of it,
+  and an empty half-detail block had none (only solid ones copied their
+  blocks' light), so every half-detail top was black, turned blue by the
+  fog. Empty half-detail blocks now keep the brightest light of their eight.
+- **The step and the colour.** "Any of eight" rounds up, so the half-detail
+  ground was level with the real ground or a block above it. Drawn a block
+  lower (`halfDetailY`), it is level or a block below, and a step _down_
+  faces away from a player who is always on the full-detail side. Then the
+  colour: half-detail grass tops now carry the same ground flags (the tuft
+  flag where two of their four columns have one), so they take the same
+  root tint and no edge shows.
+
+The general lesson: a conservative downsample (any solid makes solid)
+never makes holes but always biases up, and a LOD join must match in
+geometry, light and colour, or the eye finds it.
+
+**How these were seen.** In-game bug snapshots (Cmd+F2: the frame and a
+`Repeat:` line of the position and view) reproduced the user's view in a
+scripted run; `OURCRAFT_LOD_STRENGTH`, `OURCRAFT_GRASS_BUSH_KEEP` and
+`OURCRAFT_GRASS_FAR` turn each change off for an A/B; a temporary bench
+bookmark 70 blocks up showed from above what the horizon squeezed into two
+rows of pixels. Looking from where the problem is _large_ is often the
+whole diagnosis.
+
+**Read.** Sucker Punch's GDC 2021 talk "Procedural Grass in Ghost of
+Tsushima" (the roadmap's G3: blades made on the GPU, LOD by distance,
+clumps); Thatcher Ulrich, "Rendering Massive Terrains using Chunked Level
+of Detail Control" (SIGGRAPH 2002 course notes: chunked LOD and skirts);
+Apple's and ARM's GPU best-practice guides on tile-based rendering, for why
+`discard` and overdraw cost what they do there.
+
+---
+
 ## Exercises, smallest first
 
 Not a plan (the plans are [`roadmap.md`](roadmap.md) and
@@ -1408,6 +1619,17 @@ reload (the 3D outline's 20), so each is edit, save, look.
 9. **Sink it.** Set the dropped item's density above 1 in
    `droppedItemPhysicalSettings` and throw one in; then set its water drag
    to 0 and watch it bob without settling (17).
+10. **Fill or vertices?** Run the grass bench's contact sheet ("Cards 48")
+    at `OURCRAFT_WINDOW=480x270` and `1920x1080` and compare the grass
+    pass's share of the frame against post's. Then do the same with the
+    bush thinning off (`OURCRAFT_GRASS_BUSH_KEEP=1`) and see which way the
+    shares move (18).
+11. **See the cards leave.** Set `bushKeepSoft` in `chunkFaces.wgsl` (and
+    `grassBushKeepSoft` in `wgpuWorld.h`) to 0.001 and walk through the
+    field: the dither was what hid the cards going (18).
+12. **Open the seam again.** Return `y * 2` from `halfDetailY` in
+    `chunk.cpp`, run at `OURCRAFT_LOD_STRENGTH=5`, and look for the step
+    along where half detail begins, from the ground and from above (18).
 
 ---
 
