@@ -768,8 +768,18 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 		}
 	};
 
+	// A half-detail block spans 2y-0.5 to 2y+1.5 from its position (the LOD1
+	// corner rows in renderer.cpp), and is solid if any of its 2x2x2 blocks
+	// is, so at 2y its top is level with the true ground or a block above
+	// it, and the step showed as a wall facing the player where half detail
+	// begins. Drawn a block lower, it is level with the ground or a block
+	// below it: never above, and a step down faces away from the player,
+	// who is always on the full-detail side. The world's bottom stays put
+	// (positions are 0-255).
+	auto halfDetailY = [&](int y) { return std::max(y * 2 - 1, 0); };
+
 	// Half detail meets full detail at a chunk's edge: a half-detail block is
-	// solid if any of its 2x2x2 blocks is, so it can stand a block higher
+	// solid if any of its 2x2x2 blocks is, so it could stand higher
 	// than the neighbour drawn at full detail, and its side face, hidden by
 	// the neighbour's half-detail block, left a one-block opening there
 	// that showed the sky (bug snapshot 2026-11-19_21-40-28). So a side face
@@ -789,11 +799,15 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 		else if (i == RIGHT && x == half - 1) { next = right; nx = 0; nz = z * 2; az = 1; }
 		else if (i == LEFT && x == 0) { next = left; nx = CHUNK_SIZE - 1; nz = z * 2; az = 1; }
 		if (!next) { return nullptr; }
+		// The two full-detail rows the face covers, as drawn (halfDetailY).
+		const int bottom = halfDetailY(y);
 		Block *open = nullptr;
 		for (int k = 0; k < 2; k++)
 			for (int dy = 0; dy < 2; dy++)
 			{
-				Block &n = next->unsafeGet(nx + ax * k, y * 2 + dy, nz + az * k);
+				const int ny = bottom + dy;
+				if (ny >= CHUNK_HEIGHT) { continue; }
+				Block &n = next->unsafeGet(nx + ax * k, ny, nz + az * k);
 				if (n.isOpaque()) { continue; }
 				if (!open || n.getSkyLight() > open->getSkyLight()) { open = &n; }
 			}
@@ -806,7 +820,7 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 		Block *sides[26] = {};
 		getNeighboursLogic(x, y, z, sides, 1);
 
-		glm::ivec3 position = {(x * 2) + this->data.x * CHUNK_SIZE, y * 2, (z * 2) + this->data.z * CHUNK_SIZE};
+		glm::ivec3 position = {(x * 2) + this->data.x * CHUNK_SIZE, halfDetailY(y), (z * 2) + this->data.z * CHUNK_SIZE};
 
 		for (int i = 0; i < 6; i++)
 		{
@@ -841,6 +855,28 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 				//todo idea instead of is whater type flag why not just look for the texture id maybe?
 				pushFlagsLightAndPosition(*currentVector, position, type == BlockTypes::water, isInWater,
 					sunLight, torchLight, aoShape);
+
+				// A grass top: the ground the near grass is tinted on
+				// (chunkFaces.wgsl's grassGroundTint), so half detail meets
+				// full detail in the same colour. Under tufts when at least
+				// two of its four columns have one, in the two rows over its
+				// top (where its highest blocks' tufts stand).
+				if (i == TOP && sides[TOP] && !sides[TOP]->isOpaque()
+					&& (type == BlockTypes::grassBlock || type == BlockTypes::yellowGrass))
+				{
+					int tufts = 0;
+					for (int cx = 0; cx < 2; cx++)
+						for (int cz = 0; cz < 2; cz++)
+						{
+							for (int dy = 1; dy <= 2; dy++)
+							{
+								const int ty = y * 2 + dy;
+								if (ty >= CHUNK_HEIGHT) { break; }
+								if (unsafeGet(x * 2 + cx, ty, z * 2 + cz).getType() == BlockTypes::grass) { tufts++; break; }
+							}
+						}
+					(*currentVector)[currentVector->size() - 2] |= (1 << 27) | (tufts >= 2 ? (1 << 15) : 0);
+				}
 
 			}
 		}
@@ -1840,7 +1876,7 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 
 		if (lod == 1)
 		{
-			position = glm::vec3{x * 2 + this->data.x * CHUNK_SIZE, y * 2,
+			position = glm::vec3{x * 2 + this->data.x * CHUNK_SIZE, halfDetailY(y),
 				z * 2 + this->data.z * CHUNK_SIZE};
 		}
 
