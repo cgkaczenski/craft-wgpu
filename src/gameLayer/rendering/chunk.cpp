@@ -2440,6 +2440,18 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 								}
 							}
 						}
+						else
+						{
+							// An empty half-detail block keeps its blocks' light: a face
+							// takes its light from the block in front of it, and with
+							// none every half-detail top was unlit, dark ground that
+							// the fog turned blue past where half detail begins.
+							for (int i = 0; i < 8; i++)
+							{
+								finalResult.setLightLevel(std::max(finalResult.getLight(), b[i].getLight()));
+								finalResult.setSkyLevel(std::max(finalResult.getSkyLight(), b[i].getSkyLight()));
+							}
+						}
 
 						chunkLod1[x / 2][z / 2][y / 2] = finalResult;
 					}
