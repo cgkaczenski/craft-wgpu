@@ -124,6 +124,21 @@ struct ShadingSettings
 
 ShadingSettings &getShadingSettings();
 
+// The settings in effect, which are the player's unless a test run holds
+// them: OURCRAFT_VIEW_DISTANCE and OURCRAFT_LOD_STRENGTH for the whole run,
+// else the grass bench's preset while the bench is on (settingOverrides).
+// The overrides never touch the player's settings file.
+struct SettingOverrides
+{
+	int viewDistance = -1; // -1: the player's
+	int lodStrength = -1;
+	int grassDetail = -1;
+};
+SettingOverrides &settingOverrides();
+int viewDistanceInEffect();
+int lodStrengthInEffect();
+int grassDetailInEffect();
+
 bool checkIfShadingSettingsChangedForShaderReloads();
 
 void saveShadingSettings();

@@ -224,17 +224,9 @@ static std::filesystem::path bugSnapshotFolder()
 	return std::filesystem::path(RESOURCES_PATH).parent_path().parent_path() / "bugSnapshots";
 }
 
-// The view distance setting, in chunks from the player; OURCRAFT_VIEW_DISTANCE
-// overrides it, for test runs (timing one distance against another).
-static int viewDistanceSetting()
-{
-	static const int environment = []()
-	{
-		const char *env = std::getenv("OURCRAFT_VIEW_DISTANCE");
-		return env ? std::atoi(env) : 0;
-	}();
-	return environment > 0 ? environment : getShadingSettings().viewDistance;
-}
+// The view distance in effect, in chunks from the player: the setting, or
+// OURCRAFT_VIEW_DISTANCE or the grass bench's preset (viewDistanceInEffect).
+static int viewDistanceSetting() { return viewDistanceInEffect(); }
 
 bool initGameplay(ProgramData &programData, const char *c) //GAME STUFF!
 {
@@ -3284,9 +3276,9 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				info << format("Settings: view distance %d  shadows %d  tonemapper %d  PBR %d  lights %d (max %d)"
 					"  bloom %d  SSR %d  FXAA %d  water %d  LOD %d  CRT %d (%d)  screen effects %d  PSX look %d"
 					"  grass %d (detail %d, reach %.0f)\n",
-					g.viewDistance, g.shadows, g.tonemapper, g.PBR, g.useLights, g.maxLights, g.bloom, g.SSR,
-					(int)g.FXAA, g.waterType, g.lodStrength, g.crt, g.crtIntensity, g.screenEffects, g.psxLook,
-					g.grassBlades, g.grassDetail, programData.renderer.grassRadius);
+					viewDistanceInEffect(), g.shadows, g.tonemapper, g.PBR, g.useLights, g.maxLights, g.bloom, g.SSR,
+					(int)g.FXAA, g.waterType, lodStrengthInEffect(), g.crt, g.crtIntensity, g.screenEffects, g.psxLook,
+					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius);
 				info.close();
 
 				wgpuWindow::requestScreenshot((folder / "frame.png").string());

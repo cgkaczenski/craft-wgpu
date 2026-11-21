@@ -1261,15 +1261,19 @@ fade) and the three LOD fixes (the seam, half-detail light, the height and
 tint: `lodSeamOpening`, the light kept in empty half-detail blocks, and
 `halfDetailY` in [`chunk.cpp`](../src/gameLayer/rendering/chunk.cpp)).
 Most items were seen or measured during that work; P4 and P10 are from
-reading the code and are marked so. None is built. Revised the same day
+reading the code and are marked so. P8's first two parts are built; the
+rest are not. Revised the same day
 after a review, which corrected P1's cause, P3's target, P2's method and
 P6's fault. What was learnt is worked example 18 in
 [`shader-effects-learning-outline.md`](shader-effects-learning-outline.md).
 
 **Order:** P8 first, so every later number says what it depends on; then
-P2, and re-measure (P3 waits on that count); P1; the rest as their numbers
-say. LOD strength 1 and view distance 50 are the defaults
-(`renderSettings.h`), so P2 is the default settings' win.
+G1, and only then P2, and re-measure (P3 waits on that count); P1; the rest
+as their numbers say. LOD strength 1 and view distance 50 are the defaults
+(`renderSettings.h`), so P2 is the default settings' win. G1 goes before P2
+because the grass is meant to become a project of its own: G1 unties the
+techniques, which is where that project's seams are, while P1, P3 and P10
+are about chunk LOD and water, which a grass project will not have.
 
 | # | Milestone | Depends on | Type |
 |---|---|---|---|
@@ -1369,6 +1373,16 @@ shadow, prepass and colour passes.
 **Done when:** the CPU time of the grass's cells is here at reach 22 and 48,
 and, if built, against the compute pass's GPU time.
 
+**Measured (2026-11-19), with P8's CPU column:** "cpu grass cells" on
+`debug-grass` at 960×540, the camera held, view 50, LOD 1, medium: 0.010 ms
+at reach 22 ("Cards", 519 cells in view at eye level) and 0.026 ms at reach
+48 ("Cards 48", 2224), spread 0.001; looking down 0.009 and 0.021. The whole
+of `wgpuWorld::render`'s recording is 0.85 to 0.87 ms. With the camera still,
+`collectGrassCells` keeps its cells, so this is `grassCellsInView` alone.
+Walking adds up to four chunks' `findGrassCells` a frame, not timed here
+(P9). At these numbers the CPU cull is not worth moving; the compute pass is
+only worth building for G3's blades, made once for every pass.
+
 #### P5. Bare-top copies by band
 
 A bare grass top draws sixteen copies of the bush (`clumpTiles`) in every
@@ -1432,6 +1446,40 @@ settings file.
 
 **Done when:** a sheet's TSV says every setting its times depend on, and a
 `test2` lawn sheet runs without `debug-grass`'s bookmarks.
+
+**Built (2026-11-19): the first two parts.** The third (other worlds) is
+left until P5 needs the `test2` lawn; G1 runs on `debug-grass`.
+- **Presets hold the world's settings:** `viewDistance`, `lodStrength` and
+  `grassDetail` are preset fields, the game's defaults (50, 1, medium) in
+  the built-in presets and in a saved preset without them, -1 for "the
+  player's". While the bench is on they are held through
+  `settingOverrides()` in `renderSettings.h`, never written to the player's
+  settings file. Every reader goes through `viewDistanceInEffect`,
+  `lodStrengthInEffect` and `grassDetailInEffect`, with
+  `OURCRAFT_VIEW_DISTANCE` and `OURCRAFT_LOD_STRENGTH` still first. This
+  also fixed `lodFullDetailChunks`, which took the setting's view distance
+  even under `OURCRAFT_VIEW_DISTANCE`. The bench's panel has the three under
+  its switches, with what is in effect and the chunks and faces drawn.
+- **The TSV** has a column for every preset field as it was in effect for
+  the tile (the prepass as it was, an override included), the frame's
+  width and height, the visible chunks, the opaque faces, and whether those
+  changed while the tile was timed. Each tile's label on the sheet gives the
+  view distance, LOD, detail, chunks and faces. CPU times sit with the GPU
+  passes' (`wgpuWorld::addCpuTime`, the same means and spreads, in the
+  panel's table too): "cpu grass cells" (`collectGrassCells` and
+  `grassCellsInView`, for P4) and "cpu world render" (recording the frame in
+  `wgpuWorld::render`).
+- **The sheet waits for the world.** The TSV showed a fault at once: in
+  the first sheet, "Cards / Eye level" drew 1177 chunks and "No grass / Eye
+  level" 2226 from the same view, because the fixed start-up wait (360
+  frames) is far too short at view distance 50. On `debug-grass` the visible
+  chunks settle by about frame 950 and the faces keep growing until about
+  frame 3500 (about a minute). A tile is now timed only once the chunks and
+  faces have held still for 90 frames (7200 at most, with a warning). A
+  preset that changes the view distance or LOD waits the same way. A
+  two-preset sheet now takes about 85 s instead of 34. Checked with "Cards
+  view 12" (view 12, LOD 3, high) then "Cards": 131 chunks and 120k faces,
+  then 2226 chunks and 2.07M faces, the same as a sheet of "Cards" alone.
 
 #### P9. Walking checks
 

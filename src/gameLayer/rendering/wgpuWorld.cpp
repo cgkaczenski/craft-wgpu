@@ -2394,7 +2394,7 @@ namespace
 	void addTiming(const char *name, double ms)
 	{
 		World::TimerStat *stat = nullptr;
-		for (World::TimerStat &s : w.timerStats) { if (s.name == name) { stat = &s; break; } }
+		for (World::TimerStat &s : w.timerStats) { if (s.name == name || std::strcmp(s.name, name) == 0) { stat = &s; break; } }
 		if (!stat) { w.timerStats.push_back({}); stat = &w.timerStats.back(); stat->name = name; }
 		if (stat->ms.size() < timerHistory) { stat->ms.push_back(ms); }
 		else { stat->ms[stat->next] = ms; }
@@ -7282,6 +7282,19 @@ std::vector<GpuPassTime> gpuPassTimes(int window)
 		out.push_back(t);
 	}
 	return out;
+}
+
+void addCpuTime(const char *name, double ms)
+{
+	if (w.timerWanted && w.timerSet) { addTiming(name, ms); }
+}
+
+SceneCounts sceneCounts()
+{
+	SceneCounts c;
+	c.visibleChunks = w.lastVisibleChunks;
+	c.opaqueFaces = w.lastFacesDrawn;
+	return c;
 }
 
 void resetGpuTimes()

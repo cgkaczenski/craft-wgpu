@@ -1,6 +1,7 @@
 #include "grassBench.h"
 #include "rendering/renderer.h"
 #include "rendering/wgpuWorld.h"
+#include "rendering/renderSettings.h"
 #include "wgpuWindow.h"
 #include "platformInput.h"
 
@@ -40,6 +41,11 @@ namespace
 		float wind = 0.35f;    // the wind, 0..1 (0.35 clear weather, 1 a storm)
 		int still = 1;         // the animation's clock held: nothing sways
 		int prepass = -1;      // the depth prepass: -1 as it is, 0 off, 1 on
+		// The world's settings, held over the player's while the bench is
+		// on (settingOverrides; -1 the player's). The defaults are the game's.
+		int viewDistance = 50; // in chunks, 1..50
+		int lodStrength = 1;   // 0 off .. 5
+		int grassDetail = 1;   // 0 low, 1 medium, 2 high, 3 ultra
 		ShellSettings shells;
 	};
 
@@ -57,6 +63,8 @@ namespace
 			{"grass", nullptr, &p.grass}, {"bush", nullptr, &p.bush},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
+			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
+			{"grassDetail", nullptr, &p.grassDetail},
 			{"shells.count", nullptr, &s.count}, {"shells.length", &s.length, nullptr},
 			{"shells.distanceAttenuation", &s.distanceAttenuation, nullptr}, {"shells.density", &s.density, nullptr},
 			{"shells.noiseMin", &s.noiseMin, nullptr}, {"shells.noiseMax", &s.noiseMax, nullptr},
@@ -118,6 +126,9 @@ namespace
 		int width = 0, height = 0;
 		std::vector<wgpuWorld::GpuPassTime> times;
 		wgpuWorld::GrassCounts counts;
+		wgpuWorld::SceneCounts scene;
+		Preset held; // what was in effect: the switches, the renderer's and the world's settings
+		bool sceneMoved = false; // the chunks or faces changed while it was timed
 	};
 
 	// The contact sheet's run: each preset from each bookmark, in turn.
@@ -135,6 +146,10 @@ namespace
 		int pixelWidth = 0, pixelHeight = 0;
 		bool done = false;
 		bool quitAfter = false;     // a scripted sheet ends the run
+		int settle = 150;           // this tile's settling frames
+		wgpuWorld::SceneCounts scene; // the last frame's, to see the world settle
+		int steadySince = 0;        // the frame in this phase the scene last changed
+		bool sceneMoved = false;    // it changed while timed
 	};
 
 	// How long a tile takes: the world settles (the grass's cells, the
@@ -142,6 +157,10 @@ namespace
 	constexpr int sheetStartFrames = 360;
 	constexpr int sheetSettleFrames = 150;
 	constexpr int sheetTimeFrames = 180;
+	// The scene must hold still this long before timing, but no longer
+	// than the limit is waited.
+	constexpr int sheetSteadyFrames = 90;
+	constexpr int sheetLoadLimitFrames = 7200;
 
 	struct Bench
 	{
@@ -343,6 +362,35 @@ namespace
 		return p;
 	}
 
+	// What a tile was drawn with: the switches held, the renderer's own and
+	// the world's settings in effect (an OURCRAFT_ override included).
+	Preset inEffect(const Renderer &renderer)
+	{
+		Preset p = capture(renderer, bench().current.name);
+		p.prepass = renderer.zprepass ? 1 : 0;
+		p.viewDistance = viewDistanceInEffect();
+		p.lodStrength = lodStrengthInEffect();
+		p.grassDetail = grassDetailInEffect();
+		return p;
+	}
+
+	const char *grassDetailName(int detail)
+	{
+		static const char *names[] = {"low", "medium", "high", "ultra"};
+		return detail >= 0 && detail <= 3 ? names[detail] : "?";
+	}
+
+	// Whether holding a preset changes the view distance or LOD strength in
+	// effect now, so the chunks load and rebake.
+	bool worldMoves(const Preset &p)
+	{
+		const SettingOverrides before = settingOverrides();
+		settingOverrides() = {p.viewDistance, p.lodStrength, p.grassDetail};
+		const int viewDistance = viewDistanceInEffect(), lodStrength = lodStrengthInEffect();
+		settingOverrides() = before;
+		return viewDistance != viewDistanceInEffect() || lodStrength != lodStrengthInEffect();
+	}
+
 	void holdBookmark(int index)
 	{
 		Bench &b = bench();
@@ -429,7 +477,10 @@ namespace
 	{
 		char text[256];
 		std::vector<std::string> lines;
-		lines.push_back(t.preset + "  /  " + t.bookmark);
+		std::snprintf(text, sizeof(text), "   (view %d, LOD %d, detail %s; %llu chunks, %s faces)",
+			t.held.viewDistance, t.held.lodStrength, grassDetailName(t.held.grassDetail),
+			(unsigned long long)t.scene.visibleChunks, shortCount((double)t.scene.opaqueFaces).c_str());
+		lines.push_back(t.preset + "  /  " + t.bookmark + text + (t.sceneMoved ? "  SCENE MOVED" : ""));
 		const auto *grass = findTime(t.times, "grass");
 		const auto *opaque = findTime(t.times, "opaque");
 		const auto *frame = findTime(t.times, "frame");
@@ -532,14 +583,31 @@ namespace
 				}
 			}
 		}
-		tsv << "preset\tbookmark\ttuft cells\tbare cells\tinstances\ttriangles\tfragments\tfragments on top";
+		// Every setting the times depend on, as in effect for the tile (the
+		// preset's switches, the world's settings, the frame's size), and
+		// the scene drawn, then the grass's counts and the times.
+		tsv << "preset\tbookmark";
+		{
+			Preset names;
+			for (const Field &f : fields(names)) { tsv << "\t" << f.key; }
+		}
+		tsv << "\twidth\theight\tvisible chunks\topaque faces\tscene moved";
+		tsv << "\ttuft cells\tbare cells\tinstances\ttriangles\tfragments\tfragments on top";
 		for (const char *n : names) { tsv << "\t" << n << " ms\t" << n << " spread\t" << n << " readings"; }
 		tsv << "\n";
 		for (const Tile &tile : s.tiles)
 		{
 			const auto &c = tile.counts;
-			tsv << tile.preset << "\t" << tile.bookmark << "\t" << c.tuftCells << "\t" << c.bareCells << "\t"
-				<< c.instances << "\t" << c.triangles << "\t";
+			tsv << tile.preset << "\t" << tile.bookmark;
+			Preset held = tile.held;
+			for (const Field &f : fields(held))
+			{
+				tsv << "\t";
+				if (f.f) { tsv << *f.f; } else { tsv << *f.i; }
+			}
+			tsv << "\t" << tile.width << "\t" << tile.height << "\t" << tile.scene.visibleChunks << "\t"
+				<< tile.scene.opaqueFaces << "\t" << (tile.sceneMoved ? 1 : 0);
+			tsv << "\t" << c.tuftCells << "\t" << c.bareCells << "\t" << c.instances << "\t" << c.triangles << "\t";
 			if (c.fragmentsCounted) { tsv << c.fragmentsShaded << "\t" << c.fragmentsOnTop; } else { tsv << "\t"; }
 			for (const char *n : names)
 			{
@@ -581,6 +649,8 @@ namespace
 		s.active = true;
 		b.timing = true;
 		b.on = true;
+		// The world loads at the first preset's settings, not the player's.
+		b.current = b.presets[s.presets[0]];
 		std::cout << "grass bench: a contact sheet of " << s.presets.size() << " presets from "
 			<< b.bookmarks.size() << " bookmarks\n";
 	}
@@ -603,17 +673,47 @@ namespace
 				if (s.frames == 1 || s.frames == 0)
 				{
 					const int preset = s.presets[s.tile / b.bookmarks.size()];
+					// Another view distance or LOD strength: the chunks load
+					// and rebake, so wait as long as at the start.
+					s.settle = worldMoves(b.presets[preset]) ? sheetStartFrames : sheetSettleFrames;
 					applyPreset(preset, renderer);
 					holdBookmark((int)(s.tile % b.bookmarks.size()));
+					s.steadySince = s.frames;
 					std::cout << "grass bench: tile " << s.tile + 1 << " of " << tiles << ": "
 						<< b.presets[preset].name << " / " << b.bookmarks[b.bookmark].name << "\n";
 				}
-				if (s.frames < sheetSettleFrames) { return; }
+				{
+					// And the world loaded: the chunks drawn and their faces
+					// the same for a while. At view distance 50 the faces on
+					// debug-grass keep growing for about 3500 frames (the
+					// start's fixed wait timed 1177 chunks of 2226).
+					const wgpuWorld::SceneCounts scene = wgpuWorld::sceneCounts();
+					if (scene.visibleChunks != s.scene.visibleChunks || scene.opaqueFaces != s.scene.opaqueFaces)
+					{
+						s.scene = scene;
+						s.steadySince = s.frames;
+					}
+					if (s.frames < s.settle) { return; }
+					if (s.frames - s.steadySince < sheetSteadyFrames)
+					{
+						if (s.frames < sheetLoadLimitFrames) { return; }
+						std::cout << "grass bench: the world still changing after " << s.frames
+							<< " frames; timing it anyway\n";
+					}
+				}
 				wgpuWorld::resetGpuTimes();
 				s.phase = 2;
 				s.frames = 0;
+				s.sceneMoved = false;
 				return;
 			case 2:
+				{
+					const wgpuWorld::SceneCounts scene = wgpuWorld::sceneCounts();
+					if (scene.visibleChunks != s.scene.visibleChunks || scene.opaqueFaces != s.scene.opaqueFaces)
+					{
+						s.sceneMoved = true;
+					}
+				}
 				if (s.frames < sheetTimeFrames) { return; }
 				{
 					Tile tile;
@@ -621,6 +721,10 @@ namespace
 					tile.bookmark = b.bookmarks[s.tile % b.bookmarks.size()].name;
 					tile.times = wgpuWorld::gpuPassTimes();
 					tile.counts = wgpuWorld::grassCounts();
+					tile.scene = wgpuWorld::sceneCounts();
+					tile.held = inEffect(renderer);
+					tile.sceneMoved = s.sceneMoved;
+					if (s.sceneMoved) { std::cout << "grass bench: the scene changed while this tile was timed\n"; }
 					s.tiles.push_back(std::move(tile));
 				}
 				s.pixelsIn = false;
@@ -701,9 +805,11 @@ void update(Renderer &renderer)
 		renderer.grassBladesOverride = b.current.grass != 0 ? 1 : 0;
 		renderer.grassWindOverride = std::clamp(b.current.wind, 0.f, 1.f);
 		renderer.animationTimeOverride = b.current.still ? b.stillTime : -1.f;
+		settingOverrides() = {b.current.viewDistance, b.current.lodStrength, b.current.grassDetail};
 	}
 	else
 	{
+		settingOverrides() = {};
 		renderer.grassBladesOverride = -1;
 		renderer.grassWindOverride = -1.f;
 		renderer.animationTimeOverride = -1.f;
@@ -833,6 +939,29 @@ void panel(Renderer &renderer)
 	ImGui::SliderFloat("Density", &renderer.grassDensity, 0, 1);
 	ImGui::SliderFloat("Short grass clumps", &renderer.grassClumps, 0, 1);
 	ImGui::SliderInt("Shell layers", &renderer.shells.count, 0, 64);
+	{
+		// The world's settings, held over the player's (never saved to the
+		// player's settings file).
+		int viewDistance = std::max(b.current.viewDistance, 0);
+		if (ImGui::SliderInt("View distance (0: the player's)", &viewDistance, 0, 50))
+		{
+			b.current.viewDistance = viewDistance > 0 ? viewDistance : -1;
+		}
+		int lod = b.current.lodStrength + 1;
+		if (ImGui::Combo("LOD strength", &lod, "the player's\0off\0" "1\0" "2\0" "3\0" "4\0" "5\0"))
+		{
+			b.current.lodStrength = lod - 1;
+		}
+		int detail = b.current.grassDetail + 1;
+		if (ImGui::Combo("Grass detail", &detail, "the player's\0low\0medium\0high\0ultra\0"))
+		{
+			b.current.grassDetail = detail - 1;
+		}
+		const wgpuWorld::SceneCounts scene = wgpuWorld::sceneCounts();
+		ImGui::TextDisabled("In effect: view %d, LOD %d, detail %s; %llu chunks, %s opaque faces",
+			viewDistanceInEffect(), lodStrengthInEffect(), grassDetailName(grassDetailInEffect()),
+			(unsigned long long)scene.visibleChunks, shortCount((double)scene.opaqueFaces).c_str());
+	}
 	ImGui::PopItemWidth();
 
 	// Bookmarks.

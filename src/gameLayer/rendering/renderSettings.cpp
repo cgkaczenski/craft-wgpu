@@ -9,6 +9,7 @@
 #include <audioEngine.h>
 #include <safeSave.h>
 #include <sstream>
+#include <cstdlib>
 
 void displayRenderSettingsMenuButton(ProgramData &programData)
 {
@@ -773,6 +774,40 @@ ShadingSettings shadingSettingsLastFrame;
 ShadingSettings &getShadingSettings()
 {
 	return shadingSettings;
+}
+
+SettingOverrides &settingOverrides()
+{
+	static SettingOverrides overrides;
+	return overrides;
+}
+
+static int environmentInt(const char *name, int fallback)
+{
+	const char *env = std::getenv(name);
+	return env ? std::atoi(env) : fallback;
+}
+
+int viewDistanceInEffect()
+{
+	static const int environment = environmentInt("OURCRAFT_VIEW_DISTANCE", 0);
+	if (environment > 0) { return environment; }
+	if (settingOverrides().viewDistance > 0) { return glm::clamp(settingOverrides().viewDistance, 1, 50); }
+	return shadingSettings.viewDistance;
+}
+
+int lodStrengthInEffect()
+{
+	static const int environment = environmentInt("OURCRAFT_LOD_STRENGTH", -1);
+	if (environment >= 0) { return glm::clamp(environment, 0, 5); }
+	if (settingOverrides().lodStrength >= 0) { return glm::clamp(settingOverrides().lodStrength, 0, 5); }
+	return shadingSettings.lodStrength;
+}
+
+int grassDetailInEffect()
+{
+	if (settingOverrides().grassDetail >= 0) { return glm::clamp(settingOverrides().grassDetail, 0, 3); }
+	return glm::clamp(shadingSettings.grassDetail, 0, 3);
 }
 
 bool checkIfShadingSettingsChangedForShaderReloads()

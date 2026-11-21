@@ -7,7 +7,9 @@ struct Renderer;
 // measuring every grass technique is compared by. Named presets of the grass
 // settings and fixed camera bookmarks, both in resources/grassBench.txt; while
 // the bench is on it holds the time of day, the wind and the animation's
-// clock, and the camera at its bookmark. Its window shows each pass's GPU
+// clock, the camera at its bookmark, and the preset's view distance, LOD
+// strength and Grass detail over the player's (settingOverrides; the
+// player's settings file is not touched). Its window shows each pass's GPU
 // time (wgpuWorld's timestamp queries) and the grass's counts. A scripted run
 // (OURCRAFT_GRASS_SHEET) renders every preset from every bookmark into one
 // contact sheet, each tile with its times and counts.
@@ -18,7 +20,9 @@ struct Renderer;
 //   OURCRAFT_GRASS_BENCH=1           opens the bench's window (with the debug windows on)
 //   OURCRAFT_GRASS_SHEET=<a,b,...>   the contact sheet of those presets ("all": every one),
 //                                    then quits; OURCRAFT_GRASS_SHEET_OUT=<file.png> names it
-//                                    (default grassContactSheet.png, a .tsv of the numbers beside it)
+//                                    (default grassContactSheet.png, a .tsv of the numbers beside it:
+//                                    every setting in effect, the frame's size, the visible chunks and
+//                                    opaque faces, the grass's counts, the GPU and CPU times)
 namespace grassBench
 {
 	// Once a frame, before the world is drawn: loads the file the first

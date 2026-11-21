@@ -133,14 +133,11 @@ static Renderer *mainRenderer;
 
 int lodFullDetailChunks()
 {
-	// OURCRAFT_LOD_STRENGTH=0..5 overrides the setting, for test runs.
-	static const int lodFromEnvironment = []()
-	{
-		const char *env = std::getenv("OURCRAFT_LOD_STRENGTH");
-		return env ? std::clamp(std::atoi(env), 0, 5) : -1;
-	}();
-	auto lodStrength = lodFromEnvironment >= 0 ? lodFromEnvironment : getShadingSettings().lodStrength;
-	auto viewDist = getShadingSettings().viewDistance;
+	// The settings in effect: OURCRAFT_LOD_STRENGTH=0..5 and
+	// OURCRAFT_VIEW_DISTANCE override them for test runs, the grass bench's
+	// preset while it is on.
+	auto lodStrength = lodStrengthInEffect();
+	auto viewDist = viewDistanceInEffect();
 	if (lodStrength == 0) { return -1; }
 
 	float distPercent[6] = {0, 0.8f, 0.7f, 0.6f, 0.5f, 0.5f};

@@ -500,6 +500,12 @@ namespace wgpuWorld
 	std::vector<GpuPassTime> gpuPassTimes(int window = 120);
 	// Forgets every reading, so the next means are of what is drawn now.
 	void resetGpuTimes();
+	// A CPU time, in ms, kept with the GPU passes' while timing is on (the
+	// same means and spreads, listed under its name). The name must outlive
+	// the run (a literal, as these).
+	constexpr const char *cpuGrassCells = "cpu grass cells"; // Renderer: the grass cells gathered and sorted
+	constexpr const char *cpuWorldRender = "cpu world render"; // wgpuWorld::render, recording the frame
+	void addCpuTime(const char *name, double ms);
 	// How many readings have come back since the start.
 	uint64_t gpuTimingReadings();
 	// Nanoseconds per timestamp tick, as checked against the CPU's clock
@@ -543,6 +549,15 @@ namespace wgpuWorld
 		uint32_t fragmentsShaded = 0, fragmentsOnTop = 0;
 	};
 	GrassCounts grassCounts();
+
+	// The last frame's scene, what the times depend on besides the grass:
+	// the chunks drawn and their opaque faces.
+	struct SceneCounts
+	{
+		uint64_t visibleChunks = 0;
+		uint64_t opaqueFaces = 0;
+	};
+	SceneCounts sceneCounts();
 	void setGrassFragmentCounting(bool on);
 
 	// Milestone 20: rebuilds every pipeline from the WGSL files on disk

@@ -2791,14 +2791,20 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		static uint64_t grassVersion = 0;
 		wgpuWorld::GrassGroup grassGroups[wgpuWorld::grassGroups] = {};
 		grassCellsSeen.clear();
-		if (blades)
 		{
-			collectGrassCells(chunkSystem, blockPosition, grassRadius, grassCells, grassVersion);
-			grassCellsInView(grassCells, c, grassRadius, glm::clamp(grassDensity, 0.f, 1.f),
-				glm::clamp(grassClumps, 0.f, 1.f), shells.count >= 2, grassCellsSeen, grassGroups);
+			// The grass cells' CPU time, beside the GPU passes' (roadmap P4).
+			const auto cellsStart = std::chrono::steady_clock::now();
+			if (blades)
+			{
+				collectGrassCells(chunkSystem, blockPosition, grassRadius, grassCells, grassVersion);
+				grassCellsInView(grassCells, c, grassRadius, glm::clamp(grassDensity, 0.f, 1.f),
+					glm::clamp(grassClumps, 0.f, 1.f), shells.count >= 2, grassCellsSeen, grassGroups);
+			}
+			wgpuWorld::addCpuTime(wgpuWorld::cpuGrassCells,
+				std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cellsStart).count());
 		}
 		wgpuWorld::setGrassCells(grassCellsSeen, grassGroups);
-		const int detail = glm::clamp(getShadingSettings().grassDetail, 0, 3);
+		const int detail = grassDetailInEffect();
 		wgpuWorld::setGrassBushKeepFar(wgpuWorld::grassDetailKeepFar[detail]);
 		// The far cards end at the Grass detail setting's distance, past
 		// the near bush's hand-off, and in any case before half-detail
@@ -2827,8 +2833,13 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		return env ? std::atoi(env) : -1;
 	}();
 	if (environmentPrepass >= 0) { zprepass = environmentPrepass != 0; }
-	wgpuWorld::render(c, chunkVectorCopy, blockCubes, shadingSettings.waterColor,
-		getShadingSettings().waterType != 0, zprepass, lighting);
+	{
+		const auto renderStart = std::chrono::steady_clock::now();
+		wgpuWorld::render(c, chunkVectorCopy, blockCubes, shadingSettings.waterColor,
+			getShadingSettings().waterType != 0, zprepass, lighting);
+		wgpuWorld::addCpuTime(wgpuWorld::cpuWorldRender,
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - renderStart).count());
+	}
 
 	// GL's u_waterMove: how far the water's textures have scrolled, 0..20.
 	waterTimer += deltaTime * 0.09;
