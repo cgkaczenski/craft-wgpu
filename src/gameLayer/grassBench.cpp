@@ -4,6 +4,7 @@
 #include "rendering/renderSettings.h"
 #include "wgpuWindow.h"
 #include "platformInput.h"
+#include "gameplay/weather.h"
 
 #include <imgui.h>
 #include <stb_image_write/stb_image_write.h>
@@ -44,6 +45,7 @@ namespace
 		int tuftJitter = 1;    // tufts off the block's middle and wider
 		int farCards = 1;      // the chunks' tall-grass sprites, past the near techniques
 		int farRecolour = 1;   // the far green sprites brought to the bush's colour
+		int trimTufts = 1;     // roadmap P2: chunks past the far cards' end drawn without their tufts
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -74,6 +76,7 @@ namespace
 			{"groundTint", nullptr, &p.groundTint}, {"rootFade", nullptr, &p.rootFade},
 			{"groundShade", nullptr, &p.groundShade}, {"tuftJitter", nullptr, &p.tuftJitter},
 			{"farCards", nullptr, &p.farCards}, {"farRecolour", nullptr, &p.farRecolour},
+			{"trimTufts", nullptr, &p.trimTufts},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -162,8 +165,13 @@ namespace
 		mixed.name = "Bush near + blades";
 		mixed.bushBands = 1;
 		mixed.bladeBands = 6;
+		// Roadmap P2's before: every chunk's tufts launched, however far.
+		// (Its tiles must match "Cards" pixel for pixel.)
+		Preset untrimmed = cards;
+		untrimmed.name = "Cards untrimmed";
+		untrimmed.trimTufts = 0;
 		return {cards, blades, none, shells, cards48, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
-			onlyShade, mixed};
+			onlyShade, mixed, untrimmed};
 	}
 
 	struct Tile
@@ -569,7 +577,7 @@ namespace
 		const std::time_t now = std::time(nullptr);
 		char when[64];
 		std::strftime(when, sizeof(when), "%Y-%m-%d %H:%M", std::localtime(&now));
-		std::snprintf(header, sizeof(header), "Grass bench contact sheet, %s. Frames %dx%d, day time %.3f, wind and clock held.",
+		std::snprintf(header, sizeof(header), "Grass bench contact sheet, %s. Frames %dx%d, day time %.3f, clear weather, wind and clock held.",
 			when, s.tiles[0].width, s.tiles[0].height, b.dayTime);
 		drawText(image, width, height, margin, 8, header, font, {0.95f, 0.95f, 0.95f});
 		drawText(image, width, height, margin, 8 + lineH,
@@ -638,7 +646,8 @@ namespace
 			Preset names;
 			for (const Field &f : fields(names)) { tsv << "\t" << f.key; }
 		}
-		tsv << "\twidth\theight\tvisible chunks\topaque faces\tscene moved";
+		tsv << "\twidth\theight\tvisible chunks\topaque faces\thalf-detail faces\ttuft faces trimmed"
+			"\tshadow 0 faces\tshadow 1 faces\tshadow 2 faces\tscene moved";
 		tsv << "\ttuft cells\tbare cells\tinstances\ttriangles\tfragments\tfragments on top";
 		for (const char *n : names) { tsv << "\t" << n << " ms\t" << n << " spread\t" << n << " readings"; }
 		tsv << "\n";
@@ -653,7 +662,9 @@ namespace
 				if (f.f) { tsv << *f.f; } else { tsv << *f.i; }
 			}
 			tsv << "\t" << tile.width << "\t" << tile.height << "\t" << tile.scene.visibleChunks << "\t"
-				<< tile.scene.opaqueFaces << "\t" << (tile.sceneMoved ? 1 : 0);
+				<< tile.scene.opaqueFaces << "\t" << tile.scene.halfDetailFaces << "\t" << tile.scene.tuftFacesTrimmed
+				<< "\t" << tile.scene.shadowFaces[0] << "\t" << tile.scene.shadowFaces[1] << "\t" << tile.scene.shadowFaces[2]
+				<< "\t" << (tile.sceneMoved ? 1 : 0);
 			tsv << "\t" << c.tuftCells << "\t" << c.bareCells << "\t" << c.instances << "\t" << c.triangles << "\t";
 			if (c.fragmentsCounted) { tsv << c.fragmentsShaded << "\t" << c.fragmentsOnTop; } else { tsv << "\t"; }
 			for (const char *n : names)
@@ -876,6 +887,7 @@ void update(Renderer &renderer)
 			t.tuftJitter = p.tuftJitter != 0;
 			t.farCards = p.farCards != 0;
 			t.farRecolour = p.farRecolour != 0;
+			t.trimFarTufts = p.trimTufts != 0;
 		}
 		wgpuWorld::setGrassTechniques(t);
 	}
@@ -910,6 +922,13 @@ bool heldDayTime(float &dayTime)
 	const Bench &b = bench();
 	if (!b.on) { return false; }
 	dayTime = b.dayTime;
+	return true;
+}
+
+bool heldWeather(int &weather)
+{
+	if (!bench().on) { return false; }
+	weather = weatherClear;
 	return true;
 }
 
@@ -1028,6 +1047,7 @@ void panel(Renderer &renderer)
 	flag("Far cards", b.current.farCards);
 	ImGui::SameLine();
 	flag("Far recolour", b.current.farRecolour);
+	flag("Trim far tufts (P2)", b.current.trimTufts);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{
@@ -1061,6 +1081,8 @@ void panel(Renderer &renderer)
 		ImGui::TextDisabled("In effect: view %d, LOD %d, detail %s; %llu chunks, %s opaque faces",
 			viewDistanceInEffect(), lodStrengthInEffect(), grassDetailName(grassDetailInEffect()),
 			(unsigned long long)scene.visibleChunks, shortCount((double)scene.opaqueFaces).c_str());
+		ImGui::TextDisabled("  of them %s in half-detail chunks; %s far tuft faces left out",
+			shortCount((double)scene.halfDetailFaces).c_str(), shortCount((double)scene.tuftFacesTrimmed).c_str());
 	}
 	ImGui::PopItemWidth();
 

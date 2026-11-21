@@ -1958,6 +1958,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 		programData.renderer.weather = mixWeatherLooks(getWeatherLook(overriddenWeather),
 			getWeatherLook(overriddenNextWeather), overriddenTransition);
 	}
+	if (int held = 0; grassBench::heldWeather(held)) { programData.renderer.weather = getWeatherLook(held); }
 	// OURCRAFT_WEATHER=<name> (clear, rain, snow, ...: the weathers' names)
 	// holds that weather's look, for scripted screenshots.
 	{

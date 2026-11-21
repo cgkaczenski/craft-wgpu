@@ -41,6 +41,12 @@ namespace grassBench
 	// The time of day the bench holds, 0..1 (0.25 noon).
 	bool heldDayTime(float &dayTime);
 
+	// The weather the bench holds (clear), so that a tile matches the same
+	// tile from another run: the world clock's weather (clock.bin) moves on
+	// between runs and shifts every pixel through the light and exposure.
+	// OURCRAFT_WEATHER still wins.
+	bool heldWeather(int &weather);
+
 	// The bench's ImGui window (with the debug windows), when opened from the
 	// client controls or by OURCRAFT_GRASS_BENCH.
 	void panel(Renderer &renderer);

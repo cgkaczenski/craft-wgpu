@@ -336,6 +336,9 @@ namespace
 	{
 		uint32_t firstFace = 0;
 		uint32_t faceCount = 0;
+		// Roadmap P2: the tufts (the far grass cards) at the end of the
+		// range, which a chunk past their end draws without.
+		uint32_t tuftFaces = 0;
 	};
 
 	struct World
@@ -802,6 +805,9 @@ namespace
 		// The last frame's numbers, printed at shutdown.
 		uint32_t lastDrawCalls = 0;
 		uint64_t lastFacesDrawn = 0;
+		uint64_t lastHalfDetailFaces = 0;
+		uint64_t lastTuftFacesTrimmed = 0;
+		uint64_t chunksWithTuftsOutOfOrder = 0; // roadmap P2: drawn whole, see setChunkFaces
 		uint64_t lastTransparentFacesDrawn = 0;
 		size_t lastVisibleChunks = 0;
 
@@ -5936,6 +5942,35 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 {
 	if (!wgpuDevice()) { return; }
 	placeFaces(w.chunks, chunk, faces);
+
+	// Roadmap P2: count the tufts at the end of the range. A face is four
+	// ints, the third the position's y with the flags byte on top; bit 2
+	// of it (bit 26 of the int) marks a tuft (chunkFaces.wgsl's
+	// tallGrassFlag; only the far grass bush sets it). Chunk::bake sorts the
+	// faces by shape id (arangeData), and the far bush's rows are the
+	// highest of anything baked into a chunk, so its faces come last. A
+	// model added after grassBushFar.glb would break that: then a tuft is
+	// found before the run, and the chunk is drawn whole, as before.
+	auto it = w.chunks.find(chunk);
+	if (it == w.chunks.end()) { return; }
+	const size_t count = faces.size() / 4;
+	auto isTuft = [&](size_t i) { return (faces[i * 4 + 2] & (1 << 26)) != 0; };
+	size_t run = 0;
+	while (run < count && isTuft(count - 1 - run)) { run++; }
+	for (size_t i = 0; i + run < count; i++)
+	{
+		if (isTuft(i))
+		{
+			if (w.chunksWithTuftsOutOfOrder++ == 0)
+			{
+				std::cout << "WebGPU world: a chunk's tufts aren't the last of its faces; "
+					"it is drawn with them however far (roadmap P2)\n";
+			}
+			run = 0;
+			break;
+		}
+	}
+	it->second.tuftFaces = (uint32_t)run;
 }
 
 void setChunkTransparentFaces(const Chunk *chunk, const std::vector<int> &faces)
@@ -6226,14 +6261,40 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	// The transparent runs go far to near, the list's own order, and each
 	// chunk's faces were sorted far to near when baked, so blending sees
 	// them back to front.
+	//
+	// Roadmap P2: a chunk's opaque draw leaves out its tufts (the last faces
+	// of its range, setChunkFaces) when every one of them would collapse to
+	// a point in faceVertex anyway: past u.grassFar.y from the camera, in
+	// every pass, or everywhere with the far cards switched off. faceVertex
+	// measures from a block's corner, so the chunk's nearest block corner
+	// must be past that end, by a block for the shader's float sums.
+	const bool trimTufts = w.techniques.trimFarTufts;
+	const double tuftEnd = uniforms.grassFar.y;
+	auto opaqueFaces = [&](const Chunk *chunk, const ChunkRange &range) -> uint32_t
+	{
+		if (!trimTufts || range.tuftFaces == 0) { return range.faceCount; }
+		if (!w.techniques.farCards) { return range.faceCount - range.tuftFaces; }
+		if (tuftEnd <= 0.0) { return range.faceCount; }
+		const double minX = chunk->data.x * CHUNK_SIZE, minZ = chunk->data.z * CHUNK_SIZE;
+		const double dx = std::max({minX - camera.position.x, camera.position.x - (minX + CHUNK_SIZE - 1), 0.0});
+		const double dz = std::max({minZ - camera.position.z, camera.position.z - (minZ + CHUNK_SIZE - 1), 0.0});
+		const double reach = tuftEnd + 1.0;
+		if (dx * dx + dz * dz <= reach * reach) { return range.faceCount; }
+		return range.faceCount - range.tuftFaces;
+	};
+
 	w.drawArgs.clear();
-	uint64_t facesDrawn = 0;
+	uint64_t facesDrawn = 0, halfDetailFaces = 0, tuftFacesTrimmed = 0;
 	for (auto c = visibleChunks.rbegin(); c != visibleChunks.rend(); ++c)
 	{
 		auto it = w.chunks.find(*c);
 		if (it == w.chunks.end()) { continue; }
-		w.drawArgs.push_back(DrawArgs{ 4, it->second.faceCount, 0, it->second.firstFace });
-		facesDrawn += it->second.faceCount;
+		const uint32_t faces = opaqueFaces(*c, it->second);
+		if (faces == 0) { continue; }
+		w.drawArgs.push_back(DrawArgs{ 4, faces, 0, it->second.firstFace });
+		facesDrawn += faces;
+		tuftFacesTrimmed += it->second.faceCount - faces;
+		if ((*c)->currentLod != 0) { halfDetailFaces += faces; }
 	}
 	const uint32_t opaqueCount = (uint32_t)w.drawArgs.size();
 
@@ -6292,8 +6353,10 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			bounds.minVertex = { chunk->data.x * CHUNK_SIZE, 0, chunk->data.z * CHUNK_SIZE };
 			bounds.maxVertex = { (chunk->data.x + 1) * CHUNK_SIZE, CHUNK_HEIGHT + 1, (chunk->data.z + 1) * CHUNK_SIZE };
 			if (!CheckFrustumVsAABB(box, bounds)) { continue; }
-			w.drawArgs.push_back(DrawArgs{ 4, range.faceCount, 0, range.firstFace });
-			faces += range.faceCount;
+			const uint32_t drawn = opaqueFaces(chunk, range);
+			if (drawn == 0) { continue; }
+			w.drawArgs.push_back(DrawArgs{ 4, drawn, 0, range.firstFace });
+			faces += drawn;
 		}
 		shadowCount[i] = (uint32_t)w.drawArgs.size() - shadowFirst[i];
 		w.lastShadowFaces[i] = faces;
@@ -6720,6 +6783,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 
 	w.lastDrawCalls = drawCalls;
 	w.lastFacesDrawn = facesDrawn;
+	w.lastHalfDetailFaces = halfDetailFaces;
+	w.lastTuftFacesTrimmed = tuftFacesTrimmed;
 	w.lastTransparentFacesDrawn = transparentFacesDrawn;
 	w.lastVisibleChunks = visibleChunks.size();
 
@@ -7314,6 +7379,10 @@ SceneCounts sceneCounts()
 	SceneCounts c;
 	c.visibleChunks = w.lastVisibleChunks;
 	c.opaqueFaces = w.lastFacesDrawn;
+	c.halfDetailFaces = w.lastHalfDetailFaces;
+	c.tuftFacesTrimmed = w.lastTuftFacesTrimmed;
+	static_assert(shadowCascades == 3, "SceneCounts::shadowFaces");
+	for (int i = 0; i < shadowCascades; i++) { c.shadowFaces[i] = w.lastShadowFaces[i]; }
 	return c;
 }
 

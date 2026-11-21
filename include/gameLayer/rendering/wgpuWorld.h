@@ -532,6 +532,11 @@ namespace wgpuWorld
 		bool tuftJitter = true;  // tufts off the block's middle and wider (sprite and bush alike)
 		bool farCards = true;    // the chunks' tall-grass sprites (faceVertex)
 		bool farRecolour = true; // the far green sprites brought to the bush's colour (farGrassColour)
+		// Roadmap P2: a chunk wholly past the far cards' end (or every chunk,
+		// with farCards off) is drawn without its tufts, the last faces of
+		// its range, instead of launching them only to collapse them. Off
+		// draws them all, for the before-and-after.
+		bool trimFarTufts = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps
@@ -565,11 +570,18 @@ namespace wgpuWorld
 	GrassCounts grassCounts();
 
 	// The last frame's scene, what the times depend on besides the grass:
-	// the chunks drawn and their opaque faces.
+	// the chunks drawn and their opaque faces, those of half-detail chunks
+	// among them, and the far tufts' faces left out of the draws (roadmap
+	// P2; the camera's pass only).
 	struct SceneCounts
 	{
 		uint64_t visibleChunks = 0;
 		uint64_t opaqueFaces = 0;
+		uint64_t halfDetailFaces = 0;
+		uint64_t tuftFacesTrimmed = 0;
+		// The sun's cascades, near to far: the faces in their last drawing
+		// (the far one is redrawn only now and then).
+		uint64_t shadowFaces[3] = {};
 	};
 	SceneCounts sceneCounts();
 	void setGrassFragmentCounting(bool on);

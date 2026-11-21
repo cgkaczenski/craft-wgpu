@@ -1232,7 +1232,8 @@ OURCRAFT_GRASS_SHEET_OUT=g1.png ./build/ourCraft
 The move to `grass.wgsl` was checked the same way: the "Cards" tiles
 before and after are the same to the byte. That is the parity test the
 grass project will use: the same presets and bookmarks in both, pictures
-and counts compared.
+and counts compared. (Since P2 the bench holds the weather too: without
+that, two runs can differ everywhere by the world's weather alone.)
 
 **What each technique touches outside the grass code,** the interface a
 grass-only project has to provide:
@@ -1369,15 +1370,16 @@ fade) and the three LOD fixes (the seam, half-detail light, the height and
 tint: `lodSeamOpening`, the light kept in empty half-detail blocks, and
 `halfDetailY` in [`chunk.cpp`](../src/gameLayer/rendering/chunk.cpp)).
 Most items were seen or measured during that work; P4 and P10 are from
-reading the code and are marked so. P8's first two parts are built; the
-rest are not. Revised the same day
+reading the code and are marked so. P8's first two parts and P2 are
+built; the rest are not. Revised the same day
 after a review, which corrected P1's cause, P3's target, P2's method and
 P6's fault. What was learnt is worked example 18 in
 [`shader-effects-learning-outline.md`](shader-effects-learning-outline.md).
 
 **Order:** P8 first, so every later number says what it depends on; then
 G1, and only then P2, and re-measure (P3 waits on that count); P1; the rest
-as their numbers say. LOD strength 1 and view distance 50 are the defaults
+as their numbers say. P8, G1 and P2 are built, and P2's re-count says P3 is
+worth doing (see P3). LOD strength 1 and view distance 50 are the defaults
 (`renderSettings.h`), so P2 is the default settings' win. G1 goes before P2
 because the grass is meant to become a project of its own: G1 unties the
 techniques, which is where that project's seams are, while P1, P3 and P10
@@ -1447,7 +1449,61 @@ gain will read larger than players will see.
 **Done when:** the opaque pass and the faces drawn at LOD 1 are here, before
 and after, on `debug-grass` and `test2`, with the picture unchanged.
 
+**Built (2026-11-21).** `setChunkFaces` counts the faces at the end of a
+chunk's range with the tuft flag (bit 26 of the face's third int,
+`tallGrassFlag`), and checks that no tuft comes before that run: if one
+does (a model baked after `grassBushFar.glb`), the chunk keeps all its faces
+and the game says so once. `render` draws a chunk without them when its
+nearest block corner is more than a block past `u.grassFar.y`, or with the
+far cards switched off (G1), in the camera's pass and every cascade alike.
+Nothing is rebaked as the player walks. The bench's `trimTufts` field turns
+it off; the built-in "Cards untrimmed" is the before.
+
+The TSV gained the half-detail faces, the tuft faces left out, and each
+cascade's faces in its last drawing, the numbers the clock can't move.
+
+**Measured** at LOD 1, view 50, medium, reach 22, 960×540, eye level;
+`debug-grass` from the built-in bookmark, `test2` from a meadow at chunk
+(2, 2) (eye 40.5, 71, 40.5, the same yaw and pitches as the built-ins).
+Before → after:
+
+| | debug-grass | test2 meadow |
+|---|---|---|
+| opaque faces (camera) | 2.07M → 567k | 3.74M → 3.32M |
+| far cascade faces | 6.93M → 1.63M | 9.13M → 7.97M |
+| cascades 0 and 1 faces | unchanged | unchanged |
+| opaque pass | 5.24 → 2.61 ms | 9.11 → 8.64 ms |
+| far cascade, a redraw | 7.10 → 2.44 ms | 8.68 → 7.63 ms |
+| frame | 9.63 → 8.23 ms | 18.38 → 17.89 ms |
+
+- **The picture is unchanged:** in both worlds the "Cards" tiles of all
+  three bookmarks are the "Cards untrimmed" ones to the byte.
+- **On `debug-grass` the gain is larger than the times say.** The lighter
+  frame lowers the GPU's clock: passes the trim doesn't touch read 1.5×
+  slower after it (grass 0.50 → 0.77, bloom 0.21 → 0.30, sun 0.26 → 0.40
+  ms), as do cascades 0 and 1, whose faces didn't change. Read the faces.
+- **On `test2` the clock holds** (the untouched passes read the same before
+  and after), so its numbers stand as read: half a millisecond of an
+  18 ms frame. A real world has far fewer tufts than `debug-grass`: 411k of
+  its 3.74M faces, against 1.5M of 2.07M.
+
+**Found on the way: the bench now holds the weather (clear).** The world's
+weather is kept in `clock.bin` and moves on from run to run, and with it
+every pixel, through the light and the exposure (by up to 17 of 255). The
+first sheets compared tiles from different weathers and differed
+everywhere; with it held, the same tile from two runs is the same to the
+byte again. G1's `grass.wgsl` check passed because its two runs were close
+enough in the world's time to share a weather. `OURCRAFT_WEATHER` still
+wins over the bench.
+
 #### P3. Fewer half-detail faces, if the count still says so
+
+**Re-counted after P2 (2026-11-21), and the count says so.** The estimate
+below was `debug-grass`'s, before P2. Measured now (the TSV's half-detail
+faces, at the P2 bookmarks): on `debug-grass` 200k of 567k camera faces are
+half detail (35%); on `test2`'s meadow 1.63M of 3.32M (49%). And on `test2`
+the far cascade draws 7.97M faces, more than twice the camera's, most of
+them the same far chunks: whatever cuts half-detail faces cuts them twice.
 
 At LOD strength 1 and view distance 50 `debug-grass` draws 1.97 million
 opaque faces, at LOD 5 353 thousand. Solved together (about 64% of the
