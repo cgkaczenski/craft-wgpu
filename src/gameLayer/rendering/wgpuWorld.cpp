@@ -108,8 +108,9 @@ namespace
 		glm::vec4 shellShade;        // x the occlusion's attenuation, y its bias, z the push's strength
 		glm::vec4 ripples[64];       // the rings on the water, two each (Lighting's ripples); animation.w how many
 		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all
+		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*)
 	};
-	static_assert(sizeof(Uniforms) == 1872, "uniform layout must match world.wgsl");
+	static_assert(sizeof(Uniforms) == 1888, "uniform layout must match world.wgsl");
 
 	// The PSX look's lines down the screen: the PlayStation's usual 240.
 	constexpr float psxLines = 240.f;
@@ -845,9 +846,9 @@ namespace
 		// The grass in a render pass of its own (setGrassOwnPass), loading
 		// what the opaque pass left, so its draws are timed alone.
 		bool grassOwnPass = false;
-		// The card bush, or the generated blades with the bush loaded
-		// (setGrassNearBush). bushLoadedQuads is setGrassBush's.
-		bool bushWanted = true;
+		// Roadmap G1: which grass techniques are drawn (setGrassTechniques).
+		// bushLoadedQuads is setGrassBush's.
+		GrassTechniques techniques;
 		uint32_t bushLoadedQuads = 0;
 		// The share of the bush's cards kept in the far band
 		// (setGrassBushKeepFar, bushCardsForBand).
@@ -1454,6 +1455,17 @@ namespace
 		const float inner = std::max(w.grassRadius * grassBandStart[band] - 0.5f, 0.f);
 		const float share = bushCardsKeptShare(inner) + 0.5f * grassBushKeepSoft;
 		return std::min(w.bushQuads, (uint32_t)std::ceil(share * (float)w.bushQuads));
+	}
+	// Roadmap G1: what a group of the grass draws, by its band.
+	bool groupDrawsBush(int g)
+	{
+		return w.bushQuads && ((w.techniques.bushBands >> (g / 2)) & 1u);
+	}
+	bool groupDrawsBlades(int g)
+	{
+		if (!w.grassGroupsNow[g].bladesPerCell) { return false; }
+		if (w.techniques.bladeBands < 0) { return !groupDrawsBush(g); }
+		return ((uint32_t)w.techniques.bladeBands >> (g / 2)) & 1u;
 	}
 	BushInstances bushInstances(const GrassGroup &group, bool tuft)
 	{
@@ -6032,6 +6044,12 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	}();
 	if (farFromEnvironment.x >= 0.f) { w.grassFar = farFromEnvironment; }
 	uniforms.grassFar = glm::vec4(w.grassFar, 0.f, 0.f);
+	{
+		const GrassTechniques &t = w.techniques;
+		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
+			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u);
+		uniforms.grassSwitches = glm::vec4((float)bits, 0.f, 0.f, 0.f);
+	}
 	// The weather's fog, and the PSX look on a grid of psxLines
 	// lines, as wide as the screen's aspect makes it. Indoors the grid goes
 	// to three times as fine, the textures stop warping halfway in, and the
@@ -6049,8 +6067,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	uniforms.heldLight = glm::vec4((float)glm::clamp(lighting.heldLight, 0, 15), 12.f, 5.f, 0.45f);
 	w.frameHeldLight = uniforms.heldLight;
 	w.grassRadius = w.grassCells ? std::max(lighting.grassRadius, 0.f) : 0.f;
-	// Roadmap G0: the card bush, or the generated blades in its place.
-	w.bushQuads = w.bushWanted ? w.bushLoadedQuads : 0;
+	// Roadmap G0/G1: the card bush, when loaded and drawn in some band.
+	w.bushQuads = w.techniques.bushBands ? w.bushLoadedQuads : 0;
 	// OURCRAFT_GRASS_BUSH_KEEP overrides the Grass detail setting's share,
 	// for test runs.
 	static const float keepFromEnvironment = []()
@@ -6360,7 +6378,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				{
 					const GrassGroup &group = w.grassGroupsNow[g];
 					if (!group.cells) { continue; }
-					if (w.bushQuads && w.bushShadowPipeline)
+					if (groupDrawsBush(g) && w.bushShadowPipeline)
 					{
 						if (!bushBound)
 						{
@@ -6369,6 +6387,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 							shadowPass.setBindGroup(1, w.peelBindGroup, 0, nullptr);
 							shadowPass.setBindGroup(2, w.grassBindGroup, 0, nullptr);
 							bushBound = true;
+							bladesBound = false;
 						}
 						const BushInstances range = bushInstances(group, (g % 2) == 1);
 						const uint32_t cards = bushCardsForBand(g / 2);
@@ -6377,7 +6396,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 							shadowPass.draw(4, range.count, q * 4, range.first);
 						}
 					}
-					else if (group.bladesPerCell)
+					if (groupDrawsBlades(g))
 					{
 						if (!bladesBound)
 						{
@@ -6386,6 +6405,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 							shadowPass.setBindGroup(1, w.peelBindGroup, 0, nullptr);
 							shadowPass.setBindGroup(2, w.grassBindGroup, 0, nullptr);
 							bladesBound = true;
+							bushBound = false;
 						}
 						shadowPass.draw((2 * group.segments + 3) * group.bladesPerCell, group.cells, 0, group.firstCell);
 					}
@@ -6454,7 +6474,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			{
 				const GrassGroup &group = w.grassGroupsNow[g];
 				if (!group.cells) { continue; }
-				if (w.bushQuads && bushPipe)
+				if (groupDrawsBush(g) && bushPipe)
 				{
 					if (!bushBound)
 					{
@@ -6473,7 +6493,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						target.draw(4, range.count, q * 4, range.first);
 					}
 				}
-				else if (group.bladesPerCell && bladePipe)
+				if (groupDrawsBlades(g) && bladePipe)
 				{
 					if (!bladesBound)
 					{
@@ -6590,7 +6610,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				if (!group.cells) { continue; }
 				const bool tuft = (g % 2) == 1;
 				(tuft ? counts.tuftCells : counts.bareCells) += group.cells;
-				if (w.bushQuads)
+				if (groupDrawsBush(g))
 				{
 					const uint64_t copies = tuft ? group.cells
 						: (lighting.grassClumps > 0.f ? (uint64_t)group.cells * grassClumpTiles : 0);
@@ -6599,7 +6619,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 					counts.triangles += copies * cards * 2;
 					counts.draws += cards;
 				}
-				else if (group.bladesPerCell)
+				if (groupDrawsBlades(g))
 				{
 					counts.instances += group.cells;
 					counts.triangles += (uint64_t)group.cells * group.bladesPerCell * (2 * group.segments - 1);
@@ -7209,7 +7229,7 @@ void setGrassBush(int firstRow, int quads)
 {
 	w.bushFirst = firstRow;
 	w.bushLoadedQuads = quads > 0 ? (uint32_t)quads : 0;
-	w.bushQuads = w.bushWanted ? w.bushLoadedQuads : 0;
+	w.bushQuads = w.techniques.bushBands ? w.bushLoadedQuads : 0;
 }
 
 void setGrassCells(const std::vector<glm::ivec4> &cells, const GrassGroup groups[grassGroups])
@@ -7312,7 +7332,7 @@ double gpuTimestampNsPerTick()
 
 void setGrassOwnPass(bool on) { w.grassOwnPass = on; }
 
-void setGrassNearBush(bool on) { w.bushWanted = on; }
+void setGrassTechniques(const GrassTechniques &techniques) { w.techniques = techniques; }
 void setGrassBushKeepFar(float share) { w.bushKeepFar = glm::clamp(share, 0.f, 1.f); }
 void setGrassFarCards(float fadeStart, float gone) { w.grassFar = glm::vec2(std::max(fadeStart, 0.f), std::max(gone, 0.f)); }
 

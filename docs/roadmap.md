@@ -969,7 +969,8 @@ Each of these becomes a switch or a slider in the grass test bench (G1).
 
 ### Grass test bench: techniques and their costs
 
-Drafted 2026-11-18; G0 (the bench) is built. The `debug-grass` world becomes
+Drafted 2026-11-18; G0 (the bench) and G1 (the techniques as switches) are
+built. The `debug-grass` world becomes
 a lab, not a level: one flat field, fixed camera bookmarks, noon held, the
 wind under control, and every grass technique a switch in a panel, so that a
 look and its cost can be compared side by side. The aim is to learn what
@@ -1147,6 +1148,113 @@ untie them.
 
 **Done when:** a contact sheet of each technique alone, with its time,
 is in this section.
+
+**Built (2026-11-20).**
+- **Untied.** `wgpuWorld::GrassTechniques` (`setGrassTechniques`) holds a
+  band mask (1 near, 2 middle, 4 far) for the card bush and one for the
+  blades, so the old "the bush replaces the blades when loaded" is now the
+  default and nothing more: blade bands -1 mean "wherever the bush is not";
+  in a band with both, both are drawn. One rule, `groupDrawsBush` and
+  `groupDrawsBlades`, decides it for the shadow cascade, the prepass, the
+  colour pass and the counts. The shells only ever needed the cells
+  (Renderer's `grassCellsInView`), not the blades' draws, so with both
+  masks empty they draw alone. The rest are bits in a new uniform,
+  `u.grassSwitches.x` (`grassSwitch*` in `grass.wgsl`): the ground tint, the
+  root fade, the dithered shade under the blades, the tuft's jitter (the
+  sprite's and the bush's together, so the hand-off still matches), the far
+  cards (the chunks' tall-grass sprites) and their recolouring to the
+  bush's green. All on is the game.
+- **Presets** carry each as a field (`bushBands`, `bladeBands`,
+  `groundTint`, `rootFade`, `groundShade`, `tuftJitter`, `farCards`,
+  `farRecolour`; the old `bush` field is gone), and the panel has them
+  under its switches. New built-ins: "Bare ground" (the cells gathered,
+  nothing of the grass drawn: the floor the others are measured from),
+  "Only bush", "Only blades", "Only shells", "Only far cards", "Only ground
+  tint", "Only ground shade", and "Bush near + blades" (bands chosen).
+  The root fade and the jitter have no "only" preset: they change the
+  bush's and the sprites' look, not what is drawn. (A preset's name can't
+  hold a comma: `OURCRAFT_GRASS_SHEET` splits on them.)
+- **The grass's shader code is its own file,** `grass.wgsl`, included by
+  `chunkFaces.wgsl` where the code stood (the blades, the bush, the shells
+  and their helpers, 770 lines). It is still pasted in, not a module: its
+  header lists what it takes from the files around it, which is the list
+  below on the shader side. A grass-only project includes the same file,
+  so the two stay alike without copying.
+
+**Measured (2026-11-20): each technique alone.** `debug-grass` at
+960×540, view 50, LOD 1, medium, reach 22, every tile with the same 2226
+chunks and 2.07M faces (the TSV says so, P8). Eye level, the mean of 120
+readings in ms:
+
+| Preset | grass pass (spread) | shadow 0 | frame | triangles | fragments (on top) |
+|---|---|---|---|---|---|
+| Cards (all on, the game) | 0.49 (0.04) | 0.60 | 9.49 | 78.8k | 3.13M (294k) |
+| Bare ground | 0 | 0.22 | 8.91 | 0 | 0 |
+| Only bush | 0.56 (0.06) | 0.45 | 9.27 | 78.8k | 2.80M (283k) |
+| Only blades | 0.36 (0.04) | 0.32 | 9.16 | 68.4k | 0.52M (228k) |
+| Only shells (16 layers) | 0.40 (0.07) | 0.25 | 9.39 | 15.6k | 0.84M (242k) |
+| Only far cards | 0 | 0.29 | 8.94 | | |
+| Only ground tint | 0 | 0.22 | 8.94 | | |
+| Only ground shade | 0 | 0.22 | 8.82 | | |
+| Bush near + blades | 0.47 (0.06) | | 9.41 | 71.2k | 2.65M (282k) |
+
+Looking down (60 cells): bush 0.63, blades 0.33, shells 0.75 ms (1.5M
+fragments: the layers fill the screen there).
+
+- **The blades cost two thirds of the bush** at eye level, with a fifth of
+  its fragments and about as many triangles, and half of it looking down.
+  The bush is what the eye-level look is paid for with.
+- **The shells are fill:** cheap in triangles, dearer than either looking
+  down.
+- **The far cards cost in the shadows, not the grass pass:** shadow 0
+  +0.07 and shadow 1 +0.15 ms over bare ground (0.43 against 0.28). Their
+  cost in the opaque pass can't be read here: that pass swings with the
+  GPU's clock (bare ground 6.39 ms, "Cards" 5.11), as G0 found.
+- **The ground tint, the ground shade and the recolour are free** to within
+  the frame's noise (0.1 ms).
+- **"Cards" times its bush faster than "Only bush"** (0.49 against 0.56,
+  more fragments): the clock again, at a scale that matters when two
+  techniques are within a tenth of a millisecond.
+- **The jitter shows:** with it off, the bush's tufts stand in straight rows
+  with lanes between them (the "Only" presets).
+- **Shadow 2 isn't comparable tile to tile:** the far cascade is redrawn
+  only now and then, so its mean is per redraw (7 to 15 ms) and depends on
+  which frames were timed.
+
+The sheet (27 tiles, about 3 minutes):
+
+```
+OURCRAFT_WORLD=<a copy of debug-grass> OURCRAFT_SPAWN=0,9,0 OURCRAFT_WINDOW=960x540 \
+OURCRAFT_GRASS_SHEET="Cards,Bare ground,Only bush,Only blades,Only shells,Only far cards,Only ground tint,Only ground shade,Bush near + blades" \
+OURCRAFT_GRASS_SHEET_OUT=g1.png ./build/ourCraft
+```
+
+The move to `grass.wgsl` was checked the same way: the "Cards" tiles
+before and after are the same to the byte. That is the parity test the
+grass project will use: the same presets and bookmarks in both, pictures
+and counts compared.
+
+**What each technique touches outside the grass code,** the interface a
+grass-only project has to provide:
+
+| Technique | Uniforms (`world.wgsl`) | Buffers and textures | Passes | From the CPU |
+|---|---|---|---|---|
+| All of them | `positionInt`, `positionFloat`, `viewProjection`, `grassSwitches` | group 2: the grass cells (`vec4i`: block, light byte, sprite texture index, tuft bit, band) | | the cells: `findGrassCells` over chunk blocks (grass on a grass block, bare grass tops), `collectGrassCells`, `grassCellsInView`; the bands (`grassBandStart`) |
+| Card bush | `bush` (first corner row, quads, far share, atlas), `grass.x` (reach), `grass.w` (clumps), `shadowMatrices[0]` | corner tables (`vertexUV`, `bushAtlasUV`, `vertexColor[6]`, `textureLayers`); the card atlas (albedo, normal, material) through `mixRooibos` | shadow cascade 0, prepass, colour (G-buffer, `fs_main`), count | `grassCardBench.glb` loaded into the corner table (`setGrassBush`), `sortBushCardsLargestFirst`, `bushCardsForBand`, the Grass detail setting's far share |
+| Blades | `grass` (reach, wind, density, clumps), `animation` (the clock), `shadowMatrices[0]` | `textureLayers`, the block texture array (a texel of the tall-grass sprite) | shadow cascade 0, prepass, colour, count | per group: blades per cell, segments (`grassTuftSegments`, `grassClumpSegments`) |
+| Shells | `shellShape`, `shellStrands`, `shellPush`, `shellColour`, `shellShade`, `view` | none beyond the cells | prepass, colour (own `fs_shell`, but `shade` for light), count | `ShellSettings` |
+| Ground tint, ground shade | `grass` | the block texture array's last mip (`pictureMean`) | colour, in `shade` | the chunk mesher's flags: bit 3 on a grass top open to the air or under a tuft, and bit 15 of y under a tuft (`chunk.cpp`) |
+| Root fade | | | colour, in `shade` | |
+| Far cards | `grassFar` (fade start and end) | the chunk meshes' tall-grass faces (flag bit 2), the block texture array (`pictureMean` for the recolour) | every shadow cascade, prepass, colour | `setGrassFarCards` from the Grass detail setting and `lodFullDetailChunks` |
+| Hand-off (sprites to near grass) | `grass.x` | | `faceVertex` in every pass | |
+
+And the light: every technique but the shells' own albedo goes through
+`fs_main` and `shade` (the sun's cascades, the sky light, point lights,
+fog, SSR), so a grass project needs a deferred G-buffer and a `shade` that
+takes a `VertexOutput` and `Texels`, or a stand-in for them. The hand-off
+is the widest seam: `faceVertex` (chunk faces) dissolves the tall-grass
+sprites by `bladeSpriteShare`, and `fs_main` cuts both sides by
+`spriteDissolved` and `bladeDissolved`.
 
 #### G2. Pixel blades at the blocks' texel density
 

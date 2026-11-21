@@ -517,9 +517,23 @@ namespace wgpuWorld
 	// is read alone. The pass is there even with no grass to draw, so its
 	// cost without grass can be read too.
 	void setGrassOwnPass(bool on);
-	// The card bush up close (true, the default, when it is loaded), or the
-	// generated blades in its place.
-	void setGrassNearBush(bool on);
+	// Roadmap G1: which grass techniques are drawn, each on its own. The
+	// bands are bits, 1 near, 2 middle, 4 far (grassBandStart); in a band
+	// with both, the bush and the blades are both drawn. The defaults are
+	// the game's: the bush in every band when it is loaded, the blades
+	// wherever it is not. The rest are chunkFaces.wgsl's grassSwitch* bits.
+	struct GrassTechniques
+	{
+		uint32_t bushBands = 7;
+		int bladeBands = -1;     // -1: wherever the bush is not drawn
+		bool groundTint = true;  // the ground under grass in the roots' colour (grassGroundTint)
+		bool rootFade = true;    // the cards' feet in the roots' colour (grassRootFade)
+		bool groundShade = true; // the dithered shade under the blades (bladeGroundShaded)
+		bool tuftJitter = true;  // tufts off the block's middle and wider (sprite and bush alike)
+		bool farCards = true;    // the chunks' tall-grass sprites (faceVertex)
+		bool farRecolour = true; // the far green sprites brought to the bush's colour (farGrassColour)
+	};
+	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps
 	// every card everywhere; the Grass detail setting's, or
 	// OURCRAFT_GRASS_BUSH_KEEP at the start).

@@ -34,7 +34,16 @@ namespace
 	{
 		std::string name;
 		int grass = 1;         // the grass drawn at all (the Grass setting held)
-		int bush = 1;          // the card bush up close; 0: the generated blades
+		// Roadmap G1: the techniques, each on its own (wgpuWorld's
+		// GrassTechniques). Bands are bits: 1 near, 2 middle, 4 far.
+		int bushBands = 7;     // the card bush
+		int bladeBands = -1;   // the generated blades; -1 wherever the bush is not
+		int groundTint = 1;    // the ground under grass in the roots' colour
+		int rootFade = 1;      // the cards' feet in the roots' colour
+		int groundShade = 1;   // the dithered shade under the blades
+		int tuftJitter = 1;    // tufts off the block's middle and wider
+		int farCards = 1;      // the chunks' tall-grass sprites, past the near techniques
+		int farRecolour = 1;   // the far green sprites brought to the bush's colour
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -60,7 +69,11 @@ namespace
 	{
 		ShellSettings &s = p.shells;
 		return {
-			{"grass", nullptr, &p.grass}, {"bush", nullptr, &p.bush},
+			{"grass", nullptr, &p.grass},
+			{"bushBands", nullptr, &p.bushBands}, {"bladeBands", nullptr, &p.bladeBands},
+			{"groundTint", nullptr, &p.groundTint}, {"rootFade", nullptr, &p.rootFade},
+			{"groundShade", nullptr, &p.groundShade}, {"tuftJitter", nullptr, &p.tuftJitter},
+			{"farCards", nullptr, &p.farCards}, {"farRecolour", nullptr, &p.farRecolour},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -104,7 +117,8 @@ namespace
 		cards.name = "Cards";
 		Preset blades = cards;
 		blades.name = "Blades";
-		blades.bush = 0;
+		blades.bushBands = 0;
+		blades.bladeBands = 7;
 		Preset none = cards;
 		none.name = "No grass";
 		none.grass = 0;
@@ -116,7 +130,40 @@ namespace
 		Preset cards48 = cards;
 		cards48.name = "Cards 48";
 		cards48.reach = 48;
-		return {cards, blades, none, shells, cards48};
+		// Roadmap G1: each technique alone, everything else off, at the
+		// bench's reach. "Bare ground" is the floor they are measured from:
+		// the grass's cells still gathered, nothing drawn of it.
+		Preset bare = cards;
+		bare.name = "Bare ground";
+		bare.bushBands = 0;
+		bare.bladeBands = 0;
+		bare.groundTint = bare.rootFade = bare.groundShade = bare.tuftJitter = 0;
+		bare.farCards = bare.farRecolour = 0;
+		Preset onlyBush = bare;
+		onlyBush.name = "Only bush";
+		onlyBush.bushBands = 7;
+		Preset onlyBlades = bare;
+		onlyBlades.name = "Only blades";
+		onlyBlades.bladeBands = 7;
+		Preset onlyShells = bare;
+		onlyShells.name = "Only shells";
+		onlyShells.shells.count = 16;
+		Preset onlyFar = bare;
+		onlyFar.name = "Only far cards";
+		onlyFar.farCards = 1;
+		Preset onlyTint = bare;
+		onlyTint.name = "Only ground tint";
+		onlyTint.groundTint = 1;
+		Preset onlyShade = bare;
+		onlyShade.name = "Only ground shade";
+		onlyShade.groundShade = 1;
+		// Bands chosen: the bush up close, the blades beyond it.
+		Preset mixed = cards;
+		mixed.name = "Bush near + blades";
+		mixed.bushBands = 1;
+		mixed.bladeBands = 6;
+		return {cards, blades, none, shells, cards48, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
+			onlyShade, mixed};
 	}
 
 	struct Tile
@@ -816,7 +863,22 @@ void update(Renderer &renderer)
 	}
 	wgpuWorld::setGpuTiming(b.timing && (b.on || b.window || b.sheet.active));
 	wgpuWorld::setGrassOwnPass(b.on && b.ownPass);
-	wgpuWorld::setGrassNearBush(!b.on || b.current.bush != 0);
+	{
+		wgpuWorld::GrassTechniques t;
+		if (b.on)
+		{
+			const Preset &p = b.current;
+			t.bushBands = (uint32_t)std::clamp(p.bushBands, 0, 7);
+			t.bladeBands = std::clamp(p.bladeBands, -1, 7);
+			t.groundTint = p.groundTint != 0;
+			t.rootFade = p.rootFade != 0;
+			t.groundShade = p.groundShade != 0;
+			t.tuftJitter = p.tuftJitter != 0;
+			t.farCards = p.farCards != 0;
+			t.farRecolour = p.farRecolour != 0;
+		}
+		wgpuWorld::setGrassTechniques(t);
+	}
 	wgpuWorld::setGrassFragmentCounting(b.on && b.countFragments);
 }
 
@@ -921,13 +983,51 @@ void panel(Renderer &renderer)
 	heading("Switches");
 	ImGui::TextDisabled("Held while the bench is on; last applied: %s",
 		b.current.name.empty() ? "(none)" : b.current.name.c_str());
-	bool grass = b.current.grass != 0, bush = b.current.bush != 0, still = b.current.still != 0;
+	bool grass = b.current.grass != 0, still = b.current.still != 0;
 	ImGui::Checkbox("Grass", &grass);
 	ImGui::SameLine();
-	ImGui::Checkbox("Card bush (off: blades)", &bush);
-	ImGui::SameLine();
 	ImGui::Checkbox("Still", &still);
-	b.current.grass = grass; b.current.bush = bush; b.current.still = still;
+	b.current.grass = grass; b.current.still = still;
+	// Roadmap G1: the techniques, and each one's bands.
+	auto bands = [](const char *label, int &mask)
+	{
+		ImGui::TextUnformatted(label);
+		ImGui::PushID(label);
+		const char *names[3] = {"near", "middle", "far"};
+		for (int band = 0; band < 3; band++)
+		{
+			ImGui::SameLine();
+			bool on = mask >= 0 && ((mask >> band) & 1);
+			if (ImGui::Checkbox(names[band], &on))
+			{
+				if (mask < 0) { mask = 0; }
+				mask = on ? (mask | (1 << band)) : (mask & ~(1 << band));
+			}
+		}
+		ImGui::PopID();
+	};
+	bands("Card bush:", b.current.bushBands);
+	bands("Blades:   ", b.current.bladeBands);
+	ImGui::SameLine();
+	{
+		bool fallback = b.current.bladeBands < 0;
+		if (ImGui::Checkbox("where no bush", &fallback)) { b.current.bladeBands = fallback ? -1 : 0; }
+	}
+	auto flag = [](const char *label, int &value)
+	{
+		bool on = value != 0;
+		if (ImGui::Checkbox(label, &on)) { value = on ? 1 : 0; }
+	};
+	flag("Ground tint", b.current.groundTint);
+	ImGui::SameLine();
+	flag("Root fade", b.current.rootFade);
+	ImGui::SameLine();
+	flag("Ground shade", b.current.groundShade);
+	flag("Tuft jitter", b.current.tuftJitter);
+	ImGui::SameLine();
+	flag("Far cards", b.current.farCards);
+	ImGui::SameLine();
+	flag("Far recolour", b.current.farRecolour);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{
