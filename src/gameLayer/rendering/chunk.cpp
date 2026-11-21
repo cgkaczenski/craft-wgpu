@@ -7,6 +7,7 @@
 #include <platformTools.h>
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <gameplay/entity.h>
 
 #undef max
@@ -778,6 +779,27 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 	// (positions are 0-255).
 	auto halfDetailY = [&](int y) { return std::max(y * 2 - 1, 0); };
 
+	// Roadmap P3: air that no light reaches, in every one of its 2x2x2
+	// blocks (an empty half-detail block keeps their brightest light): a
+	// cave's inside, which half detail is too far away to see into. It
+	// hides the half-detail faces next to it as a solid block would; where
+	// it meets lit air (a cave goes dark about fifteen blocks in) it gets a
+	// face of its own instead (blockBakeLogicForLodCaps), so a cave mouth
+	// seen from afar is closed, as dark as the walls before it. On test2
+	// most half-detail faces were these caves' walls. Water is never dark
+	// air: the sea floor stays. OURCRAFT_LOD_DARK_AIR=0 turns it off, for
+	// the before-and-after.
+	static const bool darkAirOn = []()
+	{
+		const char *env = std::getenv("OURCRAFT_LOD_DARK_AIR");
+		return env == nullptr || std::atoi(env) != 0;
+	}();
+	auto darkAir = [&](Block *b) -> bool
+	{
+		if (!darkAirOn || dontUpdateLightSystem || b == nullptr) { return false; }
+		return b->getType() == BlockTypes::air && b->getSkyLight() == 0 && b->getLight() == 0;
+	};
+
 	// Half detail meets full detail at a chunk's edge: a half-detail block is
 	// solid if any of its 2x2x2 blocks is, so it could stand higher
 	// than the neighbour drawn at full detail, and its side face, hidden by
@@ -808,7 +830,7 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 				const int ny = bottom + dy;
 				if (ny >= CHUNK_HEIGHT) { continue; }
 				Block &n = next->unsafeGet(nx + ax * k, ny, nz + az * k);
-				if (n.isOpaque()) { continue; }
+				if (n.isOpaque() || darkAir(&n)) { continue; }
 				if (!open || n.getSkyLight() > open->getSkyLight()) { open = &n; }
 			}
 		return open;
@@ -824,12 +846,13 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 
 		for (int i = 0; i < 6; i++)
 		{
-			Block *seam = (sides[i] != nullptr && sides[i]->isOpaque()) ? lodSeamOpening(x, y, z, i) : nullptr;
+			Block *seam = (sides[i] != nullptr && (sides[i]->isOpaque() || darkAir(sides[i])))
+				? lodSeamOpening(x, y, z, i) : nullptr;
 
 			if (
 				(!(isAnyLeaves(b.getType()) && sides[i] != nullptr && isAnyLeaves((sides[i])->getType()))
 				&&
-				(sides[i] != nullptr && !(sides[i])->isOpaque()))
+				(sides[i] != nullptr && !(sides[i])->isOpaque() && !darkAir(sides[i])))
 				||
 				(
 				//(i == 3 && y == 0) ||		//display the bottom face
@@ -879,6 +902,40 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 				}
 
 			}
+		}
+	};
+
+	// Roadmap P3: dark air's faces toward lit air (darkAir), where a cave
+	// goes dark. In the commonest solid around it (stone if none), lit by
+	// the open block in front, as any face is.
+	auto blockBakeLogicForLodCaps = [&](int x, int y, int z, std::vector<int> *currentVector)
+	{
+		Block *sides[26] = {};
+		getNeighboursLogic(x, y, z, sides, 1);
+
+		BlockType wall = BlockTypes::stone;
+		{
+			BlockType types[6] = {}; int counts[6] = {}; int n = 0, most = 0;
+			for (int i = 0; i < 6; i++)
+			{
+				if (!sides[i] || !sides[i]->isOpaque()) { continue; }
+				const BlockType t = sides[i]->getType();
+				int k = 0;
+				for (; k < n; k++) { if (types[k] == t) { counts[k]++; break; } }
+				if (k == n) { types[n] = t; counts[n] = 1; n++; }
+				if (counts[k] > most) { most = counts[k]; wall = t; }
+			}
+		}
+
+		glm::ivec3 position = {(x * 2) + this->data.x * CHUNK_SIZE, halfDetailY(y), (z * 2) + this->data.z * CHUNK_SIZE};
+		for (int i = 0; i < 6; i++)
+		{
+			Block *open = sides[i];
+			if (open == nullptr || open->isOpaque() || darkAir(open)) { continue; }
+			currentVector->push_back(mergeShorts(i + lod1Parts, getGpuIdIndexForBlock(wall, i)));
+			const bool isInWater = open->getType() == BlockTypes::water;
+			pushFlagsLightAndPosition(*currentVector, position, false, isInWater,
+				open->getSkyLight(), open->getLight(), 0);
 		}
 	};
 
@@ -2543,6 +2600,10 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 						if (!b.air() && !b.isTransparentGeometry())
 						{
 							blockBakeLogicForLods(x, y, z, &opaqueGeometry, b);
+						}
+						else if (darkAir(&b))
+						{
+							blockBakeLogicForLodCaps(x, y, z, &opaqueGeometry);
 						}
 					}
 

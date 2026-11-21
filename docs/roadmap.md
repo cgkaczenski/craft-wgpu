@@ -1370,7 +1370,7 @@ fade) and the three LOD fixes (the seam, half-detail light, the height and
 tint: `lodSeamOpening`, the light kept in empty half-detail blocks, and
 `halfDetailY` in [`chunk.cpp`](../src/gameLayer/rendering/chunk.cpp)).
 Most items were seen or measured during that work; P4 and P10 are from
-reading the code and are marked so. P8's first two parts and P2 are
+reading the code and are marked so. P8's first two parts, P2 and P3 are
 built; the rest are not. Revised the same day
 after a review, which corrected P1's cause, P3's target, P2's method and
 P6's fault. What was learnt is worked example 18 in
@@ -1378,8 +1378,8 @@ P6's fault. What was learnt is worked example 18 in
 
 **Order:** P8 first, so every later number says what it depends on; then
 G1, and only then P2, and re-measure (P3 waits on that count); P1; the rest
-as their numbers say. P8, G1 and P2 are built, and P2's re-count says P3 is
-worth doing (see P3). LOD strength 1 and view distance 50 are the defaults
+as their numbers say. P8, G1, P2 and P3 are built; P3 found the half-detail
+faces were mostly caves and closed them (see P3). LOD strength 1 and view distance 50 are the defaults
 (`renderSettings.h`), so P2 is the default settings' win. G1 goes before P2
 because the grass is meant to become a project of its own: G1 unties the
 techniques, which is where that project's seams are, while P1, P3 and P10
@@ -1520,6 +1520,73 @@ seam fixes (`lodSeamOpening`, `halfDetailY`) working.
 **Done when:** the faces by LOD and the opaque and far-cascade times at LOD 1
 are here after P2, and, if built, after; the seam still shows nothing from
 the ground or from above.
+
+**Found first: most half-detail faces were caves.** Before choosing, a
+temporary count in the bake (since removed) took every loaded half-detail
+chunk of `test2` at LOD 1 (4,988 chunks, 5.23M faces) and worked out what
+each option would leave: greedy meshing 1.85M rectangles (same texture,
+light, AO and flags; 1.25M on texture alone), a 4×4×4 level 1.14M faces.
+But 4.37M of the 5.23M (83%) had no light at all, sky or block: the walls,
+floors and ceilings of caves. A half-detail block is air only when all
+eight of its blocks are, so any cave two blocks wide stays open, and was
+drawn whole under the hills, out of sight. `debug-grass`, flat and solid,
+has none, which is why the estimate above missed them.
+
+**Built (2026-11-21): dark air is solid at half detail.** In `Chunk::bake`
+(`darkAir`): a half-detail air block that no light reaches, in every one of
+its eight blocks (an empty half-detail block keeps their brightest light),
+hides the faces next to it as a solid block would. Where dark air meets lit
+air (a cave goes dark about fifteen blocks in from its mouth) it gets a face
+of its own (`blockBakeLogicForLodCaps`): in the commonest solid around it,
+lit by the open block in front, so a cave seen from afar is closed about as
+dark as the walls before it. The LOD seam (`lodSeamOpening`) treats a dark
+full-detail block as closed too. Water is never dark air, so the sea floor
+stays. `OURCRAFT_LOD_DARK_AIR=0` turns it off.
+
+**Measured** on `test2`'s meadow (P2's bookmarks, view 50, medium,
+960×540), eye level, before → after:
+
+| | LOD 1 | LOD 5 |
+|---|---|---|
+| opaque faces (camera) | 3.32M → 2.07M | 2.19M → 750k |
+| of them half detail | 1.63M → 374k | 2.00M → 561k |
+| far cascade faces | 7.97M → 5.50M | 4.71M → 1.70M |
+| opaque pass | 8.74 → 4.95 ms | 4.80 → 0.79 ms |
+| far cascade, a redraw | 7.79 → 5.07 ms | 4.29 → 0.44 ms |
+| frame | 17.9 → 14.5 ms | 14.5 → 10.7 ms |
+
+Every loaded half-detail chunk together, at LOD 5: 6.28M faces → 1.67M (the
+327k unlit ones left are mostly the sea floor). The passes it doesn't touch
+read the same before and after (sun 0.26, bloom 0.20 ms), so the clock held
+and these times stand as read; only the view from above at LOD 5 shows it
+starting to drop. The opaque pass falls further than the faces at LOD 5,
+which suggests the caves cost more per face than the surface (they were
+drawn behind it, each failing the depth test late); not measured further.
+
+**The picture:** the four meadow views (eye level, horizon, behind, from
+180 blocks up) at both strengths. From the ground, under 650 pixels a tile
+differ, by at most 17 levels; a second run of the final build matched the
+first to the byte there. From above, 51k pixels differ, 43k of them by
+under 4 levels, the rest the water's sparkle; but two runs of the same
+build differ as much there (48k pixels), so that view doesn't repeat from
+run to run (likely the far cascade, redrawn only now and then) and can't be
+compared to the byte. Crops at four times show no difference, no hole and
+no seam.
+
+**Its limit:** dark air is judged from the light alone. A player inside a
+cave whose tunnel runs on, dark, into half detail (16 chunks away at LOD 1,
+8 at LOD 5) would see through where it crosses, since dark meets dark there
+and no cap is made. Rare in a straight line that long; if it shows, the fix
+is to keep a chunk's dark air open while the camera is underground.
+
+**Not built: greedy meshing and a 4×4×4 level.** Counted again with dark
+air solid (the same temporary count): the lit half-detail faces, 1.34M at
+LOD 1, would go to 0.98M by greedy meshing (27% fewer, and it needs a face
+size in the face data and the fragment shader's per-block lookups taught to
+span it), or 0.32M by a 4×4×4 level (a coarser look). At LOD 1 half-detail
+faces are now 18% of the camera's, at LOD 5 75%: so at LOD 5, the strength
+players use, a third level farther out is the next step if the faces need
+cutting again.
 
 #### P4. Grass cells culled on the GPU (from reading)
 
