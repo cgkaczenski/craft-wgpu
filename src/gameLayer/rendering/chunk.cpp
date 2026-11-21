@@ -2221,7 +2221,9 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 				// 8-15 of the position's y (0-255, so free; on other faces
 				// bit 15 is the tuft's). chunkFaces.wgsl's shoreFoam draws
 				// the foam along those sides and round those corners.
-				if (isWater && i == TOP && lod == 0)
+				// (At half detail too, from the half-detail blocks around:
+				// roadmap P1. The shader spans the foam over the two blocks.)
+				if (isWater && i == TOP)
 				{
 					static const int around[8] = {FRONT, BACK, LEFT, RIGHT,
 						FRONTLEFT, FRONTRIGHT, BACKLEFT, BACKRIGHT};
@@ -2242,6 +2244,43 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 						if (above && above->getType() == BlockTypes::water) { shore |= 1 << n; }
 					}
 					(*currentVector)[currentVector->size() - 2] |= shore << 8;
+
+					// Roadmap P1: a half-detail cell is two blocks tall, so its
+					// water is drawn down to the cell under the lowest water
+					// cell and up to the cell's top: a river a block deep
+					// looked two deep, a darker blue than full detail's. How
+					// much deeper it is drawn than it is, over its four
+					// columns, in half blocks (0-3), in the flag bits 2-3 the
+					// corners use at full detail (chunkFaces.wgsl's
+					// halfDetailExcessShift: the water it crosses, less that).
+					if (lod == 1)
+					{
+						auto isWaterAt = [&](int fx, int fy, int fz)
+						{
+							return fy >= 0 && fy < CHUNK_HEIGHT && unsafeGet(fx, fy, fz).getType() == BlockTypes::water;
+						};
+						int lowest = y;
+						while (lowest > 0 && unsafeGet(x, lowest - 1, z, 1).getType() == BlockTypes::water) { lowest--; }
+						const int drawnDepth = (2 * y + 2) - 2 * lowest;
+						int excess = 0, columns = 0;
+						for (int cx = 0; cx < 2; cx++)
+							for (int cz = 0; cz < 2; cz++)
+							{
+								const int fx = x * 2 + cx, fz = z * 2 + cz;
+								int top = -1;
+								for (int fy = 2 * y + 1; fy >= 2 * y; fy--) { if (isWaterAt(fx, fy, fz)) { top = fy; break; } }
+								if (top < 0) { continue; }
+								int bed = top;
+								while (bed > 0 && isWaterAt(fx, bed - 1, fz)) { bed--; }
+								excess += drawnDepth - ((top + 1) - bed);
+								columns++;
+							}
+						if (columns)
+						{
+							const int halves = std::clamp((int)std::lround(2.0 * excess / columns), 0, 3);
+							(*currentVector)[currentVector->size() - 2] |= halves << 26;
+						}
+					}
 				}
 
 			}
@@ -2518,7 +2557,32 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 							finalResult.setType(results[biggestIndex].getType());
 						}
 
-						if (finalResult.getType())
+						// Roadmap P1: water at the surface wins in at least two
+						// of the four columns (water with air over it: not ice,
+						// which floats on test2's lakes), or a stream a block
+						// wide, which is two of eight blocks, became the sand
+						// around it.
+						{
+							int surfaceColumns = 0;
+							for (int cx = 0; cx < 2; cx++)
+								for (int cz = 0; cz < 2; cz++)
+									for (int dy = 1; dy >= 0; dy--)
+									{
+										Block &w = unsafeGet(x + cx, y + dy, z + cz);
+										if (w.getType() != BlockTypes::water) { continue; }
+										const int above = y + dy + 1;
+										if (above < CHUNK_HEIGHT)
+										{
+											Block &a = unsafeGet(x + cx, above, z + cz);
+											if (!a.air()) { break; }
+										}
+										surfaceColumns++;
+										break;
+									}
+							if (surfaceColumns >= 2) { finalResult.setType(BlockTypes::water); }
+						}
+
+						if (finalResult.getType() && finalResult.isOpaque())
 						{
 							for (int i = 0; i < index; i++)
 							{
@@ -2531,6 +2595,20 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 								{
 									finalResult.setSkyLevel(results[i].getSkyLight());
 								}
+							}
+						}
+						else if (finalResult.getType())
+						{
+							// Roadmap P1: water, leaves or glass, which the light
+							// passes: their eight blocks' brightest light, as an
+							// empty one keeps. (`results` hold the types alone, so
+							// this was always none: the river bed under half-detail
+							// water, lit from the water over it, was unlit, a dark
+							// blue under the water's own.)
+							for (int i = 0; i < 8; i++)
+							{
+								finalResult.setLightLevel(std::max(finalResult.getLight(), b[i].getLight()));
+								finalResult.setSkyLevel(std::max(finalResult.getSkyLight(), b[i].getSkyLight()));
 							}
 						}
 						else

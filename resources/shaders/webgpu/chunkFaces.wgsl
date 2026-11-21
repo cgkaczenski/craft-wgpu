@@ -242,6 +242,15 @@ const tuftAboveFlag = 512u;
 // tall-grass tuft, set here, past the flags byte: it takes the sun as the
 // ground does (sunFacing).
 const plantSpriteFlag = 1024u;
+// A half-detail face (roadmap P1): the LOD1 rows, two blocks a side, its
+// inBlock -0.5..1.5. Set here, past the flags byte.
+const halfDetailFlag = 2048u;
+// Half-detail water's surface: how much deeper than it is the water is
+// drawn, in half blocks (Chunk::bake), in flag bits 12-13 here.
+const halfDetailExcessShift = 12u;
+// Chunk.cpp's lod1Parts: the half-detail rows are 82 + the cube face (84 the top).
+const halfDetailFirst = 82;
+const halfDetailTop = 84;
 
 // A texture across span x span blocks: which of its slices this block's face
 // shows. The slices go up the texture array from the bottom row, left to
@@ -590,6 +599,13 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     // still use those rows.
     let tuft = (flags & tallGrassFlag) != 0u;
     var shape = animatedCorner(orientation, corner, facePosition, surface, tuft);
+    // Half-detail water's surface (roadmap P1): the same long waves as
+    // full detail's, and as far under the block's top, so it moves and
+    // catches the sun the same way where half detail begins.
+    if (water && orientation == halfDetailTop) {
+        let waves = waterWaves(waveCoordinate(facePosition.xz + shape.xz), waveVertexCount, 0.0);
+        shape.y += waves.height - 0.08;
+    }
     if (tuft && grassSwitch(grassSwitchTuftJitter)) {
         // Off the block's middle and wider by the same hash as its near bush
         // (bushVertex), so the rows aren't straight past the bush's reach
@@ -671,7 +687,9 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     out.relative = relative;
     out.normal = normal;
     out.flags = flags | select(0u, topOfCubeFlag, orientation == 2)
-        | select(0u, plantSpriteFlag, tuft || (orientation >= 6 && orientation < 10));
+        | select(0u, plantSpriteFlag, tuft || (orientation >= 6 && orientation < 10))
+        | select(0u, halfDetailFlag, orientation >= halfDetailFirst && orientation < halfDetailFirst + 6)
+        | select(0u, ((u32(face.position.y) >> 26u) & 3u) << halfDetailExcessShift, water && orientation == halfDetailTop);
     out.blockPos = blockPosition;
     out.inBlock = shape;
     out.light = light;
@@ -1536,22 +1554,26 @@ fn shoreFoam(in: VertexOutput, waveHeight: f32, footprint: f32) -> f32 {
     if (shore == 0u || in.normal.y <= 0.5) { return 0.0; }
 
     // How far the pixel is from the nearest land: from each solid side's
-    // edge, and from each solid corner's point.
-    let p = in.inBlock.xz;
+    // edge, and from each solid corner's point. In blocks: a half-detail
+    // face is two blocks a side, its middle at inBlock 0.5 (roadmap P1).
+    let halfDetail = (in.flags & halfDetailFlag) != 0u;
+    let h = select(0.5, 1.0, halfDetail);
+    let p = in.inBlock.xz - select(0.0, 0.5, halfDetail);
     var away = 10.0;
-    if ((shore & 1u) != 0u) { away = min(away, 0.5 - p.y); }
-    if ((shore & 2u) != 0u) { away = min(away, 0.5 + p.y); }
-    if ((shore & 4u) != 0u) { away = min(away, 0.5 + p.x); }
-    if ((shore & 8u) != 0u) { away = min(away, 0.5 - p.x); }
-    if ((shore & 16u) != 0u) { away = min(away, length(vec2f(0.5 + p.x, 0.5 - p.y))); }
-    if ((shore & 32u) != 0u) { away = min(away, length(vec2f(0.5 - p.x, 0.5 - p.y))); }
-    if ((shore & 64u) != 0u) { away = min(away, length(vec2f(0.5 + p.x, 0.5 + p.y))); }
-    if ((shore & 128u) != 0u) { away = min(away, length(vec2f(0.5 - p.x, 0.5 + p.y))); }
+    if ((shore & 1u) != 0u) { away = min(away, h - p.y); }
+    if ((shore & 2u) != 0u) { away = min(away, h + p.y); }
+    if ((shore & 4u) != 0u) { away = min(away, h + p.x); }
+    if ((shore & 8u) != 0u) { away = min(away, h - p.x); }
+    if ((shore & 16u) != 0u) { away = min(away, length(vec2f(h + p.x, h - p.y))); }
+    if ((shore & 32u) != 0u) { away = min(away, length(vec2f(h - p.x, h - p.y))); }
+    if ((shore & 64u) != 0u) { away = min(away, length(vec2f(h + p.x, h + p.y))); }
+    if ((shore & 128u) != 0u) { away = min(away, length(vec2f(h - p.x, h + p.y))); }
 
     let swell = clamp(0.5 + waveHeight / (0.12 * waveStrength()), 0.0, 1.0);
     var reach = mix(foamReach.x, foamReach.y, swell);
     // Water one block wide, land on both sides: less, or it is all foam.
-    if ((shore & 3u) == 3u || (shore & 12u) == 12u) { reach *= 0.45; }
+    // (A half-detail cell is two wide.)
+    if (!halfDetail && ((shore & 3u) == 3u || (shore & 12u) == 12u)) { reach *= 0.45; }
     if (away >= reach) { return 0.0; }
 
     let inward = 1.0 - away / reach; // 1 at the land, 0 where the band ends
@@ -1692,6 +1714,10 @@ fn waterColour(in: VertexOutput, s: Shaded, t: Texels, frontFacing: bool) -> vec
     let surfaceDepth = linearizeDepth(in.position.z);
     let alongRay = distance / max(surfaceDepth, 0.001);
     var thickness = max(linearizeDepth(textureLoad(peelDepth, pixel, 0)) - surfaceDepth, 0.0) * alongRay;
+    // Half detail draws its water deeper than it is (Chunk::bake, roadmap
+    // P1): that much less depth, along the ray.
+    let excess = f32((in.flags >> halfDetailExcessShift) & 3u) * 0.5;
+    if (excess > 0.0) { thickness = max(thickness - excess / max(abs(V.y), 0.05), 0.0); }
 
     // The water's own light: its colour in the ambient light and some of the
     // sun's; and the sun through the waves, brightest in the crests when

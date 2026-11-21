@@ -1370,16 +1370,17 @@ fade) and the three LOD fixes (the seam, half-detail light, the height and
 tint: `lodSeamOpening`, the light kept in empty half-detail blocks, and
 `halfDetailY` in [`chunk.cpp`](../src/gameLayer/rendering/chunk.cpp)).
 Most items were seen or measured during that work; P4 and P10 are from
-reading the code and are marked so. P8's first two parts, P2 and P3 are
-built; the rest are not. Revised the same day
+reading the code and are marked so. P8's first two parts, P1, P2 and P3
+are built; the rest are not. Revised the same day
 after a review, which corrected P1's cause, P3's target, P2's method and
 P6's fault. What was learnt is worked example 18 in
 [`shader-effects-learning-outline.md`](shader-effects-learning-outline.md).
 
 **Order:** P8 first, so every later number says what it depends on; then
 G1, and only then P2, and re-measure (P3 waits on that count); P1; the rest
-as their numbers say. P8, G1, P2 and P3 are built; P3 found the half-detail
-faces were mostly caves and closed them (see P3). LOD strength 1 and view distance 50 are the defaults
+as their numbers say. P8, G1, P2, P3 and P1 are built; P3 found the
+half-detail faces were mostly caves and closed them, P1 that half-detail
+water's bed was unlit. LOD strength 1 and view distance 50 are the defaults
 (`renderSettings.h`), so P2 is the default settings' win. G1 goes before P2
 because the grass is meant to become a project of its own: G1 unties the
 techniques, which is where that project's seams are, while P1, P3 and P10
@@ -1424,6 +1425,46 @@ the shore.
 
 **Done when:** `test2`'s river and streams at LOD 5 read as at LOD 0 from 110
 blocks up and from the ground.
+
+**Built (2026-11-21).** Compared at LOD 0 and LOD 5 from the meadow (P2's
+spot) 110 blocks up, and over a lake with ice floes at x 345, z -60, from
+110 up and from 45 up looking along the water.
+
+- **The real cause of the dark, flat water: the bed under it was unlit.**
+  Made transparent, half-detail water showed a smooth slate-blue bed where
+  full detail shows grey gravel. A half-detail block that isn't air took
+  its light from `results` in the downsample, which hold the types alone,
+  so it was always none; the bed's top face takes its light from the block
+  over it, the water. Now water, leaves and glass take their eight blocks'
+  brightest light, as an empty half-detail block already did. (Leaves too:
+  the ground under far trees was lit by nothing. Compared, the far forest
+  looks the same.)
+- **The shore's foam:** the shore bits are baked on half-detail water's tops
+  too (from the half-detail blocks around), and `shoreFoam` measures in
+  blocks over a face two blocks a side (`halfDetailFlag`, flag bit 11).
+- **The long waves:** half-detail water's top moves by the same vertex waves
+  as full detail's, and sits as far (0.08) under its block's top.
+- **The depth:** a half-detail cell is two blocks tall, so a river a block
+  deep was drawn two deep. The bake works out how much deeper it is drawn
+  than it is, over the cell's four columns, in half blocks, and the shader
+  takes that much off the water the ray crosses (`halfDetailExcessShift`).
+  It mattered less than the light; kept because it is right.
+- **Streams:** a half-detail cell is water when at least two of its four
+  columns have water with air over it at their surface. Air, not "not
+  solid": the first version counted water under ice, and the lake's ice
+  floes, not opaque, all turned to water at half detail.
+
+From 110 up the half-detail river is now the same pale, see-through blue as
+LOD 0's, with its foam along the banks; the lake and its ice match too, and
+from 45 up. **The stream rule is unproven on `test2`:** a scan of its saved
+chunks found no one-block stream across sand, only a gully stream, which
+the old commonest-block rule already kept, so with and without the rule look
+alike there. The view from above doesn't repeat to the byte from run to run
+on water (P3), so all of this was judged by eye, at two and three times.
+
+**Not done:** the flow direction at half detail (`test2`'s rivers are still
+water, so nothing to see) and half-detail water in the depth peel (tried
+before, no difference).
 
 #### P2. Far tufts out of the vertex stage
 
