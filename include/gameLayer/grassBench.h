@@ -9,14 +9,19 @@ struct Renderer;
 // the bench is on it holds the time of day, the wind and the animation's
 // clock, the camera at its bookmark, and the preset's view distance, LOD
 // strength and Grass detail over the player's (settingOverrides; the
-// player's settings file is not touched). Its window shows each pass's GPU
+// player's settings file is not touched). Each bookmark is for a world, and
+// only the world being played's are used (roadmap P8). Its window shows each pass's GPU
 // time (wgpuWorld's timestamp queries) and the grass's counts. A scripted run
 // (OURCRAFT_GRASS_SHEET) renders every preset from every bookmark into one
 // contact sheet, each tile with its times and counts.
 //
 // For scripted runs:
 //   OURCRAFT_GRASS_PRESET=<name>     applies that preset at the start (the bench on)
-//   OURCRAFT_GRASS_BOOKMARK=<name>   holds the camera at that bookmark (or its number, from 1)
+//   OURCRAFT_GRASS_BOOKMARK=<name>   holds the camera at that bookmark (or its number, from 1,
+//                                    among this world's)
+//   OURCRAFT_GRASS_WORLD=<name>      the world whose bookmarks are used (default: the world's
+//                                    folder; a bookmark is for any world whose name starts with
+//                                    its own, so test2Tmp takes test2's)
 //   OURCRAFT_GRASS_BENCH=1           opens the bench's window (with the debug windows on)
 //   OURCRAFT_GRASS_SHEET=<a,b,...>   the contact sheet of those presets ("all": every one),
 //                                    then quits; OURCRAFT_GRASS_SHEET_OUT=<file.png> names it

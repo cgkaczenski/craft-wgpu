@@ -2048,8 +2048,8 @@ namespace
 	{
 		// Where each band starts; the last is where the blades give way to
 		// the sprites (chunkFaces.wgsl's bladeSpriteShare).
-		const float bandStart[wgpuWorld::grassBands] = {radius * wgpuWorld::grassBandStart[0],
-			radius * wgpuWorld::grassBandStart[1], radius * wgpuWorld::grassBandStart[2]};
+		float bandStart[wgpuWorld::grassBands] = {};
+		for (int b = 0; b < wgpuWorld::grassBands; b++) { bandStart[b] = radius * wgpuWorld::grassBandStart[b]; }
 		const glm::mat4 projection = c.getProjectionMatrix();
 		const glm::mat4 viewProjection = projection * c.getViewMatrix();
 		// A cell's blades reach this far from its middle: clip space's
@@ -2074,7 +2074,8 @@ namespace
 					continue;
 				}
 			}
-			const int band = away >= bandStart[2] ? 2 : away >= bandStart[1] ? 1 : 0;
+			int band = 0;
+			while (band + 1 < wgpuWorld::grassBands && away >= bandStart[band + 1]) { band++; }
 			const int group = band * 2 + tuft;
 			counts[group]++;
 			seen.push_back({group, glm::ivec4(cell.x, cell.y, cell.z, cell.w | (band << 20))});

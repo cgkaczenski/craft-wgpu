@@ -1443,7 +1443,7 @@ namespace
 	// tuft, from grassTuftInstanceBase. Tufts used to take clumpTiles copies
 	// too and throw all but the first away in the vertex stage: 15 of every
 	// 16 vertices in a tuft field, in the shadow, prepass and colour passes.
-	struct BushInstances { uint32_t count, first; };
+	struct BushInstances { uint32_t count = 0, first = 0; };
 
 	// The share of the bush's cards kept `away` from the camera (as
 	// chunkFaces.wgsl's bushCardsKeptShare), and from it the cards a band
@@ -1465,18 +1465,36 @@ namespace
 	// Roadmap G1: what a group of the grass draws, by its band.
 	bool groupDrawsBush(int g)
 	{
-		return w.bushQuads && ((w.techniques.bushBands >> (g / 2)) & 1u);
+		return w.bushQuads && (w.techniques.bushBands & grassBandBit(g / 2));
 	}
 	bool groupDrawsBlades(int g)
 	{
 		if (!w.grassGroupsNow[g].bladesPerCell) { return false; }
 		if (w.techniques.bladeBands < 0) { return !groupDrawsBush(g); }
-		return ((uint32_t)w.techniques.bladeBands >> (g / 2)) & 1u;
+		return (uint32_t)w.techniques.bladeBands & grassBandBit(g / 2);
 	}
-	BushInstances bushInstances(const GrassGroup &group, bool tuft)
+	// A group's bush draws, each card's: a tuft group's one, a bare
+	// group's sixteen copies and (roadmap P5) four wide ones, each where
+	// its band reaches its distances (grassWideFrom, grassWideTo). Returns
+	// how many of `out` it filled.
+	int bushInstances(int g, BushInstances out[2])
 	{
-		if (tuft) { return {group.cells, grassTuftInstanceBase + group.firstCell}; }
-		return {group.cells * grassClumpTiles, group.firstCell * grassClumpTiles};
+		const GrassGroup &group = w.grassGroupsNow[g];
+		const int band = g / 2;
+		if (g % 2) { out[0] = {group.cells, grassTuftInstanceBase + group.firstCell}; return 1; }
+		const bool lastBand = band + 1 >= grassBands;
+		const float start = grassBandStart[band], end = lastBand ? 2.f : grassBandStart[band + 1];
+		const bool wide = w.techniques.wideCopies;
+		int n = 0;
+		if (!wide || start < grassWideTo)
+		{
+			out[n++] = {group.cells * grassClumpTiles, group.firstCell * grassClumpTiles};
+		}
+		if (wide && end > grassWideFrom)
+		{
+			out[n++] = {group.cells * grassWideTiles, grassWideInstanceBase + group.firstCell * grassWideTiles};
+		}
+		return n;
 	}
 
 	// The grass blades' bind group layout (group 2 of vs_blade): the cells.
@@ -6082,7 +6100,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	{
 		const GrassTechniques &t = w.techniques;
 		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
-			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u);
+			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
+			| (t.wideCopies ? 64u : 0u);
 		uniforms.grassSwitches = glm::vec4((float)bits, 0.f, 0.f, 0.f);
 	}
 	// The weather's fog, and the PSX look on a grid of psxLines
@@ -6452,11 +6471,15 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 							bushBound = true;
 							bladesBound = false;
 						}
-						const BushInstances range = bushInstances(group, (g % 2) == 1);
+						BushInstances ranges[2];
+						const int rangeCount = bushInstances(g, ranges);
 						const uint32_t cards = bushCardsForBand(g / 2);
 						for (uint32_t q = 0; q < cards; q++)
 						{
-							shadowPass.draw(4, range.count, q * 4, range.first);
+							for (int r = 0; r < rangeCount; r++)
+							{
+								shadowPass.draw(4, ranges[r].count, q * 4, ranges[r].first);
+							}
 						}
 					}
 					if (groupDrawsBlades(g))
@@ -6549,11 +6572,15 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						bushBound = true;
 						bladesBound = false;
 					}
-					const BushInstances range = bushInstances(group, (g % 2) == 1);
+					BushInstances ranges[2];
+					const int rangeCount = bushInstances(g, ranges);
 					const uint32_t cards = bushCardsForBand(g / 2);
 					for (uint32_t q = 0; q < cards; q++)
 					{
-						target.draw(4, range.count, q * 4, range.first);
+						for (int r = 0; r < rangeCount; r++)
+						{
+							target.draw(4, ranges[r].count, q * 4, ranges[r].first);
+						}
 					}
 				}
 				if (groupDrawsBlades(g) && bladePipe)
@@ -6675,12 +6702,15 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				(tuft ? counts.tuftCells : counts.bareCells) += group.cells;
 				if (groupDrawsBush(g))
 				{
-					const uint64_t copies = tuft ? group.cells
-						: (lighting.grassClumps > 0.f ? (uint64_t)group.cells * grassClumpTiles : 0);
+					BushInstances ranges[2];
+					const int rangeCount = bushInstances(g, ranges);
+					uint64_t copies = 0;
+					for (int r = 0; r < rangeCount; r++) { copies += ranges[r].count; }
+					if (!tuft && lighting.grassClumps <= 0.f) { copies = 0; }
 					const uint32_t cards = bushCardsForBand(g / 2);
 					counts.instances += copies;
 					counts.triangles += copies * cards * 2;
-					counts.draws += cards;
+					counts.draws += cards * rangeCount;
 				}
 				if (groupDrawsBlades(g))
 				{

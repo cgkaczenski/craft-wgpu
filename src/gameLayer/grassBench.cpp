@@ -5,6 +5,7 @@
 #include "wgpuWindow.h"
 #include "platformInput.h"
 #include "gameplay/weather.h"
+#include "multyPlayer/server.h"
 
 #include <imgui.h>
 #include <stb_image_write/stb_image_write.h>
@@ -46,6 +47,7 @@ namespace
 		int farCards = 1;      // the chunks' tall-grass sprites, past the near techniques
 		int farRecolour = 1;   // the far green sprites brought to the bush's colour
 		int trimTufts = 1;     // roadmap P2: chunks past the far cards' end drawn without their tufts
+		int wideCopies = 1;    // roadmap P5: a bare top's copies four, wider, far out (sixteen at 0)
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -76,7 +78,7 @@ namespace
 			{"groundTint", nullptr, &p.groundTint}, {"rootFade", nullptr, &p.rootFade},
 			{"groundShade", nullptr, &p.groundShade}, {"tuftJitter", nullptr, &p.tuftJitter},
 			{"farCards", nullptr, &p.farCards}, {"farRecolour", nullptr, &p.farRecolour},
-			{"trimTufts", nullptr, &p.trimTufts},
+			{"trimTufts", nullptr, &p.trimTufts}, {"wideCopies", nullptr, &p.wideCopies},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -94,23 +96,34 @@ namespace
 		};
 	}
 
-	// A fixed view on the field: the eye's place (the feet 1.5 below) and
-	// where it looks, in degrees.
+	// A fixed view in a world: the eye's place (the feet 1.5 below) and
+	// where it looks, in degrees. `world` is the world it is for (roadmap
+	// P8): it is used in a world whose folder's name starts with it, so a
+	// copy such as test2Tmp takes test2's; empty, in any world.
 	struct Bookmark
 	{
 		std::string name;
 		glm::dvec3 eye = {0.5, 10.0, 0.5};
 		float yaw = 0, pitch = 0;
+		std::string world;
 	};
 
-	// The debug-grass field: grass blocks at y 8 (their tops at 8.5), a tuft
-	// on each at y 9, so a standing eye is at 10.
 	std::vector<Bookmark> defaultBookmarks()
 	{
 		return {
-			{"Eye level", {0.5, 10.0, 0.5}, 75.9f, -13.5f},
-			{"Looking down", {0.5, 10.0, 0.5}, 75.9f, -60.f},
-			{"Horizon", {0.5, 10.0, 0.5}, 75.9f, -2.f},
+			// The debug-grass field: grass blocks at y 8 (their tops at 8.5),
+			// a tuft on each at y 9, so a standing eye is at 10.
+			{"Eye level", {0.5, 10.0, 0.5}, 75.9f, -13.5f, "debug-grass"},
+			{"Looking down", {0.5, 10.0, 0.5}, 75.9f, -60.f, "debug-grass"},
+			{"Horizon", {0.5, 10.0, 0.5}, 75.9f, -2.f, "debug-grass"},
+			// test2: a meadow at chunk (2, 2), tufts among bare tops (roadmap
+			// P2 and P3's numbers), and a lawn of bare tops (P5).
+			{"Meadow eye level", {40.5, 71.0, 40.5}, 75.9f, -13.5f, "test2"},
+			{"Meadow looking down", {40.5, 71.0, 40.5}, 75.9f, -60.f, "test2"},
+			{"Meadow horizon", {40.5, 71.0, 40.5}, 75.9f, -2.f, "test2"},
+			{"Lawn eye level", {179.5, 71.0, -25.5}, 90.f, -13.5f, "test2"},
+			{"Lawn looking down", {179.5, 71.0, -25.5}, 90.f, -60.f, "test2"},
+			{"Lawn horizon", {179.5, 71.0, -25.5}, 90.f, -2.f, "test2"},
 		};
 	}
 
@@ -170,8 +183,15 @@ namespace
 		Preset untrimmed = cards;
 		untrimmed.name = "Cards untrimmed";
 		untrimmed.trimTufts = 0;
+		// Roadmap P5's before: a bare top's sixteen copies at every distance.
+		Preset sixteen = cards;
+		sixteen.name = "Cards 16 copies";
+		sixteen.wideCopies = 0;
+		Preset sixteen48 = cards48;
+		sixteen48.name = "Cards 48 16 copies";
+		sixteen48.wideCopies = 0;
 		return {cards, blades, none, shells, cards48, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
-			onlyShade, mixed, untrimmed};
+			onlyShade, mixed, untrimmed, sixteen, sixteen48};
 	}
 
 	struct Tile
@@ -222,7 +242,9 @@ namespace
 		bool loaded = false;
 		std::string path = RESOURCES_PATH "grassBench.txt";
 		std::vector<Preset> presets;
-		std::vector<Bookmark> bookmarks;
+		std::vector<Bookmark> allBookmarks; // every one, as the file holds them
+		std::vector<Bookmark> bookmarks;    // this world's (chooseBookmarks)
+		std::string world;                  // which world's (OURCRAFT_GRASS_WORLD, or the world's folder)
 		float dayTime = 0.25f;     // noon
 		float stillTime = 10.f;    // the clock, in seconds, while it is held
 
@@ -320,11 +342,12 @@ namespace
 					known = std::sscanf(value.c_str(), "%lf , %lf , %lf", &m.eye.x, &m.eye.y, &m.eye.z) == 3;
 				}
 				if (key == "look") { known = std::sscanf(value.c_str(), "%f , %f", &m.yaw, &m.pitch) == 2; }
+				if (key == "world") { m.world = value; known = true; }
 			}
 			if (!known) { std::cout << "grass bench: " << b.path << ":" << number << ": not understood: " << line << "\n"; }
 		}
 		if (!presets.empty()) { b.presets = presets; }
-		if (!bookmarks.empty()) { b.bookmarks = bookmarks; }
+		if (!bookmarks.empty()) { b.allBookmarks = bookmarks; }
 		return true;
 	}
 
@@ -334,14 +357,17 @@ namespace
 		std::ofstream out(b.path);
 		if (!out) { return false; }
 		out << "# The grass test bench (docs/roadmap.md, G0): named presets of the grass\n"
-			"# settings and the camera's bookmarks on the debug-grass field. The game\n"
+			"# settings and the camera's bookmarks. A bookmark's world is the world it is\n"
+			"# used in (any whose folder's name starts with it; none: any world). The game\n"
 			"# writes this file when a preset is saved from the bench's window.\n\n";
 		out << "[bench]\ndayTime = " << b.dayTime << "   # 0.25 is noon\nstillTime = " << b.stillTime
 			<< "   # the animation's clock while it is held, seconds\n\n";
-		for (Bookmark &m : b.bookmarks)
+		for (Bookmark &m : b.allBookmarks)
 		{
 			out << "[bookmark " << m.name << "]\neye = " << m.eye.x << ", " << m.eye.y << ", " << m.eye.z
-				<< "\nlook = " << m.yaw << ", " << m.pitch << "   # yaw, pitch in degrees\n\n";
+				<< "\nlook = " << m.yaw << ", " << m.pitch << "   # yaw, pitch in degrees\n";
+			if (!m.world.empty()) { out << "world = " << m.world << "\n"; }
+			out << "\n";
 		}
 		for (Preset &p : b.presets)
 		{
@@ -357,20 +383,55 @@ namespace
 		return (bool)out;
 	}
 
+	// The bookmarks for the world being played (roadmap P8): those whose
+	// world its name starts with, and those for any world. If none are
+	// for it (a copy named otherwise: OURCRAFT_GRASS_WORLD names the
+	// world it is a copy of), every bookmark, as before worlds were kept.
+	void chooseBookmarks()
+	{
+		Bench &b = bench();
+		if (const char *env = std::getenv("OURCRAFT_GRASS_WORLD")) { b.world = env; }
+		else
+		{
+			b.world = getHostedWorldPath();
+			if (const size_t slash = b.world.find_last_of("/\\"); slash != std::string::npos)
+			{
+				b.world = b.world.substr(slash + 1);
+			}
+		}
+		b.bookmarks.clear();
+		bool own = false;
+		for (const Bookmark &m : b.allBookmarks)
+		{
+			const bool forThis = !m.world.empty() && b.world.rfind(m.world, 0) == 0;
+			if (forThis || m.world.empty()) { b.bookmarks.push_back(m); }
+			own = own || forThis;
+		}
+		if (!own)
+		{
+			std::cout << "grass bench: no bookmarks for the world " << (b.world.empty() ? "(none)" : b.world)
+				<< " (OURCRAFT_GRASS_WORLD names the world a copy is of); every bookmark\n";
+			b.bookmarks = b.allBookmarks;
+		}
+	}
+
 	void load()
 	{
 		Bench &b = bench();
 		b.loaded = true;
 		b.presets = defaultPresets();
-		b.bookmarks = defaultBookmarks();
-		if (loadFile())
+		b.allBookmarks = defaultBookmarks();
+		const bool fromFile = loadFile();
+		chooseBookmarks();
+		if (fromFile)
 		{
-			std::cout << "grass bench: " << b.presets.size() << " presets, " << b.bookmarks.size()
-				<< " bookmarks from " << b.path << "\n";
+			std::cout << "grass bench: " << b.presets.size() << " presets, " << b.allBookmarks.size()
+				<< " bookmarks from " << b.path << ", " << b.bookmarks.size() << " of them for " << b.world << "\n";
 		}
 		else
 		{
-			std::cout << "grass bench: no " << b.path << "; the built-in presets and bookmarks\n";
+			std::cout << "grass bench: no " << b.path << "; the built-in presets and " << b.bookmarks.size()
+				<< " bookmarks for " << b.world << "\n";
 		}
 	}
 
@@ -888,6 +949,7 @@ void update(Renderer &renderer)
 			t.farCards = p.farCards != 0;
 			t.farRecolour = p.farRecolour != 0;
 			t.trimFarTufts = p.trimTufts != 0;
+			t.wideCopies = p.wideCopies != 0;
 		}
 		wgpuWorld::setGrassTechniques(t);
 	}
@@ -1048,6 +1110,7 @@ void panel(Renderer &renderer)
 	ImGui::SameLine();
 	flag("Far recolour", b.current.farRecolour);
 	flag("Trim far tufts (P2)", b.current.trimTufts);
+	flag("Bare tops' copies four far out (P5)", b.current.wideCopies);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

@@ -63,6 +63,7 @@ const grassSwitchGroundShade = 4u;  // bladeGroundShaded
 const grassSwitchTuftJitter = 8u;   // a tuft off its block's middle and wider (faceVertex, bushVertex)
 const grassSwitchFarCards = 16u;    // the chunks' tall-grass sprites (faceVertex)
 const grassSwitchFarRecolour = 32u; // farGrassColour
+const grassSwitchWideCopies = 64u;  // roadmap P5: a bare top's copies fewer and wider far out (bushVertex)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // A tuft's blades at most, and its blade's segments in each band; a clump's
@@ -313,6 +314,25 @@ const clumpTilesAxis = 4u;
 const clumpTiles = 16u;
 const tuftInstanceBase = 1u << 28u;
 
+// Roadmap P5: far out, the sixteen copies give way to four (wgpuWorld's
+// grassWideTiles, grassWideFrom, grassWideTo, grassWideInstanceBase: keep
+// them alike), two by two at the quarters of the block, between wideFrom
+// and wideTo of the reach. The four are wideScale as wide, so that they
+// overlap as the sixteen do (half a block apart against a third); the
+// height is the same. The sixteen dissolve out as the four dissolve in, a
+// texel at a time (spriteDissolved), as the cards leave.
+const wideTiles = 4u;
+const wideInstanceBase = 1u << 26u;
+const wideFrom = 0.62;
+const wideTo = 0.72;
+const wideScale = 1.5;
+
+// How far the hand-over to the four copies has gone at `away`, 0..1.
+fn wideShare(away: f32) -> f32 {
+    if (!grassSwitch(grassSwitchWideCopies)) { return 0.0; }
+    return smoothstep(u.grass.x * wideFrom, u.grass.x * wideTo, away);
+}
+
 // The near bush's cards thin out with distance (wgpuWorld's grassBushKeep*:
 // keep them alike). Its cards are sorted largest first, so a card's place
 // is its rank. The share kept falls from all of them at bushKeepStart of
@@ -369,20 +389,28 @@ fn bushVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput 
     let corner = stripToCorner[vertexIndex % 4u];
 
     // A bare cell, clumpTiles copies: the group's first instance is its
-    // first cell times that, so dividing lands back on the cell. A tuft
-    // group draws one instance per cell from tuftInstanceBase.
+    // first cell times that, so dividing lands back on the cell; or its
+    // four wide copies, the same from wideInstanceBase. A tuft group draws
+    // one instance per cell from tuftInstanceBase.
     var cellIndex = instance / clumpTiles;
     var tile = instance % clumpTiles;
+    var wide = false;
     if (instance >= tuftInstanceBase) {
         cellIndex = instance - tuftInstanceBase;
         tile = 0u;
+    } else if (instance >= wideInstanceBase) {
+        cellIndex = (instance - wideInstanceBase) / wideTiles;
+        tile = (instance - wideInstanceBase) % wideTiles;
+        wide = true;
     }
     let cell = grassCells[cellIndex];
     let packed = u32(cell.w);
     let tuft = ((packed >> 19u) & 1u) != 0u;
     // One of the four right-angle turns, the same one every frame. Each copy
     // of a clump takes its own. The centre shift below uses this same turn.
-    let turn = u32(bladeHash(cell.xyz, 17u + tile).x * 4.0);
+    // (A wide copy's seeds follow the sixteen's.)
+    let seedTile = select(tile, clumpTiles + tile, wide);
+    let turn = u32(bladeHash(cell.xyz, 17u + seedTile).x * 4.0);
     var scaleXZ = 1.0;
     var scaleY = 1.0;
     var offset = vec2f(0.0);
@@ -399,10 +427,17 @@ fn bushVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput 
         // Height stays short of a tuft. The width is about the model's own:
         // the edge copies, not a bigger scale, are what close the seam.
         let cellLush = smoothstep(0.25, 0.75, bladePatch(vec2f(cell.xz)));
-        let vary = bladeHash(cell.xyz, 6007u + tile);
+        let vary = bladeHash(cell.xyz, 6007u + seedTile);
         scaleXZ = mix(1.2, 1.35, vary.w);
         scaleY = mix(0.48, 0.74, vary.z) * mix(0.92, 1.05, cellLush);
-        offset = clumpTileOffset(tile, scaleXZ, (vary.xy - 0.5) * 0.12, turn);
+        if (wide) {
+            scaleXZ *= wideScale;
+            // -0.25 and 0.25: the next block's copies half a block on.
+            let grid = vec2f(f32(tile % 2u), f32(tile / 2u)) - 0.5;
+            offset = grid * 0.5 + (vary.xy - 0.5) * 0.12 * wideScale - clumpModelCentreFor(turn) * scaleXZ;
+        } else {
+            offset = clumpTileOffset(tile, scaleXZ, (vary.xy - 0.5) * 0.12, turn);
+        }
     }
 
     let cellRelative = vec3f(cell.xyz - u.positionInt.xyz) - u.positionFloat.xyz;
@@ -410,6 +445,13 @@ fn bushVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput 
     if (u.grass.x <= 0.0 || away >= u.grass.x) { return out; }
     var gone = max(bladeSpriteShare(away), bushCardGone(quad, quads, away));
     if (forShadow) { gone = max(gone, 1.0 - bladeShadowShare(away)); }
+    // Roadmap P5: a bare top's share of the sixteen or the four copies.
+    if (!tuft) {
+        let handed = wideShare(away);
+        let kept = select(1.0 - handed, handed, wide);
+        if (kept <= 0.0) { return out; }
+        gone = 1.0 - (1.0 - gone) * kept;
+    }
     if (gone >= 1.0) { return out; }
 
     let row = i32(u.bush.x) + i32(turn) * i32(quads) + i32(quad);

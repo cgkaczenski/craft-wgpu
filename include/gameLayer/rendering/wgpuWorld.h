@@ -162,11 +162,12 @@ namespace wgpuWorld
 	// Grass blades: the cells in view they grow in this frame
 	// (chunkFaces.wgsl's vs_blade has the packing: xyz the block they stand
 	// in, w the light, the tall grass's texture, whether it is a tuft and
-	// its band), sorted into groups: a band of distance (near, middle, far)
+	// its band), sorted into groups: a band of distance (near, middle, far,
+	// and the rest of far past the bare tops' hand-over, grassWideTo)
 	// times bare top (a clump of short grass) or tuft, group = band * 2 + tuft. A group's cells are
 	// drawn together, with as many blades each as its distance needs.
 	// Uploaded only when they change. Lighting::grassRadius turns them on.
-	constexpr int grassBands = 3;
+	constexpr int grassBands = 4;
 	constexpr int grassGroups = grassBands * 2;
 	// A cell's blades at full density, at any distance, and a blade's
 	// segments: a tuft's (by band), and a clump of short grass's
@@ -174,7 +175,7 @@ namespace wgpuWorld
 	// bladeClumpSegments: keep them alike; the clump's count goes to the
 	// shader in its uniforms).
 	constexpr float grassTuftBlades = 32.f;
-	constexpr uint32_t grassTuftSegments[grassBands] = {4, 3, 2};
+	constexpr uint32_t grassTuftSegments[grassBands] = {4, 3, 2, 2};
 	constexpr float grassClumpBlades = 16.f;
 	constexpr uint32_t grassClumpSegments = 3;
 	// Copies of the near card clump across a bare grass top. The outer ones
@@ -187,9 +188,26 @@ namespace wgpuWorld
 	// (chunkFaces.wgsl's tuftInstanceBase: keep them alike). Bare cells'
 	// copies stay below it up to 16 million cells.
 	constexpr uint32_t grassTuftInstanceBase = 1u << 28;
+	// Roadmap P5: far out, a bare top's sixteen copies give way to four
+	// wider ones, two by two (chunkFaces.wgsl's wideTiles, wideScale), between
+	// grassWideFrom and grassWideTo of the reach, dissolving a texel at a
+	// time as the cards do: the sixteen are drawn in the bands that start
+	// before grassWideTo, the four in those that end after grassWideFrom.
+	// Their draws start their instances at grassWideInstanceBase
+	// (chunkFaces.wgsl's wideInstanceBase: keep them alike), so the
+	// sixteen copies' instances stay below it up to 4 million cells.
+	constexpr uint32_t grassWideTiles = 4;
+	constexpr uint32_t grassWideInstanceBase = 1u << 26;
+	constexpr float grassWideFrom = 0.62f;
+	constexpr float grassWideTo = 0.72f;
 	// Where each band of the grass starts, as a share of its reach
-	// (renderer.cpp's grassCellsInView sorts the cells by these).
-	constexpr float grassBandStart[grassBands] = {0.f, 0.38f, 0.62f};
+	// (renderer.cpp's grassCellsInView sorts the cells by these). The last
+	// starts where the bare tops' hand-over ends (grassWideTo), so the
+	// cells past it draw four copies alone.
+	constexpr float grassBandStart[grassBands] = {0.f, 0.38f, 0.62f, grassWideTo};
+	// A band's bit in GrassTechniques' band masks: 1 near, 2 middle, 4 far
+	// (both far bands).
+	constexpr uint32_t grassBandBit(int band) { return band >= 2 ? 4u : 1u << band; }
 	// The near bush's cards thin out with distance (chunkFaces.wgsl's
 	// bushCardGone: keep them alike). The cards are sorted largest first
 	// (renderer.cpp's sortBushCardsLargestFirst), and the share kept falls
@@ -518,7 +536,8 @@ namespace wgpuWorld
 	// cost without grass can be read too.
 	void setGrassOwnPass(bool on);
 	// Roadmap G1: which grass techniques are drawn, each on its own. The
-	// bands are bits, 1 near, 2 middle, 4 far (grassBandStart); in a band
+	// bands are bits, 1 near, 2 middle, 4 far (grassBandStart's last two,
+	// grassBandBit); in a band
 	// with both, the bush and the blades are both drawn. The defaults are
 	// the game's: the bush in every band when it is loaded, the blades
 	// wherever it is not. The rest are chunkFaces.wgsl's grassSwitch* bits.
@@ -537,6 +556,9 @@ namespace wgpuWorld
 		// its range, instead of launching them only to collapse them. Off
 		// draws them all, for the before-and-after.
 		bool trimFarTufts = true;
+		// Roadmap P5: a bare top's copies fewer and wider far out
+		// (grassWideFrom). Off draws sixteen at every distance.
+		bool wideCopies = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

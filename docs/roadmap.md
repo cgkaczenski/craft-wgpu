@@ -1370,17 +1370,18 @@ fade) and the three LOD fixes (the seam, half-detail light, the height and
 tint: `lodSeamOpening`, the light kept in empty half-detail blocks, and
 `halfDetailY` in [`chunk.cpp`](../src/gameLayer/rendering/chunk.cpp)).
 Most items were seen or measured during that work; P4 and P10 are from
-reading the code and are marked so. P8's first two parts, P1, P2 and P3
-are built; the rest are not. Revised the same day
+reading the code and are marked so. P8, P1, P2, P3 and P5 are built;
+the rest are not. Revised the same day
 after a review, which corrected P1's cause, P3's target, P2's method and
 P6's fault. What was learnt is worked example 18 in
 [`shader-effects-learning-outline.md`](shader-effects-learning-outline.md).
 
 **Order:** P8 first, so every later number says what it depends on; then
 G1, and only then P2, and re-measure (P3 waits on that count); P1; the rest
-as their numbers say. P8, G1, P2, P3 and P1 are built; P3 found the
+as their numbers say. P8, G1, P2, P3, P1 and P5 are built; P3 found the
 half-detail faces were mostly caves and closed them, P1 that half-detail
-water's bed was unlit. LOD strength 1 and view distance 50 are the defaults
+water's bed was unlit, P5 that the bush's bare tops are most of the grass
+pass at the game's reach. LOD strength 1 and view distance 50 are the defaults
 (`renderSettings.h`), so P2 is the default settings' win. G1 goes before P2
 because the grass is meant to become a project of its own: G1 unties the
 techniques, which is where that project's seams are, while P1, P3 and P10
@@ -1667,6 +1668,63 @@ cards do.
 **Done when:** a `test2` lawn view (P8) shows its time before and after, with
 no ring where the copies change.
 
+**Built (2026-11-21).** First P8's third part, so the bench has the lawn
+(see P8). Then: between 0.62 and 0.72 of the reach (`grassWideFrom`,
+`grassWideTo`) a bare top's sixteen copies give way to four, two by two at
+the block's quarters and 1.5 times as wide (`wideScale`), so they overlap
+as the sixteen do: half a block apart against a third. The sixteen
+dissolve out as the four dissolve in, a texel at a time
+(`spriteDissolved`, the share multiplied into the cards' own `gone`). So
+that only the cells in the hand-over draw both, the grass has a fourth
+band, from 0.72 of the reach (`grassBandStart`): the bands that start
+before 0.72 draw the sixteen, those that end after 0.62 the four, from
+their own instance base (`grassWideInstanceBase`, 1 << 26). The new band
+counts as far for G1's band masks (`grassBandBit`), and its tufts keep the
+far band's segments and cards. One wide set, not a single copy: the four
+are already 1.5 times as wide, and a single copy three times as wide would
+be a different clump.
+
+The bench's `wideCopies` field turns it off; the built-in "Cards 16
+copies" and "Cards 48 16 copies" are the before. With it off the tiles are
+the build before P5's to the byte (the meadow's three, against the same
+preset's tiles from that build), so the fourth band alone changes nothing.
+
+**Measured** on `test2`'s meadow and lawn (the built-in bookmarks: the
+lawn at 179.5, 71, -25.5, looking west over a plain of bare tops and
+tufts), view 50, LOD 1, medium, 960×540. Grass pass, before → after:
+
+| | reach 22 | reach 48 (the game's) |
+|---|---|---|
+| meadow, eye level | 2.02 → 1.56 ms | 10.54 → 8.91 ms |
+| meadow, horizon | 1.53 → 1.21 ms | 9.78 → 8.04 ms |
+| lawn, eye level | 1.68 → 1.46 ms | 9.34 → 7.99 ms |
+| lawn, horizon | 1.74 → 1.50 ms | 9.17 → 7.28 ms |
+| bush instances, lawn eye level | 4831 → 3415 | 17.5k → 12.6k |
+| bush triangles, lawn eye level | 672k → 565k | 2.43M → 2.06M |
+| shadow 0, lawn eye level | 2.14 → 2.10 ms | 3.26 → 3.14 ms |
+
+Looking down (nothing that far out) reads the same. The passes it doesn't
+touch read the same before and after (bloom 0.21, sun 0.25 ms), so the
+clock held and the times stand as read. On `debug-grass` (516 tufts, 4
+bare tops) the two presets read the same, as they should.
+
+- **No ring.** At reach 48 the tiles' row means agree within half a level
+  everywhere (the four take over from 30 to 35 blocks), and crops at three
+  times look alike. At reach 22 the differing pixels lie past the hand-over
+  (about 3 levels on average in the rows from about 18 blocks out to where
+  the bush ends), where the four alone stand, a little wider; crops show
+  the same grass.
+- **The bush is most of the grass pass at the game's reach:** 8 to 9 ms of
+  a 24 to 28 ms frame on this lawn, after P5. Its bare tops' sixteen
+  copies inside 0.62 of the reach are what is left; the cards' own
+  thinning (`grassBushKeep*`) and the copies could be tuned together
+  there, but each change of copies needs a band edge of its own.
+- **A bench quirk seen on the way, not P5's:** the first tile of the second
+  preset from the meadow's eye level drew 1.92M opaque faces against the
+  first preset's 2.07M (both sheets, with the chunks the same), so its
+  opaque pass read lower. The grass pass, in its own pass, doesn't depend
+  on it.
+
 #### P6. The bush's hand-off by Grass detail
 
 The bush gives way to the far cards from 0.62 to 0.95 of the reach
@@ -1721,6 +1779,16 @@ settings file.
 
 **Built (2026-11-19): the first two parts.** The third (other worlds) is
 left until P5 needs the `test2` lawn; G1 runs on `debug-grass`.
+
+**The third part built (2026-11-21), for P5:** a bookmark has a world
+(`world = test2` in the file), and the bench uses only the world being
+played's: those whose world its folder's name starts with (a copy such as
+`test2Tmp` takes `test2`'s), and those with none. `OURCRAFT_GRASS_WORLD`
+names the world for a copy named otherwise (`benchTmp` as `debug-grass`);
+with no bookmark for the world, every bookmark is used, as before. The
+built-ins are the three `debug-grass` views and six `test2` ones: the
+meadow at chunk (2, 2) that P2 and P3 measured and a lawn, each at eye
+level, looking down and at the horizon.
 - **Presets hold the world's settings:** `viewDistance`, `lodStrength` and
   `grassDetail` are preset fields, the game's defaults (50, 1, medium) in
   the built-in presets and in a saved preset without them, -1 for "the
