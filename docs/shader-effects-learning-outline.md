@@ -1591,6 +1591,325 @@ Apple's and ARM's GPU best-practice guides on tile-based rendering, for why
 
 ---
 
+## 19. Worked example: modeling grass a game can afford
+
+Section 18 was about what the grass _costs_. This one is about how grass is
+_made_ in a modeling program (Blender here) so that it looks good and still
+fits that cost. The plan it serves is the render roadmap's "Meadow" section
+(M0 to M9, [`roadmap.md`](roadmap.md)). The example throughout is the asset
+the card bush came from, `resources/tmp/grass_medium_01_1k.blend`, read with
+Blender's Python on 2026-11-22.
+
+**What the asset is.** A free grass asset built for offline rendering, where
+a frame can take minutes and millions of triangles are normal. It holds:
+- **17 clump meshes** (tiny, small, mid, large, tall), each at three levels
+  of detail (LOD0, LOD1, LOD2). They are kept twice: a plain set, and a copy
+  for a Geometry Nodes scatter (a node setup that copies the clumps across a
+  surface, an editor tool). The file holds 85,160 triangles in all.
+- **One 1024² texture set:** colour, a dry colour, alpha, normal and
+  roughness.
+- **The `grass_card_bench` object,** added when the game's card bush was
+  made.
+
+The biggest clump, `large_a`, is 6,422 triangles at LOD0, 2,301 at LOD1 and
+1,011 at LOD2, for a patch 32 by 33 cm and 15 cm tall.
+
+### 19a. Budgets: why the detail can't come along
+
+A game's grass is counted in triangles _a frame_, all the grass in view
+added up, and drawn again for each shadow map. The arithmetic for this
+game, at reach 48 from the test2 meadow (about 900 tufts and 1,300 bare
+tops in view):
+
+| What covers a block | Triangles a block | A frame (about 2,200 cells) |
+|---|---|---|
+| The asset's `large_a_LOD0`, ten patches | ~64,000 | ~140 million |
+| The same at LOD2 | ~10,000 | ~22 million |
+| The card bush (128 quads) | 256 a copy (16 copies on a bare top) | 2.35 million: 7-8 ms |
+| Curved blades (G3), at reach 32 | about 600 near, fewer with distance | 195,000: 0.5-0.6 ms |
+
+A frame at 75 Hz has 13.3 ms for everything. The asset is not wrong: it
+was built for a different budget. What a game takes from it is its
+_pictures_ (the blades' outlines, colours and normals) and its _proportions_
+(how tall, how wide, how a clump spreads), not its triangles.
+
+**In this game:** `grassCounts()` in `wgpuWorld.cpp` counts the grass's
+triangles every frame; the bench's contact sheet prints them under each
+tile. Read them before and after any new model.
+
+### 19b. Where the detail lives: geometry, picture or shader
+
+There are three places to put the look of a blade, and each costs in a
+different place:
+- **Geometry** (vertices) costs per vertex, in every pass that draws the
+  grass: the shadow map, the depth prepass and the colour pass. The card
+  bush turned out to be bound by this, not by pixels (section 18).
+- **Picture** (a cut-out texture on a flat card) costs per pixel, and with
+  alpha test (`discard`) it adds overdraw: card behind card, each one
+  shaded. One quad can carry ten blades' outlines.
+- **Shader** (made from numbers in the vertex stage, as G3's curved blades
+  are) costs arithmetic per vertex and no memory. It is cheap when the shape
+  can be written as a formula: a curve, a taper, a lean.
+
+Good game grass mixes them. A blade's _shape_ comes from the shader or a
+few vertices; its _outline at the tip_ and its _colour_ come from a small
+picture; its _roundness_ comes from a normal tilted across it (G3's rounded
+normal) rather than from more vertices around it.
+
+### 19c. Cards and impostors
+
+A **card** is one quad with a cut-out picture of grass on it. An
+**impostor** is a card whose picture is a render of a detailed model,
+usually from several sides. The asset's atlas has five pictures of whole
+clumps along its bottom edge, made for this use. The game's card bush puts
+those pictures on 128 cards around a block-sized bush. That is why the bush
+looked photographic, and why its triangles are few but its overdraw is high
+(about 13 layers at eye level, section 18).
+
+Cards are right for _far_ grass, where a blade is under a pixel and only
+the overall colour and outline are seen. Up close, the flat card shows when
+the camera moves around it (the picture doesn't turn), and the alpha edges
+shimmer. The usual answer is a band per distance: blades near, cards beyond
+(roadmap G5 and M8).
+
+**Making cards in Blender:**
+- Render the high-detail clump orthographically (a camera with no
+  perspective) with a transparent background, from the front, the side and
+  above.
+- Bake the render into an atlas at the game's texel density (19e).
+- Place quads in a cross or a star whose UVs map to those pictures.
+
+The colour, the alpha and a normal map can all be rendered this way. Roadmap
+M7 does it from the game's own blades, so the far cards match the near ones.
+
+### 19d. A blade for the GPU
+
+A real-time blade is a **strip**: two vertices per level up the blade and
+one at the tip, so a blade of _n_ segments is 2_n_ + 1 vertices and 2_n_ − 1
+triangles. The choices that matter:
+- **Segments by distance.** Five near, two far (G3's
+  `grassCurvedTuftSegments`). A curve needs three or more to read as
+  curved; past ten blocks two is enough.
+- **Count by distance, width to match.** Fewer blades farther out, each a
+  little wider, so the cover holds (G3's `curvedCount` and `widen`). The
+  last blade shrinks away rather than vanishing.
+- **Taper and pivot.** Widest near the root, a point at the tip. The root
+  is the pivot: wind and lean bend the blade around it, never move it.
+- **Two-sided.** A blade is drawn with culling off and its normal turned
+  toward the camera, so one strip serves both faces.
+- **Data that rides along.** How far up the blade a vertex is (0 at the
+  root, 1 at the tip) drives the bend, the root-to-tip colour and the
+  darkening near the ground. In a mesh it is a vertex colour or a UV; in
+  G3 it is the `along` the vertex stage computes.
+
+In Blender the same rules apply to a hand-made blade or clump: count the
+segments, put the origin at the root, keep the height in a vertex colour or
+UV, and check the total with the budget report (roadmap M0).
+
+### 19e. Texel density and the pixel look
+
+**Texel density** is how many texels of a picture cover one unit of the
+world. Every block face here is 16 texels a block (a block is 1 m). The card
+bush's pictures, measured in Blender from its UVs and its size in the game
+(its export scales the 0.31 m clump to one block), are about 470 texels a
+block, 13 to 48 times the blocks' density depending on the card. That
+mismatch is why a near field of cards read as pasted into the block world
+(the render roadmap's "Pixel pictures on realistic shapes").
+
+Two ways to match:
+- **Draw at 16 texels a block.** Paint the grass pictures at the blocks'
+  density, or let the shader take colour a texel at a time from the sprite
+  (`bladeAlbedo`).
+- **Downsample the photo.** Scale it to that density and limit its colours
+  (section 3's quantising).
+
+Either way, the shape can be smooth while the colour is in blocks: the eye
+accepts that, as the curved blades show.
+
+### 19f. Levels of detail: meshes or counts
+
+The asset ships three LODs per clump (6,422, 2,301 and 1,011 triangles for
+`large_a`), made by decimation (merging vertices until a target count is
+met). That suits a few large objects. For grass, drawn thousands of times
+from one description, two cheaper kinds of LOD work better:
+- **A prefix of the mesh.** Sort the cards by importance once, then draw
+  the first N (the card bush's `sortBushCardsLargestFirst`, section 18).
+- **A count and a segment table.** Fewer blades and fewer segments with
+  distance (G3).
+
+Both change smoothly with distance, so no level pops in. If a model is made
+in Blender for the grass, sort its parts by size before export, so the first
+N are always the best N.
+
+### 19g. Getting a model into this game
+
+`model.cpp` loads `.glb` (glTF binary) files through Assimp. What it expects
+of a grass model, as the card bush and far cards were exported:
+- **Size and orientation.** One Blender unit is a block. The model stands
+  on y = 0 and is about a block tall, with its middle over the origin (the
+  shader scales it about its foot). Blender is Z up and glTF is Y up; the
+  glTF exporter converts, so leave "+Y Up" on.
+- **Cards as two triangles.** glTF stores only triangles. The loader pairs
+  each two triangles that share an edge back into a quad (`model.cpp`'s
+  `Quad` merge, corners a, b, c, d). So a card must be exactly one quad,
+  split once along its diagonal: no extra cuts, no n-gons.
+- **Two UV sets.** The first maps the tall-grass sprite (the far look); the
+  second maps the card atlas (`atlasUvs` in `model.cpp`).
+- **Transforms applied** (Ctrl+A in Blender), so what is exported is what
+  was modeled.
+
+The far cards (`grassBushFar.glb`) are baked into the chunk meshes, and
+`addCardBacks` gives each card a back, so they count double.
+
+### 19h. Working with Claude in Blender
+
+There are two ways to have Claude work on a model:
+- **Headless scripts.** Blender runs without a window, opens a `.blend`,
+  runs a Python file and quits:
+  `Blender -b grass.blend --python report.py`. That is how the numbers in
+  this section were read: object names, triangle counts, the materials, the
+  card bush's texels per metre. Claude can write and run such scripts from
+  the terminal. The roadmap's M0 makes them tools: a budget report, a
+  preview render, an export.
+- **A live connector.** An add-on that lets Claude drive an open Blender
+  (send Python to it, read the scene, take a viewport picture) gives the
+  same control while you watch, which suits trying shapes by eye. Such an
+  add-on starts an MCP server from inside Blender. Claude Code sees its
+  tools only once the server is in Claude Code's MCP configuration
+  (`claude mcp add` in a terminal, or the settings file), and only in a
+  session started after that. The add-on's own instructions give the
+  command to add.
+
+Either way, keep what worked as a script under `tools/blender/`, so a model
+can be rebuilt from its source and a change reviewed as a diff. Check each
+change with a rendered preview next to a 1×1×1 block, and with the budget
+report, before it goes into the game. A model that looks right in Blender
+can still be too many triangles, too much overdraw, or the wrong texel
+density.
+
+### 19i. Why grass is harder in a block world
+
+Most of what is written about game grass assumes a normal 3D game. A block
+world breaks several of its assumptions:
+- **Grass everywhere, seen far.** Every grass top can grow grass, often in
+  flat fields visible for hundreds of blocks. A normal game scatters grass
+  by a painted density map, draws it to perhaps 50 to 100 m, and hides the
+  edge behind hills and rocks. Here the edge of the grass's reach is in
+  plain view on every plain, so the hand-off to the far look has to be
+  invisible (G5, M8).
+- **Two art styles at once.** Blocks are pixel art at 16 texels a block.
+  Realistic grass is smooth. Every picture has to come down to the
+  blocks' grain, or the grass reads as pasted in (19e).
+- **The grid shows.** Block edges are straight lines in rows. Grass has to
+  cover the seams between blocks without leaving square tiles, and any
+  pattern that lines up with the grid is seen at once: the bare tops'
+  sixteen copies in a 4×4 grid, or the root shade's Bayer dither (roadmap
+  M5).
+- **The world changes.** Players break and place blocks at any time, so
+  grass can't be placed ahead of time as most games do (they bake a
+  placement map with the level). Here it is worked out from the blocks
+  every time they change: `collectGrassCells` in `renderer.cpp`, from the
+  chunks' grass tops and tufts.
+- **Block light.** Light is a level per block (sky and torch), not a light
+  map per pixel, and the blocks cast hard shadows. Grass has to take the
+  same light as the block it stands in (the blades read their cell's
+  `light`), or it glows in caves and goes dark in the open.
+- **Odd places.** Grass hangs over one-block ledges. It comes in biome
+  variants (plain, yellow, snowy) and in two kinds of block (tufts and bare
+  tops). Far out it meets half-detail chunks, whose ground can sit a block
+  lower (section 18).
+
+None of these is solved by a better model. They are why most of the grass
+work is in the shader and in how cells are chosen, and why a model is
+judged by how it sits on the grid and in the block light as much as by
+how it looks alone.
+
+### 19j. Where models and textures come from, and how to adapt them
+
+**Sources,** and what each is good for here:
+
+| Source | Licence | Style | Use here |
+|---|---|---|---|
+| Poly Haven, ambientCG | CC0 (free for any use) | Photoreal, high detail | Reference; pictures to bake into cards; textures to downscale |
+| Quaternius, Kenney | CC0 | Low-poly, flat or stylised colours | Plants, flowers, rocks near the game's budgets (M6) |
+| Sketchfab | Per model (filter to downloadable, Creative Commons) | Everything | Low-poly foliage; read each licence |
+| itch.io, OpenGameArt | Per pack | Much pixel art | Foliage textures and small packs; read each licence |
+| Your own | Yours | Matches the game | Pictures at 16 texels a block are small enough to paint |
+
+Resource packs from other block games are usually copyrighted. Don't take
+pictures from them.
+
+**Adapting a detailed asset:**
+- **Textures: downscale and quantise.** Scale to 16 to 32 texels a block,
+  then cut the colours down to a few (section 3) and check them beside a
+  block. Do this to the clump pictures before they go on cards.
+- **Meshes: don't just decimate.** Blender's Decimate merges vertices until
+  a target count is met. On a solid object that works; on thin blade strips
+  it leaves broken shards and holes, because a blade one quad wide has
+  nothing to merge but its own edges.
+- **Bake instead.** Use the detailed mesh as the source of a picture
+  (19c): the far cards, or a clump picture for a low-poly card bush.
+- **Trace instead.** Use it as reference for shapes: draw a few of its
+  blades' curves as the profiles the shader reads (roadmap M2).
+- **Rebuild instead (retopology).** Build a clean low-detail mesh that
+  copies the look of the detailed one. For grass: make one blade as a strip
+  of 3 or 4 segments (19d), then place 15 to 30 copies with Geometry Nodes
+  in the detailed clump's spread and lean, and apply it. 100 to 250
+  triangles for a clump.
+
+**Mesh or shader, for each job:**
+- **The lawn itself:** the shader's blades (G3). No memory, LOD by count,
+  about 600 triangles a block near. A low-poly clump lands at about the
+  same cost and is less flexible, though worth one test in the bench.
+- **Flowers, seed heads, ferns, broad-leaf weeds, fallen leaves, pebbles:**
+  meshes, 10 to 40 triangles each, a few per block. They are what a
+  formula can't make.
+- **Far grass:** cards with baked pictures.
+
+### 19k. A checklist for a grass model
+
+| Check | Target |
+|---|---|
+| Triangles a block of cover, near | about 1,000 or fewer, fewer with distance |
+| Triangles a block, far | 10 to 30 (cards) |
+| Overdraw at eye level | under 4 layers where possible (the bush had 13) |
+| Texel density | 16 texels a block, or a whole multiple read as 16 |
+| Origin | at the root, middle of the footprint; a block tall at most |
+| Vertex data | height up the blade (0..1) for bend, colour and darkening |
+| LOD | parts sorted largest first, or a count and segment table |
+| Export | `.glb`, Y up, transforms applied, each card one quad, two UV sets |
+| Check | preview beside a block; the bench's triangle count and GPU time |
+
+**Exercises:**
+- **Read a file.** With a headless script (19h), list the clumps in
+  `grass_medium_01_1k.blend` with their triangles and footprints. Find the
+  clump with the most triangles per square metre of cover, then the one with
+  the fewest.
+- **Make one card.** Render `tall_a_LOD0` orthographically from the
+  front with alpha. Scale the picture to 16 texels a block and put it on
+  one quad. Compare it, beside a block, with the mesh it came from.
+- **Count a blade.** Model a single blade as a strip of four segments with
+  its origin at the root. Count its vertices and triangles, and check them
+  against 19d's formula.
+- **Find the cost of one more segment.** Change `grassCurvedTuftSegments`'
+  first entry from 5 to 8 (and the WGSL copy). Read the triangle count and
+  GPU time from one contact sheet tile, and look at the change in the tile.
+
+**Read.**
+- The asset's page, Poly Haven's
+  [Grass Medium 01](https://polyhaven.com/a/grass_medium_01): how it was
+  made and its licence (CC0).
+- Kurt Pelzer, "Rendering Countless Blades of Waving Grass", _GPU Gems_,
+  chapter 7: cards, clusters and wind on a budget.
+- Sucker Punch's GDC 2021 talk "Procedural Grass in Ghost of Tsushima":
+  blades from the shader, clumps, LOD by count.
+- Jaap van Muijden's GDC 2017 talk "GPU-Based Run-Time Procedural Placement
+  in Horizon Zero Dawn": placing vegetation by rules, at runtime.
+- Blender's manual on the glTF exporter and its Python API reference: for
+  the scripts in 19h.
+
+---
+
 ## Exercises, smallest first
 
 Not a plan (the plans are [`roadmap.md`](roadmap.md) and

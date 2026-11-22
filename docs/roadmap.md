@@ -1407,6 +1407,246 @@ looked into: a bluish patch at the horizon at LOD 5, there before and after.
 - **Grass in the game's settings menu** before the bench has picked what
   works: the bench's panel is for trying, not for players.
 
+### Meadow: better-looking grass after G3
+
+Drafted 2026-11-22, after G3 (curved blades, the "Grass style" setting).
+The frame-rate section took the game from under 30 fps to 50-75 at full
+screen, and curved blades cost a sixth of the card bush. So the work now is
+the look. Until the look is right, the only number taken is the GPU time a
+contact sheet prints under each tile. No full benchmark runs.
+
+**Budget:** the grass at a reach must cost no more than the card bush did
+there, shadows included. The bush's numbers (1920×1080 at render scale 75%,
+test2 bookmarks, view 50, LOD 5): grass pass 3.5-3.8 ms at reach 32 and
+7.0-8.2 at reach 48; the frame 10.6-11.4 and 14.4-16.4 ms. Curved blades
+take 0.5-0.6 ms at reach 32, so there is about 3 ms to spend on looks.
+
+**What is wrong now,** from G3's contact sheet and in the game:
+- **Colour.** Blades take the tall-grass sprite's texels: straw on test2's
+  yellow-grass lawn, and an even light green with little change from root
+  to tip.
+- **The ground between clumps.** Looking down, the dithered root shade
+  (`bladeGroundShaded`) reads as a checkerboard.
+- **One kind of blade.** Every blade is the same strip. A meadow mixes
+  broad and thin blades, seed heads, small flowers and dry blades.
+- **Light and wind.** No light comes through a blade, and no gusts roll
+  across the field (G4).
+- **The far grass.** Past the reach the old card look takes over, which no
+  longer matches the blades near.
+
+**Why the Blender asset's meshes are not drawn in the game.** The models
+and textures in `resources/tmp/grass_medium_01_1k.blend` are a free
+asset made for offline rendering (film and architectural stills), where
+millions of triangles are fine. One of its clumps, `large_a_LOD0`, is
+6,422 triangles for a patch 32 cm across. Covering a block takes about ten
+of those, and at reach 48 the game draws about 2,200 grass cells: some 140
+million triangles a frame, before the shadow pass. The card bush was cut
+from that same file (its `grass_card_bench` object: 128 quads, 256
+triangles, textured with pictures of whole clumps that the asset's own
+atlas includes for this use), and even that was 2.35 million triangles and
+7-8 ms at reach 48. The learning outline's section 19
+([`shader-effects-learning-outline.md`](shader-effects-learning-outline.md))
+walks through the arithmetic and the modeling techniques that fit a game,
+why a block world makes grass harder than a normal game does (19i), and
+where models and textures come from and how to adapt them (19j).
+
+**Blender is for what a formula can't make.** The lawn stays the shader's
+blades (G3): no memory, LOD by count, about 600 triangles a block near.
+Blender makes the flowers, seed heads and small plants (M6), the blade
+shapes (M2) and the pictures for far cards (M7), and one low-poly clump to
+test against the blades (M0).
+
+| # | Milestone | Depends on | Type |
+|---|---|---|---|
+| M0 | Blender from scripts: budgets, previews, export | | Tooling, learning |
+| M1 | Colour from root to tip, dry blades (G4, first part) | G3 | Look |
+| M2 | Blade shapes drawn in Blender | M0 | Look, learning |
+| M3 | Light through the blades, a sheen (G4, L6) | M1 | Look |
+| M4 | Gusts that travel (G4) | G3 | Look |
+| M5 | The ground between the clumps | M1 | Look, fix |
+| M6 | Flowers and seed heads as small models | M0, M1 | Look, learning |
+| M7 | Far cards made from the near grass | M1, M2 | Look, speed |
+| M8 | Bands: curved blades near, cards beyond (G5) | M7 | Mixed |
+| M9 | Grass that parts where the player walks (S4) | G3 | Look |
+
+**Order:** M0 first (each later model starts as a script). Then M1 and M5,
+the two faults seen most. Then M2, M3, M4 and M6, then M7 and M8. When M8
+holds the budget at reach 48, curved blades become the default style. M9
+whenever.
+
+#### M0. Blender from scripts: budgets, previews, export
+
+Scripts under `tools/blender/`, run headless:
+`Blender -b <file>.blend --python <script>.py`. Blender 5.3 is the Steam
+install,
+`~/Library/Application Support/Steam/steamapps/common/Blender/Blender.app/Contents/MacOS/Blender`.
+That is how `grass_medium_01_1k.blend` was read on 2026-11-22. The scripts:
+- **A budget report per object:** triangles, cards (quads with a cut-out
+  picture), vertices after the loader's joins, size in blocks, texels a
+  block of each picture, and an estimate of overdraw (an orthographic render
+  of the alpha, counting layers).
+- **A preview image:** the model next to a 1×1×1 block, from the bench's
+  eye-level and looking-down angles, so a change can be judged without
+  starting the game.
+- **Export to `.glb` the way `model.cpp` reads it:** Assimp, each card one
+  quad (glTF stores triangles and the loader pairs them back into quads),
+  the card atlas in the second UV set, one Blender unit a block, Y up (the
+  glTF exporter converts Blender's Z up), transforms applied.
+
+A Blender connector can do the same steps live. The user installed one on
+2026-11-22: an add-on that starts an MCP server from inside Blender. Its
+tools reach Claude Code once the server is added to Claude Code's MCP
+configuration (`claude mcp add`, or the settings file), in a session
+started after that. Either way the steps end up as a script in the repo, so
+a model can be rebuilt and reviewed as a diff.
+
+The first model through it is a test: **a low-poly clump against the curved
+blades.** One blade as a strip of 3 or 4 segments, 15 to 30 copies placed
+by Geometry Nodes in the spread and lean of the asset's clumps, applied:
+100 to 250 triangles. It is built by retopology (copying the look with a
+clean mesh), not by decimating the asset's meshes, which breaks thin
+blades into shards. Exported as quads (each strip segment is one), it can
+go through the card bush's path as a bench preset beside "Curved blades".
+The contact sheet's GPU time and a look at the tiles decide whether
+meshes have a place in the lawn or only among it (M6).
+
+**Done when:** one command reports `grass_card_bench`'s budget and exports
+a test model that the game loads in place of `grassCardBench.glb`, with a
+preview image beside it; the low-poly clump has been looked at against the
+curved blades on one contact sheet.
+
+#### M1. Colour from root to tip, dry blades
+
+G4's first part. Each blade runs from a dark root (`grassRootColour`) to a
+light tip along its height (the vertex stage knows `along`). Each clump
+gets its own shift in hue. A share of the blades is dry: a straw colour,
+more of them in the patches `bladePatch` marks dry, as the asset's
+`dry_diff` texture does for its blades.
+
+The yellow and snowy tufts keep their hue but take the same gradient. The
+gradient's colours come from the sprite's mean (`pictureMean`), so biomes
+still differ, and the plain green meets the cards' colour (`cardColour`)
+where they hand over. The sprite's texel stays as a little noise, not the
+whole colour.
+
+**Done when:** the test2 meadow and lawn read as the same family of grass;
+no sprite stripes run along a blade; contact sheet: the grass pass within
+0.1 ms of G3.
+
+#### M2. Blade shapes drawn in Blender
+
+Not meshes: profiles. In Blender, four to eight blade kinds drawn as
+curves: width along the length, how it curls, the shape of the tip, and a
+seed-head stalk. A script (M0) samples each at the segment count and writes
+a small table (a uniform array or a 1D texture). The vertex stage picks a
+kind per blade by hash and by clump. The game's blade stays a strip of 2 to
+5 segments, so the cost is a table read.
+
+**Done when:** the field shows several kinds of blade at eye level; the
+grass pass within 10% of G3.
+
+#### M3. Light through the blades, a sheen
+
+G4's second part, with L6's light through leaves. Looking toward the sun,
+the blades between the eye and the sun glow at the tips, by how thin the
+blade is there. A narrow highlight runs along each blade, from its rounded
+normal (G3), where a real blade's waxy surface catches the sun.
+
+**Done when:** from a bookmark facing the sun the tips glow and the field
+is not flat; looking away from the sun, unchanged.
+
+#### M4. Gusts that travel
+
+G4's third part. Waves of wind roll across the field: a band of stronger
+bend moving downwind, and the bent blades turn their lighter backs to the
+camera, so the wave is seen as a brighter band. The wind's noise
+(`bladeNoise`) is already moving; this makes it read. With the sway
+setting off, still nothing moves (F6).
+
+**Done when:** a gust is seen crossing the field from a fixed bookmark, in
+a short recording (WGPU_SCREENSHOT_FRAME at several frames).
+
+#### M5. The ground between the clumps
+
+The checkerboard is a 4×4 Bayer dither over the top's texels, set to the
+blades' cover (`bladeGroundShaded`). The replacement is a shade that follows
+the clumps: darkest under a clump's middle (`bladeClumpAt` already finds
+it), fading to the ground's own texture between them, in whole texels so it
+stays on the blocks' grid, with no regular pattern. The same for the yellow
+and snowy grounds.
+
+**Done when:** looking down on the test2 meadow and lawn, no regular
+pattern shows; at eye level the gaps between clumps read as shade, not as
+the bright grass top.
+
+#### M6. Flowers and seed heads as small models
+
+Made in Blender (M0), each 10 to 40 triangles: a stem, two or three
+crossed petals or a seed head on a card. Each is pictured at the blocks'
+16 texels a block, with a few colours. They are scattered among the blades
+by the same cells, a few a block at most and mostly in the patches,
+instanced the way the bush was (one draw per model per band, the corners
+from a table). They are the first real models in the meadow, so they come
+with the outline's modeling lessons.
+
+Where to start from: Quaternius's and Kenney's low-poly nature packs
+(CC0) are near these budgets already; Sketchfab, itch.io and OpenGameArt
+have more, under licences to read one by one. Their pictures still go
+through the blocks' 16 texels a block. Poly Haven's and ambientCG's
+photoreal assets are for reference and for baking, not to use as they are.
+The outline's 19j has the sources and how to adapt them.
+
+**Done when:** a meadow with flowers at eye level; the contact sheet: under
+0.3 ms added at reach 32.
+
+#### M7. Far cards made from the near grass
+
+The card bush's atlas is photographic: the asset's clump pictures at about
+470 texels a block (13 to 48 times the blocks' 16, by card), and its green
+is not the blades'.
+New cards come from the game's own grass: render a patch of curved blades
+(M1's colours, M2's shapes) from a few sides, orthographic, with alpha, at
+16 to 32 texels a block, into a card atlas. Either in Blender from the M2
+profiles, or in the game by a bench mode that draws a patch to a texture.
+The far cards (`grassBushFar.glb`) and, if kept, the near bush use it.
+
+**Done when:** walking toward a field, no change in colour or shape is seen
+where the blades take over from the cards.
+
+#### M8. Bands: curved blades near, cards beyond
+
+G5 with M7's cards: curved blades out to 0.38 of the reach, where they
+cost most per pixel, M7's cards beyond, dissolving into each other a texel
+at a time as the bands do now. Then "Grass style" defaults to curved blades.
+
+**Done when:** walking, no band's edge is seen; at reach 48 the grass costs
+less than the card bush alone did (7.0-8.2 ms); one timed check at the
+player's full-screen size, asked for first.
+
+#### M9. Grass that parts where the player walks
+
+S4's trampled grass with curved blades: a small buffer of the player's
+(and creatures') recent footsteps, read by the vertex stage, bends blades
+away from a step and lets them rise again over a few seconds.
+
+**Done when:** walking through a meadow leaves a parted trail that
+recovers.
+
+#### Not taking
+
+- **The asset's meshes in the game.** As shown above: 140 million triangles
+  a frame at reach 48. They are reference and source for pictures, not
+  geometry.
+- **Photographic pictures on near blades.** About 30 times the blocks'
+  texel density, the same clash the card atlas has. The pictures go through
+  the game's 16 texels a block.
+- **Geometry Nodes as the game's grass.** The asset scatters its clumps
+  with Geometry Nodes in Blender. That is an editor tool; in the game the
+  vertex stage plays that part (G3), and Blender only previews it.
+- **Decimating the asset's meshes.** Blender's Decimate turns thin blade
+  strips into shards. Rebuild (retopology), bake or trace instead.
+- **Other block games' resource packs.** Usually copyrighted.
+
 ### Performance: what the grass and LOD work left
 
 Drafted 2026-11-19, after the grass optimisations above (the tufts' sixteen
