@@ -1003,6 +1003,15 @@ fn isGrass(in: VertexOutput) -> bool {
 }
 
 fn sunFacing(in: VertexOutput) -> vec3f {
+    // Roadmap G3: a curved blade by its own (rounded) normal, turned to the
+    // sun's side, as light through the blade lights both of its faces, and
+    // half way to straight up: no line through the camera, as either face
+    // takes the sun, and the blades edge on to it darker than those facing it.
+    if (in.blade.x > 0.0 && grassSwitch(grassSwitchCurved)) {
+        let n = normalize(in.normal);
+        let toSun = n * select(-1.0, 1.0, dot(n, u.sunDirection.xyz) >= 0.0);
+        return normalize(vec3f(0.0, 1.0, 0.0) + toSun);
+    }
     if (isGrass(in)) { return vec3f(0.0, 1.0, 0.0); }
     return in.normal;
 }

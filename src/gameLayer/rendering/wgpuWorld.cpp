@@ -433,6 +433,8 @@ namespace
 		std::vector<glm::ivec4> grassCellsUploaded; // what the buffer holds
 		GrassGroup grassGroupsNow[grassGroups] = {};
 		float grassRadius = 0;          // this frame's reach, 0: no blades
+		float grassDensityNow = 1;      // this frame's grass density and clumps, 0..1 (roadmap G3's counts)
+		float grassClumpsNow = 1;
 		Texture gBufferTextures[GBufferSlots] = {};
 		TextureView gBufferViews[GBufferSlots] = {};
 		TextureView depthSampleView = nullptr;      // the depth, for the depth view
@@ -1495,9 +1497,26 @@ namespace
 	{
 		return w.bushQuads && (w.techniques.bushBands & grassBandBit(g / 2));
 	}
+	// A group's blades a cell and segments a blade: the renderer's, or the
+	// curved blades' by band (roadmap G3, grassCurved*).
+	struct BladeShape
+	{
+		uint32_t blades = 0, segments = 0;
+		uint32_t vertices() const { return (2 * segments + 3) * blades; }
+	};
+	BladeShape bladeShape(int g)
+	{
+		const GrassGroup &group = w.grassGroupsNow[g];
+		if (!w.techniques.curvedBlades) { return {group.bladesPerCell, group.segments}; }
+		const int band = g / 2;
+		const bool tuft = g % 2;
+		const float most = tuft ? grassCurvedTuftBlades[band] : grassCurvedClumpBlades[band] * w.grassClumpsNow;
+		return {(uint32_t)std::ceil(most * w.grassDensityNow),
+			tuft ? grassCurvedTuftSegments[band] : grassCurvedClumpSegments[band]};
+	}
 	bool groupDrawsBlades(int g)
 	{
-		if (!w.grassGroupsNow[g].bladesPerCell) { return false; }
+		if (!bladeShape(g).blades) { return false; }
 		if (w.techniques.bladeBands < 0) { return !groupDrawsBush(g); }
 		return (uint32_t)w.techniques.bladeBands & grassBandBit(g / 2);
 	}
@@ -6137,7 +6156,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const GrassTechniques &t = w.techniques;
 		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
-			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u);
+			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u);
 		uniforms.grassSwitches = glm::vec4((float)bits, 0.f, 0.f, 0.f);
 	}
 	// The weather's fog, and the PSX look on a grid of psxLines
@@ -6157,6 +6176,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	uniforms.heldLight = glm::vec4((float)glm::clamp(lighting.heldLight, 0, 15), 12.f, 5.f, 0.45f);
 	w.frameHeldLight = uniforms.heldLight;
 	w.grassRadius = w.grassCells ? std::max(lighting.grassRadius, 0.f) : 0.f;
+	w.grassDensityNow = glm::clamp(lighting.grassDensity, 0.f, 1.f);
+	w.grassClumpsNow = glm::clamp(lighting.grassClumps, 0.f, 1.f);
 	// Roadmap G0/G1: the card bush, when loaded and drawn in some band.
 	w.bushQuads = w.techniques.bushBands ? w.bushLoadedQuads : 0;
 	// OURCRAFT_GRASS_BUSH_KEEP overrides the Grass detail setting's share,
@@ -6531,7 +6552,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 							bladesBound = true;
 							bushBound = false;
 						}
-						shadowPass.draw((2 * group.segments + 3) * group.bladesPerCell, group.cells, 0, group.firstCell);
+						shadowPass.draw(bladeShape(g).vertices(), group.cells, 0, group.firstCell);
 					}
 				}
 			}
@@ -6633,7 +6654,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						bladesBound = true;
 						bushBound = false;
 					}
-					target.draw((2 * group.segments + 3) * group.bladesPerCell, group.cells, 0, group.firstCell);
+					target.draw(bladeShape(g).vertices(), group.cells, 0, group.firstCell);
 				}
 			}
 		};
@@ -6753,7 +6774,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				if (groupDrawsBlades(g))
 				{
 					counts.instances += group.cells;
-					counts.triangles += (uint64_t)group.cells * group.bladesPerCell * (2 * group.segments - 1);
+					const BladeShape shape = bladeShape(g);
+					counts.triangles += (uint64_t)group.cells * shape.blades * (2 * shape.segments - 1);
 					counts.draws += 1;
 				}
 			}

@@ -178,6 +178,15 @@ namespace wgpuWorld
 	constexpr uint32_t grassTuftSegments[grassBands] = {4, 3, 2, 2};
 	constexpr float grassClumpBlades = 16.f;
 	constexpr uint32_t grassClumpSegments = 3;
+	// Roadmap G3: the curved blades' counts and segments by band, a tuft's
+	// and a bare top's (chunkFaces.wgsl's curvedTuftCount, curvedClumpCount,
+	// curvedTuftSegments and curvedClumpSegments: keep them alike). A band
+	// draws its first count; the shader thins them toward the next band's,
+	// a blade shrinking away at a time, and widens those left.
+	constexpr float grassCurvedTuftBlades[grassBands] = {64.f, 48.f, 32.f, 20.f};
+	constexpr float grassCurvedClumpBlades[grassBands] = {80.f, 48.f, 24.f, 12.f};
+	constexpr uint32_t grassCurvedTuftSegments[grassBands] = {5, 4, 3, 2};
+	constexpr uint32_t grassCurvedClumpSegments[grassBands] = {4, 3, 2, 2};
 	// Copies of the near card clump across a bare grass top. The outer ones
 	// sit on the block's edges, so the next grass block's copy meets them
 	// (chunkFaces.wgsl's clumpTiles: keep them alike). A tuft stays one
@@ -571,6 +580,11 @@ namespace wgpuWorld
 		// the near bush's and far cards' waves). Off stands it still and
 		// skips the sums.
 		bool sway = true;
+		// Roadmap G3: the generated blades as curves (a Bezier each), many to
+		// a block, grouped in clumps that share a lean and a height, fewer and
+		// wider with distance, with a normal rounded across the blade. Only
+		// where the blades are drawn (bladeBands).
+		bool curvedBlades = false;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

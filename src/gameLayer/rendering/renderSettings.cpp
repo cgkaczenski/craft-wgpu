@@ -159,6 +159,12 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.toggleOptions("Grass: ", "FLAT|BLADES", &getShadingSettings().grassBlades, true,
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
 
+	programData.ui.menuRenderer.Text("Grass style: the near grass as cards, or as many curved blades...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass style: ", "CARDS|CURVED BLADES",
+		&getShadingSettings().grassStyle, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Curved blades are in clumps, lit across the blade, and faster.");
+
 	programData.ui.menuRenderer.Text("Grass detail: how much of each tuft is kept farther from you...",
 		Colors_White);
 	programData.ui.menuRenderer.toggleOptions("Grass detail: ", "LOW|MEDIUM|HIGH|ULTRA",
@@ -938,6 +944,7 @@ void saveShadingSettings()
 	SET_INT(grassReach);
 	SET_INT(grassShadows);
 	SET_INT(grassSway);
+	SET_INT(grassStyle);
 	SET_INT(vsync);
 	SET_INT(frameCap);
 	SET_INT(renderScale);
@@ -999,6 +1006,7 @@ void loadShadingSettings()
 		GET_INT(grassReach);
 		GET_INT(grassShadows);
 		GET_INT(grassSway);
+		GET_INT(grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
 		GET_INT(renderScale);
@@ -1747,6 +1755,7 @@ void ShadingSettings::normalize()
 	grassReach = glm::clamp(grassReach, 0, 3);
 	grassShadows = glm::clamp(grassShadows, 0, 1);
 	grassSway = glm::clamp(grassSway, 0, 1);
+	grassStyle = glm::clamp(grassStyle, 0, 1);
 	vsync = glm::clamp(vsync, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);
 	renderScale = glm::clamp(renderScale, 0, 2);

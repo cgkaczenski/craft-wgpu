@@ -65,6 +65,7 @@ const grassSwitchFarCards = 16u;    // the chunks' tall-grass sprites (faceVerte
 const grassSwitchFarRecolour = 32u; // farGrassColour
 const grassSwitchWideCopies = 64u;  // roadmap P5: a bare top's copies fewer and wider far out (bushVertex)
 const grassSwitchSway = 128u;       // roadmap F6: the wind on the grass (bladeVertex; animatedCorner's bush and sprites)
+const grassSwitchCurved = 256u;     // roadmap G3: the blades as curves, in clumps (bladeVertex, sunFacing)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // A tuft's blades at most, and its blade's segments in each band; a clump's
@@ -75,6 +76,65 @@ const bladeTuftCount = 32.0;
 const bladeTuftSegments = array<u32, 4>(4u, 3u, 2u, 2u);
 const bladeClumpSegments = 3u;
 const bladeHidden = vec4f(0.0, 0.0, 2.0, 1.0); // beyond the far plane: clipped
+
+// Roadmap G3, the curved blades: a cell's blades and a blade's segments by
+// band, a tuft's and a bare top's (wgpuWorld's grassCurvedTuftBlades,
+// grassCurvedClumpBlades, grassCurvedTuftSegments and
+// grassCurvedClumpSegments: keep them alike). A band draws its first count.
+const curvedTuftCount = vec4f(64.0, 48.0, 32.0, 20.0);
+const curvedClumpCount = vec4f(80.0, 48.0, 24.0, 12.0);
+const curvedTuftSegments = array<u32, 4>(5u, 4u, 3u, 2u);
+const curvedClumpSegments = array<u32, 4>(4u, 3u, 2u, 2u);
+
+// How many curved blades a cell keeps `away` blocks from the camera: each
+// band's count at its start, falling to the next band's at the next start
+// (wgpuWorld's grassBandStart: 0, 0.38, 0.62, 0.72 of the reach), so a
+// cell loses its blades one at a time as the camera leaves it, never a
+// band's worth at once.
+fn curvedCount(away: f32, tuft: bool) -> f32 {
+    let c = select(curvedClumpCount, curvedTuftCount, tuft);
+    let s = away / max(u.grass.x, 0.001);
+    if (s < 0.38) { return mix(c.x, c.y, s / 0.38); }
+    if (s < 0.62) { return mix(c.y, c.z, (s - 0.38) / 0.24); }
+    if (s < 0.72) { return mix(c.z, c.w, (s - 0.62) / 0.1); }
+    return c.w;
+}
+
+// The clumps the curved blades grow in, as Ghost of Tsushima's do: the
+// ground cut into cells around points of a jittered grid (each blade
+// belongs to the nearest point), a clump's blades sharing its lean, its
+// height and its shade. The points are this far apart, in blocks, so a
+// block holds one or two clumps' worth and they cross the blocks' edges.
+const curvedClumpSpacing = 0.6;
+
+struct BladeClump {
+    centre: vec2f, // in the world, xz
+    r: vec4f,      // its own random numbers, 0..1
+};
+
+fn bladeClumpAt(world: vec2f) -> BladeClump {
+    let g = world / curvedClumpSpacing;
+    let c = vec2i(floor(g));
+    var best = 1e9;
+    var id = c;
+    var centre = vec2f(0.0);
+    for (var dz = -1; dz <= 1; dz++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let k = c + vec2i(dx, dz);
+            let p = vec2f(k) + 0.1 + 0.8 * vec2f(bladeLattice(k), bladeLattice(k + vec2i(7919, 3301)));
+            let d = dot(p - g, p - g);
+            if (d < best) {
+                best = d;
+                id = k;
+                centre = p;
+            }
+        }
+    }
+    var out: BladeClump;
+    out.centre = centre * curvedClumpSpacing;
+    out.r = bladeHash(vec3i(id.x, 40503, id.y), 0u);
+    return out;
+}
 
 fn bladeHash(p: vec3i, i: u32) -> vec4f {
     var h = bitcast<u32>(p.x) * 0x8da6b343u ^ bitcast<u32>(p.y) * 0xcb1ab31fu ^ bitcast<u32>(p.z) * 0xd8163841u
@@ -523,7 +583,10 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     let light = packed & 0xFFu;
     let textureIndex = (packed >> 8u) & 0x7FFu;
     let tuft = ((packed >> 19u) & 1u) != 0u;
-    let segments = select(bladeClumpSegments, bladeTuftSegments[(packed >> 20u) & 3u], tuft);
+    let band = (packed >> 20u) & 3u;
+    let curved = grassSwitch(grassSwitchCurved);
+    var segments = select(bladeClumpSegments, bladeTuftSegments[band], tuft);
+    if (curved) { segments = select(curvedClumpSegments[band], curvedTuftSegments[band], tuft); }
 
     // Which blade of the cell, and which vertex of its strip.
     let perBlade = 2u * segments + 3u;
@@ -549,8 +612,17 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     let jitter = select(spot * mix(1.04, 1.18, r.x),
         spot * (0.7 + 0.25 * r.x), tuft);
     let cellRelative = vec3f(cell.xyz - u.positionInt.xyz) - u.positionFloat.xyz;
-    let base = cellRelative + vec3f(jitter.x, -0.5, jitter.y);
-    let world = vec2f(cell.xz) + jitter;
+    var base = cellRelative + vec3f(jitter.x, -0.5, jitter.y);
+    var world = vec2f(cell.xz) + jitter;
+    // Roadmap G3: its clump, and pulled part of the way to the clump's
+    // middle, so the clumps read as tufts with ground between them.
+    var bladeClump: BladeClump;
+    if (curved) {
+        bladeClump = bladeClumpAt(world);
+        let pull = (bladeClump.centre - world) * mix(0.2, 0.45, r.z);
+        base += vec3f(pull.x, 0.0, pull.y);
+        world += pull;
+    }
 
     let radius = u.grass.x;
     let away = length(base.xz);
@@ -563,7 +635,19 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     // block is, so it changes as one: wholly gone, no blade.
     let cellAway = length(cellRelative.xz);
     let gone = bladeSpriteShare(cellAway);
-    let count = u.grass.z * select(u.grass.w, bladeTuftCount, tuft);
+    var count = u.grass.z * select(u.grass.w, bladeTuftCount, tuft);
+    // The curved blades thin out with distance instead (curvedCount); the
+    // last of them shrinks away rather than going at once, and those left
+    // are wider, so the cover holds. A bare top's share follows the
+    // clumps' setting (u.grass.w is 16 at full).
+    var partial = 1.0;
+    var widen = 1.0;
+    if (curved) {
+        let kept = curvedCount(cellAway, tuft);
+        count = u.grass.z * kept * select(u.grass.w / 16.0, 1.0, tuft);
+        partial = clamp(count - f32(number), 0.0, 1.0);
+        widen = clamp(sqrt(select(curvedClumpCount.x, curvedTuftCount.x, tuft) / max(kept, 1.0)), 1.0, 2.0);
+    }
     if (f32(number) >= count || gone >= 1.0) { return out; }
 
     // One texel of the tall grass's picture, its own: the next of a few
@@ -581,9 +665,16 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     }
     if (!found) { return out; }
 
-    let height = select(mix(0.16, 0.42, r.w) * clumpSize, mix(0.4, 0.85, r.w), tuft) * mix(0.85, 1.0, lush);
+    var height = select(mix(0.16, 0.42, r.w) * clumpSize, mix(0.4, 0.85, r.w), tuft) * mix(0.85, 1.0, lush);
     // Most of a sprite's texel wide (a 16th of a block).
-    let width = select(0.042, 0.055, tuft) * mix(0.8, 1.2, r2.x);
+    var width = select(0.042, 0.055, tuft) * mix(0.8, 1.2, r2.x);
+    if (curved) {
+        // A clump's blades about one height, the clumps taller and shorter
+        // than each other; narrower blades, many more of them.
+        height = select(mix(0.2, 0.45, r.w), mix(0.45, 0.95, r.w), tuft) * mix(0.7, 1.3, bladeClump.r.x)
+            * mix(0.85, 1.0, lush);
+        width = select(0.034, 0.042, tuft) * mix(0.8, 1.2, r2.x) * widen;
+    }
 
     // Its turn: its own, pulled part of the way to facing the camera so
     // fewer are seen edge on.
@@ -620,7 +711,43 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     let relative = base + vec3f(0.0, rise, 0.0) + bend * height * along * along
         + right * side * width * 0.5 * taper;
 
-    out.position = psxSnap(u.viewProjection * vec4f(relative, 1.0));
+    var position = relative;
+    var bladeNormal = vec3f(0.0);
+    if (curved) {
+        // Roadmap G3: a curve from the root to the tip (a quadratic Bezier:
+        // the root, a point above it, the tip). The tip leans the clump's
+        // way, give or take, and with the wind; it keeps the blade's
+        // length, so a blade bent far droops rather than stretching. The
+        // middle point stands over the root, so the blade rises before it
+        // bends, and a long lean arches.
+        let clumpLean = bladeClump.r.z * 6.2831853 + (r2.z - 0.5) * 1.3;
+        let dir = vec3f(cos(clumpLean), 0.0, sin(clumpLean));
+        var toTip = vec3f(0.0, 1.0, 0.0) + dir * mix(0.15, 0.75, r2.w) * mix(0.6, 1.2, bladeClump.r.w);
+        toTip += bend - lean; // the wind, as for the straight blades
+        let size = height * partial;
+        let tip = normalize(toTip) * size;
+        let control = vec3f(tip.x * 0.25, max(tip.y, 0.0) * 0.5 + size * 0.25, tip.z * 0.25);
+        let a = along;
+        let onCurve = 2.0 * a * (1.0 - a) * control + a * a * tip;
+        let tangent = normalize(2.0 * (1.0 - a) * control + 2.0 * a * (tip - control) + vec3f(0.0, 0.0001, 0.0));
+        // Its width across its lean, turned part of the way to face the
+        // camera (less than the straight blades: these have a normal of
+        // their own to light by).
+        var across0 = vec3f(-dir.z, 0.0, dir.x);
+        if (dot(across0, across) < 0.0) { across0 = -across0; }
+        var widthWay = across0;
+        if (!forShadow) { widthWay = normalize(mix(across0, across, 0.3)); }
+        let curvedTaper = 1.0 - pow(along, 1.4);
+        position = base + onCurve + widthWay * side * width * 0.5 * curvedTaper;
+        // The face's normal, toward the camera, and rounded across the
+        // blade: tilted toward each edge, so the light runs across a flat
+        // strip as across a curved one.
+        var n = normalize(cross(widthWay, tangent));
+        if (dot(n, -position) < 0.0) { n = -n; }
+        bladeNormal = normalize(n + widthWay * side * 0.5);
+    }
+
+    out.position = psxSnap(u.viewProjection * vec4f(position, 1.0));
     out.uv = texel;
     out.affineUV = texel;
     out.layer = layer;
@@ -631,18 +758,21 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     // a sprite that is seen). That normal is for the light in the player's
     // hand; the sun takes both as the ground (sunFacing).
     out.ambientMultiplier = vertexColor[6];
-    out.relative = relative;
+    out.relative = position;
     let plane = select(vec3f(0.70710678, 0.0, 0.70710678), vec3f(0.70710678, 0.0, -0.70710678), r.z < 0.5);
     out.normal = plane * select(-1.0, 1.0, dot(plane, base) <= 0.0);
+    if (curved) { out.normal = bladeNormal; }
     out.flags = 0u;
     out.blockPos = cell.xyz;
-    out.inBlock = relative - cellRelative;
+    out.inBlock = position - cellRelative;
     out.light = light;
     out.colors = 0u;
     // Its tint, a little lighter or darker than the next; how much of it
     // has gone to its sprite; and which blade it is, for bladeDissolved (in
     // steps, so the fragment stage reads the same number all over it).
     out.blade = vec4f(1.0 + along, mix(0.93, 1.07, r2.w), gone, (floor(r.y * 1024.0) + 0.5) / 1024.0);
+    // A curved blade's clump a shade of its own, lighter or darker.
+    if (curved) { out.blade.y *= mix(0.88, 1.12, bladeClump.r.y); }
     return out;
 }
 

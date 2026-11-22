@@ -50,6 +50,7 @@ namespace
 		int wideCopies = 1;    // roadmap P5: a bare top's copies four, wider, far out (sixteen at 0)
 		int grassShadows = 1;  // the grass in the sun's shadow maps (bush, blades, the chunks' tufts)
 		int sway = 1;          // roadmap F6: the wind's sums on the grass (0 skips them; the clock is held either way)
+		int curved = 0;        // roadmap G3: the generated blades as curves, in clumps
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -82,6 +83,7 @@ namespace
 			{"farCards", nullptr, &p.farCards}, {"farRecolour", nullptr, &p.farRecolour},
 			{"trimTufts", nullptr, &p.trimTufts}, {"wideCopies", nullptr, &p.wideCopies},
 			{"grassShadows", nullptr, &p.grassShadows}, {"sway", nullptr, &p.sway},
+			{"curved", nullptr, &p.curved},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -193,7 +195,19 @@ namespace
 		Preset sixteen48 = cards48;
 		sixteen48.name = "Cards 48 16 copies";
 		sixteen48.wideCopies = 0;
-		return {cards, blades, none, shells, cards48, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
+		// Roadmap G3: the curved blades in place of the bush, at the game's
+		// reach.
+		Preset curved = blades;
+		curved.name = "Curved blades";
+		curved.curved = 1;
+		curved.reach = 32;
+		Preset blades32 = blades;
+		blades32.name = "Blades 32";
+		blades32.reach = 32;
+		Preset cards32 = cards;
+		cards32.name = "Cards 32";
+		cards32.reach = 32;
+		return {cards, blades, none, shells, cards48, curved, blades32, cards32, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
 			onlyShade, mixed, untrimmed, sixteen, sixteen48};
 	}
 
@@ -966,6 +980,7 @@ void update(Renderer &renderer)
 			t.wideCopies = p.wideCopies != 0;
 			t.grassShadows = p.grassShadows != 0;
 			t.sway = p.sway != 0;
+			t.curvedBlades = p.curved != 0;
 		}
 		else
 		{
@@ -973,6 +988,20 @@ void update(Renderer &renderer)
 			// holds them while it is on.
 			t.grassShadows = getShadingSettings().grassShadows != 0;
 			t.sway = getShadingSettings().grassSway != 0;
+			// Roadmap G3: curved blades in place of the bush, everywhere.
+			// OURCRAFT_GRASS_STYLE=0|1 holds it for test runs.
+			static const int styleFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_STYLE");
+				return env ? std::atoi(env) : -1;
+			}();
+			const int style = styleFromEnvironment >= 0 ? styleFromEnvironment : getShadingSettings().grassStyle;
+			if (style == 1)
+			{
+				t.bushBands = 0;
+				t.bladeBands = 7;
+				t.curvedBlades = true;
+			}
 			renderer.grassRadius = grassReachBlocks();
 		}
 		wgpuWorld::setGrassTechniques(t);
@@ -1137,6 +1166,7 @@ void panel(Renderer &renderer)
 	flag("Bare tops' copies four far out (P5)", b.current.wideCopies);
 	flag("Grass shadows", b.current.grassShadows);
 	flag("Grass sway (F6)", b.current.sway);
+	flag("Curved blades (G3)", b.current.curved);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

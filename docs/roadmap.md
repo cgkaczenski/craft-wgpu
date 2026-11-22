@@ -969,7 +969,7 @@ Each of these becomes a switch or a slider in the grass test bench (G1).
 
 ### Grass test bench: techniques and their costs
 
-Drafted 2026-11-18; G0 (the bench) and G1 (the techniques as switches) are
+Drafted 2026-11-18; G0 (the bench), G1 (the techniques as switches) and G3 (curved blades, 2026-11-22) are
 built. The `debug-grass` world becomes
 a lab, not a level: one flat field, fixed camera bookmarks, noon held, the
 wind under control, and every grass technique a switch in a panel, so that a
@@ -1278,6 +1278,51 @@ stage as `vs_blade` does: try both, it is a cost question.
 
 **Done when:** a field of them at eye height, its time against the card
 bush at the same density of cover.
+
+**Built (2026-11-22),** as a switch on the generated blades
+(`GrassTechniques::curvedBlades`, `grassSwitchCurved` in `grass.wgsl`),
+worked out in the vertex stage as `vs_blade` was, on the same cells and
+draws:
+- Each blade a quadratic Bezier from the root through a point over it to the
+  tip. The tip leans and takes the wind, and keeps the blade's length, so a
+  blade bent far droops and a long lean arches.
+- Clumps: the ground cut around the points of a jittered grid 0.6 blocks
+  apart (`bladeClumpAt`). A blade belongs to the nearest point, is pulled
+  part of the way to it, and shares its clump's lean, height and shade.
+- Many to a block, fewer and wider with distance: per band 64/48/32/20 to a
+  tuft and 80/48/24/12 to a bare top (`grassCurved*` in `wgpuWorld.h`,
+  `curvedCount`). A band draws its first count, and the shader thins toward
+  the next one blade at a time; the last one shrinks rather than popping.
+  Segments go 5/4/3/2 (tufts) and 4/3/2/2 (bare tops).
+- A normal rounded across the blade. The sun lights it by that normal,
+  turned to the sun's side and taken half way to straight up (`sunFacing`).
+  Either face takes the sun, so no line runs through the camera as it did
+  for the sprites, and blades edge on to the sun are darker.
+- The picture stays the sprite's texels (`bladeAlbedo`), so blades keep the
+  blocks' texel density.
+
+In the game it is "Grass style: CARDS|CURVED BLADES" in the Grass menu
+(`grassStyle`, `OURCRAFT_GRASS_STYLE` for test runs): curved blades draw
+in every band in place of the card bush. Cards stay the default. In the
+bench it is the "Curved blades (G3)" switch, with built-in presets "Curved
+blades", "Blades 32" and "Cards 32".
+
+The time, from one contact sheet (test2 meadow and lawn bookmarks, view 50,
+LOD 1, reach 32, 1920×1080 at render scale 75%, so the world was drawn at
+1440×810): the grass pass is 0.5-0.6 ms at eye level, against 3.2-3.3 ms
+for the card bush and 0.4 for the straight blades. Its shadow cascade is
+0.7-0.8 ms. Faster than the cards by a wide margin: the bush is
+vertex-bound on its many cards, and curved blades are about 195k triangles
+against the bush's 1.1M. This was a look run, not a measured comparison.
+The baseline before it (the cards at the player's view distance 50 and LOD
+5): grass pass 3.5-3.8 ms at reach 32 and 7.0-8.2 at reach 48, frame
+10.6-11.4 and 14.4-16.4 ms.
+
+Seen in the contact sheet: on the test2 lawn (a yellow-grass biome) the
+blades take the sprite's straw colour, while the cards there are
+recoloured to the bush's green (`farGrassColour` is for the cards only).
+Looking down, the dithered ground shade shows between the clumps. Both are
+for G4 (colour) or a later pass.
 
 #### G4. Colour from root to tip, gusts, light through
 
