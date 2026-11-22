@@ -142,6 +142,18 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.toggleOptions("Screen effects: ", "OFF|ON", &getShadingSettings().screenEffects, true,
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
 
+	programData.ui.menuRenderer.Text("The PlayStation look: wobbling vertices, warping textures, 15-bit color...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("PSX look: ", "OFF|IN SNOW|ALWAYS", &getShadingSettings().psxLook, true,
+		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
+
+	programData.ui.menuRenderer.EndMenu();
+#pragma endregion
+
+#pragma region grass
+	// The grass's settings together (roadmap F3, F4): the look, how much of it
+	// is kept far out, how far it is tall, and its shadows.
+	programData.ui.menuRenderer.BeginMenu("Grass", Colors_Gray, programData.ui.buttonTexture);
 	programData.ui.menuRenderer.Text("Grass: real blades near you, swaying in the wind, or the flat look...",
 		Colors_White);
 	programData.ui.menuRenderer.toggleOptions("Grass: ", "FLAT|BLADES", &getShadingSettings().grassBlades, true,
@@ -152,10 +164,19 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.toggleOptions("Grass detail: ", "LOW|MEDIUM|HIGH|ULTRA",
 		&getShadingSettings().grassDetail, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
 
-	programData.ui.menuRenderer.Text("The PlayStation look: wobbling vertices, warping textures, 15-bit color...",
+	programData.ui.menuRenderer.Text("Grass reach: how far from you the grass is tall, in blocks...",
 		Colors_White);
-	programData.ui.menuRenderer.toggleOptions("PSX look: ", "OFF|IN SNOW|ALWAYS", &getShadingSettings().psxLook, true,
-		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
+	programData.ui.menuRenderer.toggleOptions("Grass reach: ", "24|32|40|48",
+		&getShadingSettings().grassReach, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Past it the grass is the far, flat look. A shorter reach is faster.");
+
+	if (getShadingSettings().shadows)
+	{
+		programData.ui.menuRenderer.Text("Grass shadows: the grass shading the ground and itself...", Colors_White);
+		programData.ui.menuRenderer.toggleOptions("Grass shadows: ", "OFF|ON",
+			&getShadingSettings().grassShadows, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+			"Off is faster. Only with shadows on.");
+	}
 
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
@@ -804,6 +825,12 @@ int lodStrengthInEffect()
 	return shadingSettings.lodStrength;
 }
 
+float grassReachBlocks()
+{
+	static const float reaches[4] = {24.f, 32.f, 40.f, 48.f};
+	return reaches[glm::clamp(shadingSettings.grassReach, 0, 3)];
+}
+
 int grassDetailInEffect()
 {
 	if (settingOverrides().grassDetail >= 0) { return glm::clamp(settingOverrides().grassDetail, 0, 3); }
@@ -879,6 +906,8 @@ void saveShadingSettings()
 	SET_INT(debugMenus);
 	SET_INT(grassBlades);
 	SET_INT(grassDetail);
+	SET_INT(grassReach);
+	SET_INT(grassShadows);
 	SET_VEC3(toneMapLift);
 	SET_VEC3(toneMapGain);
 
@@ -934,6 +963,8 @@ void loadShadingSettings()
 		GET_INT(debugMenus);
 		GET_INT(grassBlades);
 		GET_INT(grassDetail);
+		GET_INT(grassReach);
+		GET_INT(grassShadows);
 
 
 		void *rawData = 0;
@@ -1676,6 +1707,8 @@ void ShadingSettings::normalize()
 	debugMenus = glm::clamp(debugMenus, 0, 1);
 	grassBlades = glm::clamp(grassBlades, 0, 1);
 	grassDetail = glm::clamp(grassDetail, 0, 3);
+	grassReach = glm::clamp(grassReach, 0, 3);
+	grassShadows = glm::clamp(grassShadows, 0, 1);
 	glm::vec3 toneMapLift = glm::clamp(toneMapLift ,glm::vec3(0.f), glm::vec3(1));
 	glm::vec3 toneMapGain = glm::clamp(toneMapGain, glm::vec3(0.f), glm::vec3(1));
 

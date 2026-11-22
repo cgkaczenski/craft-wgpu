@@ -964,6 +964,13 @@ void update(Renderer &renderer)
 			t.wideCopies = p.wideCopies != 0;
 			t.grassShadows = p.grassShadows != 0;
 		}
+		else
+		{
+			// The player's settings (roadmap F3, F4); the bench's preset
+			// holds them while it is on.
+			t.grassShadows = getShadingSettings().grassShadows != 0;
+			renderer.grassRadius = grassReachBlocks();
+		}
 		wgpuWorld::setGrassTechniques(t);
 	}
 	wgpuWorld::setGrassFragmentCounting(b.on && b.countFragments);

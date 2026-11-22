@@ -103,6 +103,14 @@ struct ShadingSettings
 	// medium, 2 high, 3 ultra (wgpuWorld's grassDetailKeepFar: the share of
 	// its cards kept in the far band).
 	int grassDetail = 1;
+	// Roadmap F3: how far from the camera the grass is drawn as the bush
+	// and blades (Renderer::grassRadius): 0 24 blocks, 1 32, 2 40, 3 48.
+	// The far cards' end and the bush's hand-off are shares of it. 32 holds
+	// 75 fps at view 50 at 1920x1080 and looks like 48 from the ground.
+	int grassReach = 1;
+	// Roadmap F4: the grass in the sun's shadow maps (wgpuWorld's
+	// GrassTechniques::grassShadows): 0 off, 1 on. Only with shadows on.
+	int grassShadows = 1;
 
 	glm::vec3 toneMapLift = glm::vec3(0.5);
 	glm::vec3 toneMapGain = glm::vec3(0.5);
@@ -138,6 +146,8 @@ SettingOverrides &settingOverrides();
 int viewDistanceInEffect();
 int lodStrengthInEffect();
 int grassDetailInEffect();
+// Roadmap F3: the player's grass reach, in blocks (24, 32, 40 or 48).
+float grassReachBlocks();
 
 bool checkIfShadingSettingsChangedForShaderReloads();
 

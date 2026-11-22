@@ -1920,7 +1920,8 @@ start; with a render scale of 75% or 50% there is room to spare.
 **Order:** F0, then F1 (the largest win, and F5 is tried in it), F3 and F4
 (small, and the switches exist), F2, F5, F6. F0 and F1 are built: reach 24
 at view 50 now holds 75 at full screen, and reach 48 shows about 56 fps
-where it showed 50.
+where it showed 50. F3 and F4 are built: Grass reach (default 32, which
+holds 75 standing) and Grass shadows are settings.
 
 #### F0. Frame times, not only their mean
 
@@ -2040,6 +2041,37 @@ hand-off are shares of the reach (P6), so look at Low with each.
 **Done when:** each value's time and look are here, and the default is
 chosen by them.
 
+**Built (2026-11-21).** A setting of its own, "Grass reach: 24|32|40|48",
+in a Grass menu of its own on the Rendering page, with Grass, Grass detail
+and Grass shadows, which were in Screen effects before, where nobody would
+look for them (`ShadingSettings::grassReach`, saved; `grassReachBlocks`).
+The grass bench sets `Renderer::grassRadius` from it every frame while the
+bench is off; on, its preset's reach holds as before. The client window's
+debug slider only shows the reach now. **The default is 32.** A players'
+settings file from before has no `grassReach`, so it takes 32 too.
+
+**Time** (test5's spawn east, view 50, LOD 5, medium, grass shadows on,
+1920×1080 borderless, vsync; 1500 frames after 3600; F0's line):
+
+| reach | mean | 50% | 90% | 99% | two refreshes |
+|---|---|---|---|---|---|
+| 24 | 13.34 | 13.33 | 13.60 | 14.36 | 0% |
+| 32 | 13.34 | 13.33 | 13.65 | 15.47 | 0% |
+| 40 | 15.67 | 13.38 | 26.69 | 27.27 | 17.5% |
+| 48 | 17.98 | 13.47 | 26.76 | 27.45 | 34.7% |
+
+Without vsync (the table above, from exclusive full screen) 32 is 13.3 ms
+and 24 is 11.5, so 32 holds 75 standing with no room; walking or loading
+may drop frames there, and 24 is the setting with room. On `test2`'s lawn
+(the bench's "Lawn horizon", after only 300 frames of loading, so a
+rough read) 24 and 32 lost 0.03% and 0.1% of frames, 40 13%, 48 28%.
+
+**Look** (`test2`'s lawn, "Lawn horizon", 1920×1080): 32, 40 and 48 are
+hard to tell apart from the ground. At 24 the tall grass ends low enough
+that the pale ground beyond the lawn shows through as a ragged band at the
+horizon, more at Low; at 32 a hint of it, at 40 none. At test5's spawn a
+bank ten blocks off hides the far meadow and all four look the same.
+
 #### F4. Grass shadows as a setting
 
 The bench's `grassShadows` switch (`GrassTechniques::grassShadows`):
@@ -2049,6 +2081,31 @@ leaves out the chunks' tufts (the faces P2 trims). It saves 0.6 to
 
 **Done when:** it is in the menu and saved, and the ground under grass is
 looked at with it off (no shadow from the grass at all).
+
+**Built (2026-11-21).** "Grass shadows: OFF|ON" in the Grass menu (F3),
+shown while Shadows is on (`ShadingSettings::grassShadows`, saved, on by
+default); the bench passes it to `GrassTechniques::grassShadows` while it
+is off, its preset's switch while it is on.
+
+**Time** (as F3's table, reach by reach, vsync):
+
+| reach | mean | 99% | two refreshes | without vsync (above), on → off |
+|---|---|---|---|---|
+| 24 | 13.34 | 14.33 | 0% | 11.5 → 10.9 |
+| 32 | 13.35 | 14.36 | 0.07% | 13.3 → 12.4 |
+| 40 | 14.70 | 27.02 | 10.2% (17.5% on) | 15.4 → 14.3 |
+| 48 | 16.74 | 27.26 | 25.5% (34.7% on) | 17.9 → 16.5 |
+
+The cascades' faces fall from 42k/231k/1.85M to 32k/177k/1.73M. At 24
+and 32 it changes nothing a player sees at 75 Hz from a standing start; it
+is room for walking at 32, and a few frames more at 40 and 48.
+
+**Look:** looking down into the lawn ("Lawn looking down", reach 48), off
+leaves the dirt between the tufts evenly lit, with none of the blades'
+dark streaks across it, and the bush lit the same all through, which reads
+flatter. Nothing from the grass darkens the ground at all. At eye level
+(test5's spawn) the far bank's grass loses its darker underside and reads
+paler.
 
 #### F5. Alternatives to vsync
 

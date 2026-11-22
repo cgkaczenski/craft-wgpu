@@ -2550,7 +2550,10 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				{
 					ImGui::SliderFloat("Particle density", &programData.renderer.precipitationDensity, 0, 1);
 				}
-				ImGui::SliderFloat("Grass blade reach", &programData.renderer.grassRadius, 4, 48);
+				// Roadmap F3: the reach is the Grass reach setting (or the
+				// bench's Reach while the bench is on).
+				ImGui::Text("Grass reach %.0f (the setting; the bench's while it is on)",
+					programData.renderer.grassRadius);
 				ImGui::SliderFloat("Grass blade density", &programData.renderer.grassDensity, 0, 1);
 				ImGui::SliderFloat("Short grass clumps", &programData.renderer.grassClumps, 0, 1);
 				// Roadmap G0: GPU times, presets, bookmarks, contact sheet.
@@ -3276,10 +3279,10 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				auto &g = getShadingSettings();
 				info << format("Settings: view distance %d  shadows %d  tonemapper %d  PBR %d  lights %d (max %d)"
 					"  bloom %d  SSR %d  FXAA %d  water %d  LOD %d  CRT %d (%d)  screen effects %d  PSX look %d"
-					"  grass %d (detail %d, reach %.0f)\n",
+					"  grass %d (detail %d, reach %.0f, shadows %d)\n",
 					viewDistanceInEffect(), g.shadows, g.tonemapper, g.PBR, g.useLights, g.maxLights, g.bloom, g.SSR,
 					(int)g.FXAA, g.waterType, lodStrengthInEffect(), g.crt, g.crtIntensity, g.screenEffects, g.psxLook,
-					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius);
+					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius, g.grassShadows);
 				info.close();
 
 				wgpuWindow::requestScreenshot((folder / "frame.png").string());
