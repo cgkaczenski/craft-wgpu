@@ -719,7 +719,7 @@ namespace
 			Preset names;
 			for (const Field &f : fields(names)) { tsv << "\t" << f.key; }
 		}
-		tsv << "\twidth\theight\tvisible chunks\topaque faces\thalf-detail faces\ttuft faces trimmed"
+		tsv << "\twidth\theight\tworld width\tworld height\tvisible chunks\topaque faces\thalf-detail faces\ttuft faces trimmed"
 			"\tshadow 0 faces\tshadow 1 faces\tshadow 2 faces\tscene moved";
 		tsv << "\ttuft cells\tbare cells\tinstances\ttriangles\tfragments\tfragments on top";
 		for (const char *n : names) { tsv << "\t" << n << " ms\t" << n << " spread\t" << n << " readings"; }
@@ -734,7 +734,8 @@ namespace
 				tsv << "\t";
 				if (f.f) { tsv << *f.f; } else { tsv << *f.i; }
 			}
-			tsv << "\t" << tile.width << "\t" << tile.height << "\t" << tile.scene.visibleChunks << "\t"
+			tsv << "\t" << tile.width << "\t" << tile.height << "\t" << tile.scene.worldWidth << "\t"
+				<< tile.scene.worldHeight << "\t" << tile.scene.visibleChunks << "\t"
 				<< tile.scene.opaqueFaces << "\t" << tile.scene.halfDetailFaces << "\t" << tile.scene.tuftFacesTrimmed
 				<< "\t" << tile.scene.shadowFaces[0] << "\t" << tile.scene.shadowFaces[1] << "\t" << tile.scene.shadowFaces[2]
 				<< "\t" << (tile.sceneMoved ? 1 : 0);

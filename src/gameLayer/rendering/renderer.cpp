@@ -2548,6 +2548,16 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		const int psxLook = environmentPsx >= 0 ? environmentPsx : getShadingSettings().psxLook;
 		lighting.psx = psxLook == 2 || (psxLook == 1 && weather.snow >= 0.5f);
 	}
+	// Roadmap F2: the render scale. OURCRAFT_RENDER_SCALE=<share> overrides
+	// the setting, for test runs.
+	{
+		static const float environmentScale = []()
+		{
+			const char *env = std::getenv("OURCRAFT_RENDER_SCALE");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
+		lighting.renderScale = environmentScale > 0.f ? environmentScale : renderScaleShare();
+	}
 	// How far indoors the camera is, from the sky light where it stands:
 	// 15 is under the open sky (it comes down undimmed through air, leaves
 	// and glass), and it drops a level a block sideways from there, so in
@@ -2563,6 +2573,14 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		const float step = std::min(deltaTime * 2.5f, 1.f);
 		indoors += (target - indoors) * step;
 		lighting.indoors = indoors;
+		// OURCRAFT_INDOORS=<0..1> holds it, for test runs that need the
+		// indoor look (the PSX look's finer grid) without a room to stand in.
+		static const float environmentIndoors = []()
+		{
+			const char *env = std::getenv("OURCRAFT_INDOORS");
+			return env ? std::clamp((float)std::atof(env), 0.f, 1.f) : -1.f;
+		}();
+		if (environmentIndoors >= 0.f) { lighting.indoors = environmentIndoors; }
 	}
 	// The rain on the ground: it gets wetter while rain (not snow, and not
 	// in the desert) falls where the camera is, and dries after. The first

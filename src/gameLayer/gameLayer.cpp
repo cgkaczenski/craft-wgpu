@@ -516,9 +516,17 @@ bool gameLogic(float deltaTime)
 	{
 		const ShadingSettings &s = getShadingSettings();
 		platform::setVsync(s.vsync != 0);
+		// OURCRAFT_VSYNC holds the surface's mode for test runs; the cap
+		// follows that, not the setting, so a forced vsync is not also capped.
+		static const int vsyncFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_VSYNC");
+			return env ? (std::atoi(env) != 0) : -1;
+		}();
+		const bool vsync = vsyncFromEnvironment >= 0 ? vsyncFromEnvironment != 0 : s.vsync != 0;
 		float cap = 0;
-		if (!s.vsync && s.frameCap == 1) { cap = (float)platform::getRefreshRate(); }
-		if (!s.vsync && s.frameCap == 2) { cap = 60; }
+		if (!vsync && s.frameCap == 1) { cap = (float)platform::getRefreshRate(); }
+		if (!vsync && s.frameCap == 2) { cap = 60; }
 		platform::setFrameCap(cap);
 	}
 

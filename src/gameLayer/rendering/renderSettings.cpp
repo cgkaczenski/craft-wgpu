@@ -293,6 +293,12 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.ToggleButton("FXAA", Colors_White, &getShadingSettings().FXAA, programData.ui.buttonTexture,
 		Colors_Gray);
 
+	// Roadmap F2.
+	programData.ui.menuRenderer.toggleOptions("Render scale: ", "100%|75%|50%", &getShadingSettings().renderScale,
+		true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"The world drawn at this share of the screen's size, then stretched onto it.\n"
+		"Lower is faster and softer; the HUD and menus stay sharp.");
+
 	// Roadmap F5.
 	programData.ui.menuRenderer.toggleOptions("Vsync: ", "OFF|ON", &getShadingSettings().vsync, true,
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
@@ -837,6 +843,12 @@ int lodStrengthInEffect()
 	return shadingSettings.lodStrength;
 }
 
+float renderScaleShare()
+{
+	static const float shares[3] = {1.f, 0.75f, 0.5f};
+	return shares[glm::clamp(shadingSettings.renderScale, 0, 2)];
+}
+
 float grassReachBlocks()
 {
 	static const float reaches[4] = {24.f, 32.f, 40.f, 48.f};
@@ -922,6 +934,7 @@ void saveShadingSettings()
 	SET_INT(grassShadows);
 	SET_INT(vsync);
 	SET_INT(frameCap);
+	SET_INT(renderScale);
 	SET_VEC3(toneMapLift);
 	SET_VEC3(toneMapGain);
 
@@ -981,6 +994,7 @@ void loadShadingSettings()
 		GET_INT(grassShadows);
 		GET_INT(vsync);
 		GET_INT(frameCap);
+		GET_INT(renderScale);
 
 
 		void *rawData = 0;
@@ -1727,6 +1741,7 @@ void ShadingSettings::normalize()
 	grassShadows = glm::clamp(grassShadows, 0, 1);
 	vsync = glm::clamp(vsync, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);
+	renderScale = glm::clamp(renderScale, 0, 2);
 	glm::vec3 toneMapLift = glm::clamp(toneMapLift ,glm::vec3(0.f), glm::vec3(1));
 	glm::vec3 toneMapGain = glm::clamp(toneMapGain, glm::vec3(0.f), glm::vec3(1));
 

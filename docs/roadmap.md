@@ -1922,7 +1922,9 @@ start; with a render scale of 75% or 50% there is room to spare.
 at view 50 now holds 75 at full screen, and reach 48 shows about 56 fps
 where it showed 50. F3 and F4 are built: Grass reach (default 32, which
 holds 75 standing) and Grass shadows are settings. F5 is built: Vsync
-on/off and a frame cap when off, vsync on by default.
+on/off and a frame cap when off, vsync on by default. F2 is built: Render
+scale 100/75/50%; at reach 32, 75% gives 10.9 ms (12.8 at 100%), and no
+scale brings reach 48 under 13.3.
 
 #### F0. Frame times, not only their mean
 
@@ -2029,6 +2031,63 @@ and 50% still gives 2.25. Indoors the grid goes to three times as fine
 
 **Done when:** the frame times at each scale are here, at the player's
 settings and size, with the picture outdoors and indoors at each.
+
+**Built (2026-11-22).** "Render scale: 100%|75%|50%" on the Rendering
+page, after FXAA (`ShadingSettings::renderScale`, saved; `renderScaleShare`;
+default 100%). `render` sizes the world's targets at that share of
+`wgpuSurfaceSize` and keeps the projection's aspect the surface's; the
+tone map and FXAA draw onto the whole surface by uv, as before, and the
+HUD and menus stay at full size. Nothing else needed changing: the world
+passes read the world's own textures, the screen effects' radii scale by
+the source's height (`size.y / 1080`), the vignette and the PSX grid are
+in uv, and the frame capture takes the surface (1920×1080 at any scale).
+The grass bench's TSV has the world's width and height, and the timing
+line says the size the world was drawn at.
+
+Two passes draw straight onto the surface and test the world's depth: the
+crack on a block being broken and the block outline. Below 100% that
+depth is smaller than the surface, which WebGPU refuses (the first runs
+panicked), so they now test a surface-size copy of it, made by a small
+pass (`depthUpscale.wgsl`, nearest texel) at most once a frame and only
+when one of them draws. At 100% they use the world's depth as before.
+
+`OURCRAFT_RENDER_SCALE=<share>` holds the scale for test runs and
+`OURCRAFT_INDOORS=<0..1>` holds the indoors blend (for the PSX grid's
+indoor step). Found on the way: `OURCRAFT_VSYNC=1` forced vsync on but
+the saved frame cap still applied on top of it; the cap now follows the
+forced mode.
+
+**Time** (test5's spawn east, view 50, LOD 5, medium, grass shadows on,
+1920×1080 borderless; 1500 frames after 3600, no frame cap; F0's line):
+
+| reach, scale (world size) | no vsync mean | 50% | 99% | vsync mean | two refreshes |
+|---|---|---|---|---|---|
+| 32, 100% (1920×1080) | 12.81 | 12.69 | 14.91 | 13.34 | 0% |
+| 32, 75% (1440×810) | 10.91 | 10.85 | 12.80 | 13.34 | 0% |
+| 32, 50% (960×540) | 10.01 | 9.94 | 11.87 | 13.34 | 0% |
+| 48, 100% (1920×1080) | 17.47 | 17.37 | 19.30 | 17.62 | 32% |
+| 48, 75% (1440×810) | 15.61 | 15.55 | 17.54 | 15.84 | 18.7% |
+| 48, 50% (960×540) | 14.45 | 14.43 | 16.18 | 14.88 | 11.5% |
+
+At reach 32, 75% takes the frame from 12.8 to 10.9 ms: the 12 ms aim with
+room for walking and loading, and the 99th percentile under 13.3. 50% adds
+only 0.9 more. At reach 48 the scale saves 1.9 and 3.0 ms but no scale
+gets under 13.3: what is left there is the grass's geometry, not its
+pixels, so reach and grass shadows (F3, F4) are the levers for it.
+
+**Look** (the same spot, screenshots at 1920×1080):
+- PSX look outdoors (240-line grid): 75% and 50% hard to tell from 100%;
+  the cells are larger than a scaled pixel at either.
+- PSX look indoors (`OURCRAFT_INDOORS=1`, 720-line grid): 75% close to
+  100%; 50% visibly blockier, its 540 lines coarser than the grid.
+- Plain (no PSX look): 75% a little softer; 50% soft, the thin blades and
+  the far grass lose detail.
+- Bloom has one level fewer at 50% (one fewer halving fits in 540 lines),
+  so its widest glow is smaller; not visible in these pictures.
+- The block outline draws in place at 75% and 50%.
+
+The default stays 100%: at reach 32 it already holds 75 with vsync. 75% is
+the one to offer for a heavier set-up or a slower machine.
 
 #### F3. Grass reach as a setting
 

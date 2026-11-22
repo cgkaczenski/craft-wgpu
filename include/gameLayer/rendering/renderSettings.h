@@ -116,6 +116,10 @@ struct ShadingSettings
 	// refresh rate, 2 60.
 	int vsync = 1;
 	int frameCap = 0;
+	// Roadmap F2: the world drawn at 0 100%, 1 75% or 2 50% of the
+	// screen's size (renderScaleShare), stretched onto it; the HUD and
+	// menus stay at full size.
+	int renderScale = 0;
 
 	glm::vec3 toneMapLift = glm::vec3(0.5);
 	glm::vec3 toneMapGain = glm::vec3(0.5);
@@ -153,6 +157,8 @@ int lodStrengthInEffect();
 int grassDetailInEffect();
 // Roadmap F3: the player's grass reach, in blocks (24, 32, 40 or 48).
 float grassReachBlocks();
+// Roadmap F2: the player's render scale as a share (1, 0.75 or 0.5).
+float renderScaleShare();
 
 bool checkIfShadingSettingsChangedForShaderReloads();
 

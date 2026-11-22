@@ -792,6 +792,23 @@ namespace
 		int depthWidth = 0;
 		int depthHeight = 0;
 
+		// Roadmap F2: with the render scale under 100% the world's depth is
+		// smaller than the surface, so the passes that draw on the surface
+		// with depth testing (the crack, the outline) get a surface-size copy,
+		// filled at most once a frame. Made on first use; the pipeline is not
+		// one of the reloadable ones.
+		Texture surfaceDepthTexture = nullptr;
+		TextureView surfaceDepthView = nullptr;
+		int surfaceDepthWidth = 0;
+		int surfaceDepthHeight = 0;
+		bool surfaceDepthFilled = false;
+		bool surfaceDepthFailed = false;
+		BindGroupLayout depthUpscaleBindGroupLayout = nullptr;
+		PipelineLayout depthUpscalePipelineLayout = nullptr;
+		RenderPipeline depthUpscalePipeline = nullptr;
+		BindGroup depthUpscaleBindGroup = nullptr;
+		TextureView depthUpscaleSource = nullptr; // the view the bind group was made for
+
 		bool firstRenderReported = false;
 
 		// Indirect draws: this frame's argument records, and the buffer they
@@ -6026,6 +6043,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	const glm::vec3 &waterColor, bool waterPeel, bool depthPrepass, const Lighting &lighting)
 {
 	if (!initialize()) { return; }
+	w.surfaceDepthFilled = false;
 
 	// Milestones 16 and 18: readings copied out in earlier frames.
 	serviceReadbacks();
@@ -6057,16 +6075,23 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	if (!updateResources()) { return; }
 	const bool drawShadows = shadows != 0 && w.shadowViews[0];
 
-	int width = 0, height = 0;
-	wgpuSurfaceSize(width, height);
-	if (width <= 0 || height <= 0) { return; }
+	int surfaceWidth = 0, surfaceHeight = 0;
+	wgpuSurfaceSize(surfaceWidth, surfaceHeight);
+	if (surfaceWidth <= 0 || surfaceHeight <= 0) { return; }
+	// Roadmap F2: the world's targets at the render scale's share of the
+	// surface. Everything below (the passes, the peel's copies, the
+	// precipitation's pixels) works in the targets' size; the composite
+	// samples them by uv onto the whole surface.
+	const float renderScale = std::clamp(lighting.renderScale, 0.25f, 1.f);
+	const int width = std::max(1, (int)std::lround(surfaceWidth * renderScale));
+	const int height = std::max(1, (int)std::lround(surfaceHeight * renderScale));
 	if (!ensureTargets(width, height)) { return; }
 
 	// The camera's own fov and planes, the surface's aspect (the ratio the
 	// game puts in camera.aspectRatio), but the 0..1 depth range.
 	// Camera::getProjectionMatrix stays -1..1: the OpenGL path and the CPU
 	// frustum culling both use it.
-	const float aspect = (float)width / (float)height;
+	const float aspect = (float)surfaceWidth / (float)surfaceHeight;
 	const glm::mat4 projection = glm::perspectiveRH_ZO(camera.fovRadians, aspect,
 		camera.closePlane, camera.farPlane);
 
@@ -7428,6 +7453,8 @@ SceneCounts sceneCounts()
 	c.tuftFacesTrimmed = w.lastTuftFacesTrimmed;
 	static_assert(shadowCascades == 3, "SceneCounts::shadowFaces");
 	for (int i = 0; i < shadowCascades; i++) { c.shadowFaces[i] = w.lastShadowFaces[i]; }
+	c.worldWidth = w.depthWidth;
+	c.worldHeight = w.depthHeight;
 	return c;
 }
 
@@ -7492,6 +7519,143 @@ int gBufferViewCountTotal()
 	return gBufferViewCount;
 }
 
+namespace
+{
+	void releaseSurfaceDepth()
+	{
+		if (w.depthUpscaleBindGroup) { w.depthUpscaleBindGroup.release(); w.depthUpscaleBindGroup = nullptr; }
+		w.depthUpscaleSource = nullptr;
+		if (w.surfaceDepthView) { w.surfaceDepthView.release(); w.surfaceDepthView = nullptr; }
+		if (w.surfaceDepthTexture)
+		{
+			w.surfaceDepthTexture.destroy(); w.surfaceDepthTexture.release(); w.surfaceDepthTexture = nullptr;
+		}
+		w.surfaceDepthWidth = w.surfaceDepthHeight = 0;
+	}
+
+	void releaseDepthUpscale()
+	{
+		releaseSurfaceDepth();
+		if (w.depthUpscalePipeline) { w.depthUpscalePipeline.release(); w.depthUpscalePipeline = nullptr; }
+		if (w.depthUpscalePipelineLayout) { w.depthUpscalePipelineLayout.release(); w.depthUpscalePipelineLayout = nullptr; }
+		if (w.depthUpscaleBindGroupLayout) { w.depthUpscaleBindGroupLayout.release(); w.depthUpscaleBindGroupLayout = nullptr; }
+	}
+
+	bool createDepthUpscalePipeline()
+	{
+		if (w.depthUpscalePipeline) { return true; }
+		ShaderModule module = wgpuCreateShaderModuleFromFile(RESOURCES_PATH "shaders/webgpu/depthUpscale.wgsl");
+		if (!module) { return false; }
+		ErrorScope scope("world depth upscale");
+
+		const BindGroupLayoutEntry entries[1] = { textureEntry(0, TextureSampleType::Depth) };
+		w.depthUpscaleBindGroupLayout = makeLayout("world depth upscale bind group layout", entries, 1);
+		w.depthUpscalePipelineLayout = createPipelineLayout("world depth upscale pipeline layout",
+			&w.depthUpscaleBindGroupLayout, 1);
+
+		DepthStencilState depth = Default;
+		depth.format = depthFormat;
+		depth.depthWriteEnabled = OptionalBool::True;
+		depth.depthCompare = CompareFunction::Always;
+		depth.stencilReadMask = 0;
+		depth.stencilWriteMask = 0;
+		FragmentState fragment = Default;
+		fragment.module = module;
+		fragment.entryPoint = StringView("fs_upscale");
+		fragment.targetCount = 0;
+		fragment.targets = nullptr;
+		RenderPipelineDescriptor desc = Default;
+		desc.label = StringView("world depth upscale");
+		desc.layout = w.depthUpscalePipelineLayout;
+		desc.vertex.module = module;
+		desc.vertex.entryPoint = StringView("vs_fullscreen");
+		desc.primitive.topology = PrimitiveTopology::TriangleList;
+		desc.primitive.cullMode = CullMode::None;
+		desc.depthStencil = &depth;
+		desc.fragment = &fragment;
+		desc.multisample.count = 1;
+		desc.multisample.mask = 0xFFFFFFFFu;
+		w.depthUpscalePipeline = wgpuDevice().createRenderPipeline(desc);
+
+		const bool invalid = scope.failed();
+		module.release();
+		return w.depthUpscalePipeline && !invalid;
+	}
+
+	// The depth the crack and outline passes test against: the world's own
+	// when it is the surface's size, else a surface-size copy of it.
+	TextureView surfaceDepthForOverlays()
+	{
+		int surfaceWidth = 0, surfaceHeight = 0;
+		wgpuSurfaceSize(surfaceWidth, surfaceHeight);
+		if (surfaceWidth == w.depthWidth && surfaceHeight == w.depthHeight) { return w.depthView; }
+		if (surfaceWidth <= 0 || surfaceHeight <= 0 || w.surfaceDepthFailed) { return nullptr; }
+
+		if (!createDepthUpscalePipeline())
+		{
+			std::cerr << "WebGPU world: could not make the depth upscale; no crack or outline below 100% scale\n";
+			w.surfaceDepthFailed = true;
+			return nullptr;
+		}
+		if (!w.surfaceDepthTexture || w.surfaceDepthWidth != surfaceWidth || w.surfaceDepthHeight != surfaceHeight)
+		{
+			releaseSurfaceDepth();
+			w.surfaceDepthTexture = createTarget("world surface depth", depthFormat, TextureUsage::RenderAttachment,
+				surfaceWidth, surfaceHeight);
+			if (!w.surfaceDepthTexture) { return nullptr; }
+			w.surfaceDepthView = createTargetView(w.surfaceDepthTexture, "world surface depth view", depthFormat,
+				TextureAspect::DepthOnly, TextureUsage::RenderAttachment);
+			if (!w.surfaceDepthView) { return nullptr; }
+			w.surfaceDepthWidth = surfaceWidth;
+			w.surfaceDepthHeight = surfaceHeight;
+			w.surfaceDepthFilled = false;
+		}
+		if (!w.depthUpscaleBindGroup || w.depthUpscaleSource != w.depthSampleView)
+		{
+			if (w.depthUpscaleBindGroup) { w.depthUpscaleBindGroup.release(); w.depthUpscaleBindGroup = nullptr; }
+			BindGroupEntry entry = Default;
+			entry.binding = 0;
+			entry.textureView = w.depthSampleView;
+			BindGroupDescriptor groupDesc = Default;
+			groupDesc.label = StringView("world depth upscale bind group");
+			groupDesc.layout = w.depthUpscaleBindGroupLayout;
+			groupDesc.entryCount = 1;
+			groupDesc.entries = &entry;
+			w.depthUpscaleBindGroup = wgpuDevice().createBindGroup(groupDesc);
+			if (!w.depthUpscaleBindGroup) { return nullptr; }
+			w.depthUpscaleSource = w.depthSampleView;
+			w.surfaceDepthFilled = false;
+		}
+		if (!w.surfaceDepthFilled)
+		{
+			CommandEncoder encoder = wgpuFrameEncoder();
+			if (!encoder) { return nullptr; }
+			RenderPassDepthStencilAttachment depthAttachment = Default;
+			depthAttachment.view = w.surfaceDepthView;
+			depthAttachment.depthLoadOp = LoadOp::Clear;
+			depthAttachment.depthStoreOp = StoreOp::Store;
+			depthAttachment.depthClearValue = depthClear;
+			depthAttachment.depthReadOnly = false;
+			depthAttachment.stencilLoadOp = LoadOp::Undefined;
+			depthAttachment.stencilStoreOp = StoreOp::Undefined;
+			RenderPassDescriptor passDesc = Default;
+			passDesc.label = StringView("world depth upscale pass");
+			passDesc.colorAttachmentCount = 0;
+			passDesc.colorAttachments = nullptr;
+			passDesc.depthStencilAttachment = &depthAttachment;
+			RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
+			if (!pass) { return nullptr; }
+			pass.setPipeline(w.depthUpscalePipeline);
+			pass.setBindGroup(0, w.depthUpscaleBindGroup, 0, nullptr);
+			pass.draw(3, 1, 0, 0);
+			pass.end();
+			pass.release();
+			w.surfaceDepthFilled = true;
+		}
+		return w.surfaceDepthView;
+	}
+}
+
 void renderDecal(const std::vector<int> &faces, int crackFrame, unsigned int crackTexture)
 {
 	if (!w.initialized || !w.bindGroup || !w.depthView) { return; }
@@ -7528,7 +7692,9 @@ void renderDecal(const std::vector<int> &faces, int crackFrame, unsigned int cra
 	const float frame = (float)crackFrame;
 	wgpuQueue().writeBuffer(w.uniformBuffer, offsetof(Uniforms, planes) + 2 * sizeof(float), &frame, sizeof(frame));
 
-	RenderPassEncoder pass = wgpuBeginSurfacePassWithDepth(w.depthView, false, depthClear, "world decal pass");
+	const TextureView overlayDepth = surfaceDepthForOverlays();
+	if (!overlayDepth) { return; }
+	RenderPassEncoder pass = wgpuBeginSurfacePassWithDepth(overlayDepth, false, depthClear, "world decal pass");
 	if (!pass) { return; }
 	pass.setPipeline(w.decalPipeline);
 	pass.setBindGroup(0, w.bindGroup, 0, nullptr);
@@ -7549,7 +7715,9 @@ void renderLines(const std::vector<glm::vec3> &points)
 		"world gizmo lines", grown)) { return; }
 	wgpuQueue().writeBuffer(w.lineBuffer, 0, points.data(), (uint64_t)count * sizeof(glm::vec3));
 
-	RenderPassEncoder pass = wgpuBeginSurfacePassWithDepth(w.depthView, false, depthClear, "world gizmo pass");
+	const TextureView overlayDepth = surfaceDepthForOverlays();
+	if (!overlayDepth) { return; }
+	RenderPassEncoder pass = wgpuBeginSurfacePassWithDepth(overlayDepth, false, depthClear, "world gizmo pass");
 	if (!pass) { return; }
 	pass.setPipeline(w.linePipeline);
 	pass.setBindGroup(0, w.bindGroup, 0, nullptr);
@@ -7663,7 +7831,8 @@ void shutdown()
 			std::cout << "WebGPU world timing (" << drawModeName(w.drawMode) << ", " << w.timedFrames
 				<< " frames after " << timingWarmupFrames << "): recording the chunk draws "
 				<< 1000.0 * w.recordMsTotal / w.timedFrames << " us, frame "
-				<< w.frameMsTotal / w.timedFrames << " ms\n";
+				<< w.frameMsTotal / w.timedFrames << " ms; the world drawn at " << w.depthWidth << "x" << w.depthHeight
+				<< "\n";
 			printFramePacing(w.frameMs);
 		}
 		// Roadmap G0: the GPU's time per pass, over the last readings.
@@ -7679,6 +7848,7 @@ void shutdown()
 	}
 
 	releaseTargets();
+	releaseDepthUpscale();
 	for (RenderPipeline *pipeline : { &w.pipeline, &w.waterDepthPipeline, &w.peelPipeline,
 		&w.finalPeelPipeline, &w.finalPlainPipeline })
 	{

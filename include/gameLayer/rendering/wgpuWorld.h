@@ -341,6 +341,10 @@ namespace wgpuWorld
 		// the picture drawn on that grid in 15-bit colour with the
 		// PlayStation's dither. FXAA is skipped while it is on.
 		bool psx = false;
+		// Roadmap F2: the share of the surface's size the world is drawn
+		// at (1, 0.75, 0.5); the tone map (or FXAA) stretches it onto the
+		// whole surface by uv, and the HUD and menus stay at full size.
+		float renderScale = 1;
 		// How far indoors the camera is, 0..1 (from the sky light where it
 		// stands, eased over time). Indoors the whiteout is only on what the
 		// open sky lights (out of a window or a door), and the PSX look is
@@ -608,6 +612,9 @@ namespace wgpuWorld
 		// The sun's cascades, near to far: the faces in their last drawing
 		// (the far one is redrawn only now and then).
 		uint64_t shadowFaces[3] = {};
+		// Roadmap F2: the world's targets, the render scale's share of the
+		// surface.
+		int worldWidth = 0, worldHeight = 0;
 	};
 	SceneCounts sceneCounts();
 	void setGrassFragmentCounting(bool on);
