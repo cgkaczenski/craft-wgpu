@@ -3279,10 +3279,10 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				auto &g = getShadingSettings();
 				info << format("Settings: view distance %d  shadows %d  tonemapper %d  PBR %d  lights %d (max %d)"
 					"  bloom %d  SSR %d  FXAA %d  water %d  LOD %d  CRT %d (%d)  screen effects %d  PSX look %d"
-					"  grass %d (detail %d, reach %.0f, shadows %d)\n",
+					"  grass %d (detail %d, reach %.0f, shadows %d, sway %d)\n",
 					viewDistanceInEffect(), g.shadows, g.tonemapper, g.PBR, g.useLights, g.maxLights, g.bloom, g.SSR,
 					(int)g.FXAA, g.waterType, lodStrengthInEffect(), g.crt, g.crtIntensity, g.screenEffects, g.psxLook,
-					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius, g.grassShadows);
+					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius, g.grassShadows, g.grassSway);
 				info.close();
 
 				wgpuWindow::requestScreenshot((folder / "frame.png").string());

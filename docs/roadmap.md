@@ -1924,7 +1924,8 @@ where it showed 50. F3 and F4 are built: Grass reach (default 32, which
 holds 75 standing) and Grass shadows are settings. F5 is built: Vsync
 on/off and a frame cap when off, vsync on by default. F2 is built: Render
 scale 100/75/50%; at reach 32, 75% gives 10.9 ms (12.8 at 100%), and no
-scale brings reach 48 under 13.3.
+scale brings reach 48 under 13.3. F6 is built: Grass sway as a setting; off saves
+0.2 to 0.25 ms. The section is done.
 
 #### F0. Frame times, not only their mean
 
@@ -2257,6 +2258,34 @@ also be a choice for players who don't want grass moving.
 
 **Done when:** the frame with and without the sums is here; if under a
 tenth of a millisecond, it is a look setting only, or not made.
+
+**Built (2026-11-22).** "Grass sway: OFF|ON" in the Grass menu, on by
+default (`ShadingSettings::grassSway`, saved; `GrassTechniques::sway`, bit
+128 of the grass switches, `grassSwitchSway`). Off skips the sums, not
+only the clock: the blades' gusts and flutter in `bladeVertex`, and the
+waves `animatedCorner` gives the near bush and the chunks' grass sprites
+(the far cards). Leaves still move. The bench's presets take `sway = 0|1`.
+
+**Time** (test5's spawn east, view 50, LOD 5, medium, grass shadows on,
+1920×1080 borderless, no vsync, no cap; 1500 frames after 3600; the bench
+holds the animation's clock in both, so only the sums differ):
+
+| reach | sway on | sway off | saved |
+|---|---|---|---|
+| 32, frame (two runs each) | 12.80, 12.77 | 12.61, 12.54 | 0.2 ms |
+| 48, frame (two runs each) | 17.50, 17.47 | 17.20, 17.26 | 0.25 ms |
+| 32, grass pass (GPU) | 4.26 | 4.00 | 0.25 ms |
+| 48, grass pass (GPU) | 8.08 | 7.65 | 0.4 ms |
+
+Over the tenth of a millisecond, so a speed setting as well as a look one,
+if a small one: about 2% of the frame, against 15% for 75% render scale
+(F2) and 1.5 to 2.5 ms for a step of reach (F3). The GPU runs at reach 48
+were short (the timing queries' runs ended early; 13 frames timed in one),
+so their 0.4 is the least sure number here; the frames agree with 0.25.
+
+Also on the way: the title screen has an **Exit** button, under Change
+Skin. With F1's borderless full screen there is no title bar to close
+the game from.
 
 ### Volumes: ideas from Acerola's CS2 smoke
 

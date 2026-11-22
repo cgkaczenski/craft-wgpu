@@ -111,6 +111,9 @@ struct ShadingSettings
 	// Roadmap F4: the grass in the sun's shadow maps (wgpuWorld's
 	// GrassTechniques::grassShadows): 0 off, 1 on. Only with shadows on.
 	int grassShadows = 1;
+	// Roadmap F6: the wind moving the grass (GrassTechniques::sway): 0 still,
+	// 1 swaying.
+	int grassSway = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

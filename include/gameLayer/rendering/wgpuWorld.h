@@ -567,6 +567,10 @@ namespace wgpuWorld
 		// cascade, and the chunks' tufts (the far cards, the last faces of
 		// a chunk's range) in every cascade. Off, the cascades draw neither.
 		bool grassShadows = true;
+		// Roadmap F6: the wind on the grass (the blades' gusts and flutter,
+		// the near bush's and far cards' waves). Off stands it still and
+		// skips the sums.
+		bool sway = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

@@ -495,7 +495,10 @@ fn waveCoordinate(p: vec2f) -> vec2f {
 // is water's surface, its corners' heights (waterCornerDrop), 0 for a source.
 fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u32, tuft: bool) -> vec3f {
     let t = u.animation.x;
+    // Roadmap F6: the grass standing still, its waves not summed.
+    let grassStill = !grassSwitch(grassSwitchSway);
     if (tuft) {
+        if (grassStill) { return cornerShape(orientation, corner); }
         // The far grass bush (grassBushFar.glb). Its cards are not the crossed
         // sprite's rows, so a corner sways when it is off the ground.
         var shape = cornerShape(orientation, corner);
@@ -540,6 +543,7 @@ fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u
         return shape + offset;
     }
     if (orientation >= 6 && orientation < 10) {
+        if (grassStill) { return cornerShape(orientation, corner); }
         // Grass: the top corners pushed along one direction by two waves.
         var shape = cornerShape(orientation, corner);
         let mask = grassMask[u32(orientation - 6) * 4u + corner];

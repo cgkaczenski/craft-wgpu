@@ -6137,7 +6137,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const GrassTechniques &t = w.techniques;
 		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
-			| (t.wideCopies ? 64u : 0u);
+			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u);
 		uniforms.grassSwitches = glm::vec4((float)bits, 0.f, 0.f, 0.f);
 	}
 	// The weather's fog, and the PSX look on a grid of psxLines

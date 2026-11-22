@@ -178,6 +178,11 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 			"Off is faster. Only with shadows on.");
 	}
 
+	programData.ui.menuRenderer.Text("Grass sway: the wind moving the grass, or the grass standing still...", Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass sway: ", "OFF|ON",
+		&getShadingSettings().grassSway, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Off stands the grass still.");
+
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
 
@@ -932,6 +937,7 @@ void saveShadingSettings()
 	SET_INT(grassDetail);
 	SET_INT(grassReach);
 	SET_INT(grassShadows);
+	SET_INT(grassSway);
 	SET_INT(vsync);
 	SET_INT(frameCap);
 	SET_INT(renderScale);
@@ -992,6 +998,7 @@ void loadShadingSettings()
 		GET_INT(grassDetail);
 		GET_INT(grassReach);
 		GET_INT(grassShadows);
+		GET_INT(grassSway);
 		GET_INT(vsync);
 		GET_INT(frameCap);
 		GET_INT(renderScale);
@@ -1739,6 +1746,7 @@ void ShadingSettings::normalize()
 	grassDetail = glm::clamp(grassDetail, 0, 3);
 	grassReach = glm::clamp(grassReach, 0, 3);
 	grassShadows = glm::clamp(grassShadows, 0, 1);
+	grassSway = glm::clamp(grassSway, 0, 1);
 	vsync = glm::clamp(vsync, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);
 	renderScale = glm::clamp(renderScale, 0, 2);

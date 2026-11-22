@@ -458,6 +458,10 @@ bool hostServer(const std::string &path)
 	return false;
 }
 
+// The title screen's Exit button: gameLogic returns false at the end of
+// the frame, after the settings are saved.
+static bool exitRequested = false;
+
 bool gameLogic(float deltaTime)
 {
 	crt::apply();
@@ -597,6 +601,13 @@ bool gameLogic(float deltaTime)
 		displaySettingsMenuButton(programData);
 
 		displaySkinSelectorMenuButton(programData);
+
+		// Full screen is a borderless window (roadmap F1), with no title
+		// bar to close it from: the game ends here.
+		if (programData.ui.menuRenderer.Button("Exit", Colors_Gray, programData.ui.buttonTexture))
+		{
+			exitRequested = true;
+		}
 
 		if (!lastError.empty())
 		{
@@ -755,8 +766,9 @@ bool gameLogic(float deltaTime)
 
 	programData.ui.renderer2d.flush();
 
-	// The grass bench's scripted contact sheet is written: end the run.
-	return !grassBench::wantsQuit();
+	// The grass bench's scripted contact sheet is written, or the title
+	// screen's Exit was pressed: end the run.
+	return !grassBench::wantsQuit() && !exitRequested;
 #pragma endregion
 
 }

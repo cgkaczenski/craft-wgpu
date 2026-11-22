@@ -49,6 +49,7 @@ namespace
 		int trimTufts = 1;     // roadmap P2: chunks past the far cards' end drawn without their tufts
 		int wideCopies = 1;    // roadmap P5: a bare top's copies four, wider, far out (sixteen at 0)
 		int grassShadows = 1;  // the grass in the sun's shadow maps (bush, blades, the chunks' tufts)
+		int sway = 1;          // roadmap F6: the wind's sums on the grass (0 skips them; the clock is held either way)
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -80,7 +81,7 @@ namespace
 			{"groundShade", nullptr, &p.groundShade}, {"tuftJitter", nullptr, &p.tuftJitter},
 			{"farCards", nullptr, &p.farCards}, {"farRecolour", nullptr, &p.farRecolour},
 			{"trimTufts", nullptr, &p.trimTufts}, {"wideCopies", nullptr, &p.wideCopies},
-			{"grassShadows", nullptr, &p.grassShadows},
+			{"grassShadows", nullptr, &p.grassShadows}, {"sway", nullptr, &p.sway},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -964,12 +965,14 @@ void update(Renderer &renderer)
 			t.trimFarTufts = p.trimTufts != 0;
 			t.wideCopies = p.wideCopies != 0;
 			t.grassShadows = p.grassShadows != 0;
+			t.sway = p.sway != 0;
 		}
 		else
 		{
 			// The player's settings (roadmap F3, F4); the bench's preset
 			// holds them while it is on.
 			t.grassShadows = getShadingSettings().grassShadows != 0;
+			t.sway = getShadingSettings().grassSway != 0;
 			renderer.grassRadius = grassReachBlocks();
 		}
 		wgpuWorld::setGrassTechniques(t);
@@ -1133,6 +1136,7 @@ void panel(Renderer &renderer)
 	flag("Trim far tufts (P2)", b.current.trimTufts);
 	flag("Bare tops' copies four far out (P5)", b.current.wideCopies);
 	flag("Grass shadows", b.current.grassShadows);
+	flag("Grass sway (F6)", b.current.sway);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

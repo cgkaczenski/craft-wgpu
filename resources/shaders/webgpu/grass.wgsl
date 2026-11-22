@@ -64,6 +64,7 @@ const grassSwitchTuftJitter = 8u;   // a tuft off its block's middle and wider (
 const grassSwitchFarCards = 16u;    // the chunks' tall-grass sprites (faceVertex)
 const grassSwitchFarRecolour = 32u; // farGrassColour
 const grassSwitchWideCopies = 64u;  // roadmap P5: a bare top's copies fewer and wider far out (bushVertex)
+const grassSwitchSway = 128u;       // roadmap F6: the wind on the grass (bladeVertex; animatedCorner's bush and sprites)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // A tuft's blades at most, and its blade's segments in each band; a clump's
@@ -598,11 +599,14 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     let t = u.animation.x;
     let leanAngle = r2.z * 6.2831853;
     let lean = vec3f(cos(leanAngle), 0.0, sin(leanAngle)) * mix(0.08, 0.6, r2.w * r2.w);
-    let windDirection = normalize(vec2f(1.0, 0.35));
-    let gust = 0.7 * bladeNoise(world * 0.09 - windDirection * t * 0.55)
-        + 0.3 * bladeNoise(world * 0.31 - windDirection * t * 1.1 + vec2f(5.2, 9.1));
-    let sway = (0.1 + 1.5 * gust * gust) * u.grass.y * 0.6 + sin(t * (2.2 + r.x * 1.5) + r.y * 6.2831853) * 0.03;
-    let bend = lean + vec3f(windDirection.x, 0.0, windDirection.y) * sway;
+    var bend = lean;
+    if (grassSwitch(grassSwitchSway)) {
+        let windDirection = normalize(vec2f(1.0, 0.35));
+        let gust = 0.7 * bladeNoise(world * 0.09 - windDirection * t * 0.55)
+            + 0.3 * bladeNoise(world * 0.31 - windDirection * t * 1.1 + vec2f(5.2, 9.1));
+        let sway = (0.1 + 1.5 * gust * gust) * u.grass.y * 0.6 + sin(t * (2.2 + r.x * 1.5) + r.y * 6.2831853) * 0.03;
+        bend += vec3f(windDirection.x, 0.0, windDirection.y) * sway;
+    }
 
     // The strip: a pair of corners per level, then the tip. It keeps its
     // width low down and narrows toward the tip, as a blade does.
