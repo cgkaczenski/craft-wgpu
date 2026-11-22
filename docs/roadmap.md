@@ -1850,6 +1850,238 @@ and let the far cards' end never fall inside the bush's hand-off.
 **Done when:** LOD 5 at view distance 7 is looked at from the ground and
 from above, before and after.
 
+### Frame rate: a steady 75 at full screen
+
+Measured 2026-11-21 on `test5` (a copy), from its spawn, eye (0.5, 68, 0.5),
+looking east (yaw 301.5, pitch -8), the heavier of two views there; with the
+player's settings: view 50, LOD 5, grass reach 48, Grass detail medium,
+shadows, SSR, bloom, CRT and the PSX look on. The main display is 1920×1080
+at 75 Hz, so a frame has 13.3 ms. Every number here says its size; the
+grass bench's 960×540 is a quarter of these pixels and is no guide to what
+the player sees.
+
+**Why the game shows 50 fps at view 50 and at view 16 alike:** vsync (Fifo).
+Both read exactly 20.0 ms a frame with it, 16.4 and 14.8 ms without
+(Immediate, from the west view). A frame a little over 13.3 ms waits for
+the next refresh, so frames alternate one refresh and two: 20 ms, 50 fps,
+whatever the frame costs between 13.3 and 26.7 ms. A cut that leaves the
+frame over 13.3 ms doesn't change what the player sees; under it, the game
+jumps to 75.
+
+**Frame time without vsync** (ms, 1920×1080, after 3600 frames of loading,
+`OURCRAFT_TIMING_WARMUP`):
+
+| grass reach | 48 | 40 | 32 | 24 | no grass |
+|---|---|---|---|---|---|
+| view 50 | 17.9 | 15.4 | 13.3 | 11.5 | 7.3 |
+| view 50, no grass shadows | 16.5 | 14.3 | 12.4 | 10.9 | |
+| view 16 | 16.2 | 13.8 | 11.7 | 9.9 | 5.7 |
+| view 16, no grass shadows | 14.9 | 12.8 | 10.8 | 9.3 | |
+
+**The frame's size** (view 50, ms without vsync; 100% a borderless window,
+the others ordinary windows of that size, all 16:9):
+
+| | 100% (1920×1080) | 75% (1440×810) | 50% (960×540) |
+|---|---|---|---|
+| reach 24 | 11.7 | 9.4 | 7.9 |
+| reach 48 | 18.2 | 16.2 | 13.9 |
+
+The bench's GPU passes put the pixels' share at about 1.6 ms; the clock
+says 2 ms at 75% and 4 at 50%. Passes the bench doesn't time (the HUD,
+the compositor) scale with the pixels too, so the clock is the one to
+read.
+
+**Full screen loses frames.** F11's full screen (`glfwSetWindowMonitor`,
+1920×1080 at 75 Hz as asked, logged now) read 16.7 to 17.4 ms with vsync
+for set-ups that take 11 to 12 ms; the same in a borderless window the
+screen's size read 13.49 ms, and in a 1920×1048 window 13.34. Why, not
+known; F1 makes F11 the borderless window.
+
+The grass is about half the frame at reach 48 (its pass 6 to 8 ms, its
+shadows 2 to 3 more, by the bench). Swaying costs nothing to stop: every
+number above was taken with the bench holding the animation's clock, and
+the wind's sums run all the same.
+
+**Aim:** 12 ms or less on the heavier view at the player's size, so the
+slow frames (walking, loading, denser grass) also fit 13.3. Reach 24 at
+view 50, or reach 32 at view 50 with no grass shadows, do from a standing
+start; with a render scale of 75% or 50% there is room to spare.
+
+| # | Milestone | Depends on | Type |
+|---|---|---|---|
+| F0 | Frame times, not only their mean | | Measure |
+| F1 | Full screen as a borderless window | | Fix |
+| F2 | Render scale | F0 | Speed |
+| F3 | Grass reach as a setting | | Speed, settings |
+| F4 | Grass shadows as a setting | | Speed, settings |
+| F5 | Alternatives to vsync | F0, F1 | Choice |
+| F6 | The grass's sway switched off (from reading) | | Speed? |
+
+**Order:** F0, then F1 (the largest win, and F5 is tried in it), F3 and F4
+(small, and the switches exist), F2, F5, F6. F0 and F1 are built: reach 24
+at view 50 now holds 75 at full screen, and reach 48 shows about 56 fps
+where it showed 50.
+
+#### F0. Frame times, not only their mean
+
+The shutdown line gives one mean (`frame N ms`). 20 ms can be every frame
+at 20 or one at 13.3 and one at 26.7; pacing is what the player feels, and
+F5 can only be judged by it. Record each frame's time and give the 50th,
+90th and 99th percentiles, and how many frames took longer than one
+refresh (13.4 ms here) or two.
+
+**Done when:** the line says them, and the reach 24 and 48 runs above are
+read again with them, with vsync and without.
+
+**Built (2026-11-21).** `render` keeps every timed frame's interval, and
+the shutdown prints a second line after the mean:
+
+```
+WebGPU frame pacing (1500 frames): 50% 13.47 ms, 90% 26.76, 99% 27.45, slowest 40.03;
+at 75 Hz (13.33 ms) 520 frames took two refreshes (34.7%), 1 three or more (0.07%)
+```
+
+The refresh is the monitor the window is on (`platform::getRefreshRate`).
+A frame counts as two refreshes from 1.5 of one and three from 2.5: the
+CPU's clock around a vsynced frame wobbles (13.33 ms frames read up to
+16), so a cut just over one refresh counted noise. `OURCRAFT_VSYNC=0`
+gives Immediate without editing `wgpuContext.cpp`.
+
+**Read again** (test5's spawn looking east, as above; view 50, LOD 5,
+medium, 1920×1080 in F1's borderless window; 1500 frames after 3600):
+
+| | mean | 50% | 90% | 99% | slowest | two refreshes | three+ |
+|---|---|---|---|---|---|---|---|
+| reach 24, vsync | 13.34 | 13.33 | 13.60 | 14.36 | 15.9 | 0% | 0% |
+| reach 48, vsync | 17.98 | 13.47 | 26.76 | 27.45 | 40.0 | 34.7% | 0.07% |
+| reach 24, no vsync | 11.16 | 11.07 | 11.56 | 13.34 | 18.1 | | |
+| reach 48, no vsync | 17.66 | 17.57 | 18.11 | 20.03 | 26.4 | | |
+| reach 24, vsync, macOS full screen | 20.00 | 14.41 | 26.87 | 27.30 | 27.6 | 49.9% | 0% |
+
+Reach 48 with vsync isn't "one refresh and two in turn": two frames in
+three make the refresh, so the mean follows the GPU's 17.7 ms (about 56
+fps) and not the 20 ms of strict alternation. That was macOS's full screen
+(the last row): exactly every other frame waits a second refresh, which
+is the 50 fps the game showed whatever it cost.
+
+#### F1. Full screen as a borderless window
+
+F11 (and `OURCRAFT_FULLSCREEN`) to make an undecorated window the monitor's
+size at its origin, as the experiment does (`OURCRAFT_BORDERLESS=1` in
+`glfwMain.cpp`), and F11 again to give back the old window; no display
+mode change. Check the menu bar and the Dock stay hidden over it (the
+window may need a level above them), and that it goes on the monitor the
+window is on, not always the primary.
+
+**Done when:** view 50, reach 24 reads 13.33 ms with vsync on at 1920×1080,
+F11 there and back works, and nothing of the desktop shows.
+
+**Built (2026-11-21).** F11 (and `OURCRAFT_FULLSCREEN`) now takes the
+monitor the window is on (`getCurrentMonitor`, the primary if it's on
+none), turns the window's decoration off and puts it at that monitor's
+origin at its size (`glfwSetWindowMonitor` with no monitor: no mode
+change); F11 again turns the decoration back on and gives the old size and
+place back. `OURCRAFT_BORDERLESS` is gone; `OURCRAFT_EXCLUSIVE_FULLSCREEN=1`
+keeps the old switch for comparing (F5).
+
+The menu bar and the Dock are windows above every app's, so a borderless
+window the screen's size sits under them. `wgpuWindow::hideMenuBarAndDock`
+(in `wgpuMetalLayer.mm`) sets the app's presentation options to hide both;
+macOS applies them only while the game is the active app, so they come back
+on a switch to another app by themselves, with no window level to manage.
+A second after each switch the log says what macOS reports:
+
+```
+full screen (borderless) on CB242Y at (0, 0): 1920x1080 at 75 Hz
+macOS: menu bar hidden, Dock hidden, the app active; window (0, 0) 1920x1080 on a screen (0, 0) 1920x1080
+windowed: 960x540 at (80, 80)
+macOS: menu bar hidden, Dock shown, the app active; window (80, 460) 960x572 on a screen (0, 0) 1920x1080
+```
+
+(This Mac hides the menu bar and the Dock by itself, `_HIHideMenuBar` and
+the Dock's autohide, so the menu bar reads hidden in the window too.)
+
+- **Reach 24 at view 50, vsync:** 13.34 ms, no frame over 16 (F0's
+  table); macOS's full screen read 20.00 for the same set-up.
+- **F11 there and back:** scripted (`900:key@F11;1800:key@F11`), 960×540
+  to 1920×1080 at (0, 0) and back to 960×540 at (80, 80) with the title bar.
+- **The desktop:** by macOS's own report above, not by a screenshot: the
+  screenshot tool has no screen-recording permission here. Worth a look
+  by eye, and on the second display (2560×1440 at 60 Hz) once.
+
+#### F2. Render scale
+
+A setting, 100%, 75% or 50%: the world drawn at that share of the
+surface's size (`ensureTargets` takes it from `wgpuSurfaceSize`), so the
+aspect is always the screen's, and the tone-map pass drawing it onto the
+whole surface, sampling by uv as it does already (`psxCellUv`); the HUD and
+menus stay at full size. Check what reads sizes in pixels: the vignette
+(`textureDimensions(source)`), bloom's levels, SSR, the screen effects'
+radii ("pixels at 1080 lines"), FXAA, the frame capture and the bench's
+sheet (which should record both sizes).
+
+**The PSX look hides it:** the picture is drawn on a grid of `psxLines`
+(240) outdoors, one read per cell, so at 1080 lines a cell is 4.5 pixels
+and 50% still gives 2.25. Indoors the grid goes to three times as fine
+(720 lines), more than 50% has: look at a room there.
+
+**Done when:** the frame times at each scale are here, at the player's
+settings and size, with the picture outdoors and indoors at each.
+
+#### F3. Grass reach as a setting
+
+The reach is only a debug slider (4 to 48, `Renderer::grassRadius`, not
+saved), always 48. Either a setting of its own or a step of Grass detail
+(say 24, 32, 40, 48). From the ground, reach 48, 40, 32 and 24 were hard
+to tell apart at the spawn; at 24 the far meadow is a little flatter,
+where the far cards take over sooner. The far cards' end and the bush's
+hand-off are shares of the reach (P6), so look at Low with each.
+
+**Done when:** each value's time and look are here, and the default is
+chosen by them.
+
+#### F4. Grass shadows as a setting
+
+The bench's `grassShadows` switch (`GrassTechniques::grassShadows`):
+off, the nearest cascade draws no bush or blades and every cascade
+leaves out the chunks' tufts (the faces P2 trims). It saves 0.6 to
+1.4 ms (more at a longer reach). A setting beside Shadows.
+
+**Done when:** it is in the menu and saved, and the ground under grass is
+looked at with it off (no shadow from the grass at all).
+
+#### F5. Alternatives to vsync
+
+This Mac's surface offers Fifo and Immediate only (logged at start); no
+Mailbox, no FifoRelaxed. So the choices are:
+- **Vsync** (Fifo): no tearing, the frame rate in steps of the refresh.
+- **Off** (Immediate): every frame shown as soon as it is done, tearing.
+- **Off with a cap**: Immediate, and the game waits out the rest of a
+  target (75, 60) each frame: still tearing, but even.
+- **Variable refresh** (Adaptive Sync): the display waits for the frame,
+  so no tearing and no steps. It is the display's and the system's, not
+  the game's: macOS shows a "Variable" refresh rate under Displays when the
+  display and the Mac support it, and this display reports a fixed 75 Hz
+  now. If it can be turned on, try Fifo with it in the borderless window
+  (F1) and in true full screen: whether macOS applies it to a window is
+  not known.
+
+A setting for the first three; the fourth needs nothing from the game but
+a test.
+
+**Done when:** each is tried at the heavier view, with F0's percentiles
+and a look for tearing while turning, and the default chosen by them.
+
+#### F6. The grass's sway switched off (from reading)
+
+There is no setting, and stopping the animation's clock (as the bench
+does) saves nothing: the wind's sums run all the same. A switch that skips
+them in `bladeVertex`, `bushVertex` and the far cards might; it would
+also be a choice for players who don't want grass moving.
+
+**Done when:** the frame with and without the sums is here; if under a
+tenth of a millisecond, it is a look setting only, or not made.
+
 ### Volumes: ideas from Acerola's CS2 smoke
 
 Ideas; nothing is built. Drafted 2026-11-16 from

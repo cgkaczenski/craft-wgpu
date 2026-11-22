@@ -51,6 +51,10 @@ extern "C"
 #pragma region globals 
 bool currentFullScreen = 0;
 bool fullScreen = 0;
+// OURCRAFT_FULLSCREEN=1: full screen from the start, at the monitor's own
+// size, for test runs timed at the size the game is played at. It doesn't
+// wait for the window to be focused, as F11's switch does.
+bool fullScreenFromEnvironment = 0;
 
 #pragma endregion
 
@@ -381,6 +385,14 @@ namespace platform
 		return fullScreen;
 	}
 
+	int getRefreshRate()
+	{
+		GLFWmonitor *monitor = wind ? getCurrentMonitor(wind) : nullptr;
+		if (!monitor) { monitor = glfwGetPrimaryMonitor(); }
+		const GLFWvidmode *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+		return mode ? mode->refreshRate : 0;
+	}
+
 	void setFullScreen(bool f)
 	{
 		fullScreen = f;
@@ -526,6 +538,16 @@ int main()
 		int ew = 0, eh = 0;
 		if (std::sscanf(env, "%dx%d", &ew, &eh) == 2 && ew > 0 && eh > 0) { w = ew; h = eh; }
 	}
+	if (const char *env = std::getenv("OURCRAFT_FULLSCREEN"); env && std::atoi(env) != 0)
+	{
+		fullScreen = 1;
+		fullScreenFromEnvironment = 1;
+	}
+	// OURCRAFT_EXCLUSIVE_FULLSCREEN=1: F11 takes the monitor as GLFW's full
+	// screen does (glfwSetWindowMonitor), for comparing with the borderless
+	// window (roadmap F1, F5). On macOS it loses frames (roadmap, "Frame rate").
+	const bool exclusiveFullScreen = std::getenv("OURCRAFT_EXCLUSIVE_FULLSCREEN")
+		&& std::atoi(std::getenv("OURCRAFT_EXCLUSIVE_FULLSCREEN")) != 0;
 	wind = glfwCreateWindow(w, h, "geam", nullptr, nullptr);
 	if (!wind)
 	{
@@ -677,38 +699,54 @@ int main()
 
 	#pragma region fullscreen 
 
-		if (platform::isFocused() && currentFullScreen != fullScreen)
+		// Roadmap F1: full screen is a borderless window the size of the
+		// monitor the window is on, at its origin, with no display mode
+		// change (macOS's own full screen, glfwSetWindowMonitor, misses
+		// refreshes the borderless window doesn't). F11 again gives the old
+		// window back, where it was.
+		if ((platform::isFocused() || fullScreenFromEnvironment) && currentFullScreen != fullScreen)
 		{
 			static int lastW = w;
-			static int lastH = w;
+			static int lastH = h;
 			static int lastPosX = 0;
 			static int lastPosY = 0;
 
 			if (fullScreen)
 			{
-				lastW = w;
-				lastH = h;
-
-				//glfwWindowHint(GLFW_DECORATED, NULL); // Remove the border and titlebar..  
 				glfwGetWindowPos(wind, &lastPosX, &lastPosY);
+				glfwGetWindowSize(wind, &lastW, &lastH);
 
+				GLFWmonitor *monitor = getCurrentMonitor(wind);
+				if (!monitor) { monitor = glfwGetPrimaryMonitor(); }
+				const GLFWvidmode *mode = glfwGetVideoMode(monitor);
+				int mx = 0, my = 0;
+				glfwGetMonitorPos(monitor, &mx, &my);
 
-				//auto monitor = glfwGetPrimaryMonitor();
-				auto monitor = getCurrentMonitor(wind);
-
-
-				const GLFWvidmode* mode = glfwGetVideoMode(monitor);
-
-				// switch to full screen
-				glfwSetWindowMonitor(wind, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+				if (exclusiveFullScreen)
+				{
+					glfwSetWindowMonitor(wind, monitor, 0, 0, mode->width, mode->height, mode->refreshRate);
+				}
+				else
+				{
+					glfwSetWindowAttrib(wind, GLFW_DECORATED, GLFW_FALSE);
+					glfwSetWindowMonitor(wind, nullptr, mx, my, mode->width, mode->height, GLFW_DONT_CARE);
+					wgpuWindow::hideMenuBarAndDock(wind, true);
+				}
+				std::cout << (exclusiveFullScreen ? "full screen (exclusive) on " : "full screen (borderless) on ")
+					<< (glfwGetMonitorName(monitor) ? glfwGetMonitorName(monitor) : "?") << " at (" << mx << ", "
+					<< my << "): " << mode->width << "x" << mode->height << " at " << mode->refreshRate << " Hz\n";
 
 				currentFullScreen = 1;
-
 			}
 			else
 			{
-				//glfwWindowHint(GLFW_DECORATED, GLFW_TRUE); // 
-				glfwSetWindowMonitor(wind, nullptr, lastPosX, lastPosY, lastW, lastH, 0);
+				if (!exclusiveFullScreen)
+				{
+					wgpuWindow::hideMenuBarAndDock(wind, false);
+					glfwSetWindowAttrib(wind, GLFW_DECORATED, GLFW_TRUE);
+				}
+				glfwSetWindowMonitor(wind, nullptr, lastPosX, lastPosY, lastW, lastH, GLFW_DONT_CARE);
+				std::cout << "windowed: " << lastW << "x" << lastH << " at (" << lastPosX << ", " << lastPosY << ")\n";
 
 				currentFullScreen = 0;
 			}

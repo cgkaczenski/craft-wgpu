@@ -15,6 +15,7 @@
 #include <webgpu/webgpu.hpp> // WebGPU-Cpp wrapper over webgpu.h (+ wgpu.h extensions)
 #include <stb_image/stb_image.h>
 #include <glm/glm.hpp>       // column-major like WGSL's mat4x4f
+#include <cstdlib>
 
 #include <algorithm>
 #include <chrono>
@@ -644,6 +645,12 @@ namespace
 		config.viewFormats = nullptr;
 		config.alphaMode = CompositeAlphaMode::Auto;
 		config.presentMode = PresentMode::Fifo; // vsync, always supported
+		// OURCRAFT_VSYNC=0: Immediate, for timing a frame's cost without
+		// the refresh's steps (roadmap F0; this Mac offers it, logged at start).
+		if (const char *env = std::getenv("OURCRAFT_VSYNC"); env && std::atoi(env) == 0)
+		{
+			config.presentMode = PresentMode::Immediate;
+		}
 
 		g.surface.configure(config);
 		g.surfaceWidth = w;
@@ -3257,6 +3264,14 @@ bool wgpuInit(WGPUSurface surface, int width, int height)
 		}
 	}
 	std::cout << "WebGPU surface format chosen: " << formatName(g.surfaceFormat) << "\n";
+	std::cout << "WebGPU present modes offered:";
+	for (size_t i = 0; i < caps.presentModeCount; i++)
+	{
+		const PresentMode m = caps.presentModes[i];
+		std::cout << " " << (m == PresentMode::Fifo ? "Fifo" : m == PresentMode::FifoRelaxed ? "FifoRelaxed"
+			: m == PresentMode::Immediate ? "Immediate" : m == PresentMode::Mailbox ? "Mailbox" : "?");
+	}
+	std::cout << "\n";
 	caps.freeMembers();
 
 	// Configure the surface: this is the OpenGL default framebuffer plus

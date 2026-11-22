@@ -13,6 +13,9 @@ namespace platform
 	bool isFullScreen();
 	void setFullScreen(bool f);
 
+	// The refresh rate (Hz) of the monitor the window is on; 0 if unknown.
+	int getRefreshRate();
+
 //gets the drawing region sizes
 	glm::ivec2 getWindowSize();
 

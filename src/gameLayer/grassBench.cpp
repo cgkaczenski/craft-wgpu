@@ -48,6 +48,7 @@ namespace
 		int farRecolour = 1;   // the far green sprites brought to the bush's colour
 		int trimTufts = 1;     // roadmap P2: chunks past the far cards' end drawn without their tufts
 		int wideCopies = 1;    // roadmap P5: a bare top's copies four, wider, far out (sixteen at 0)
+		int grassShadows = 1;  // the grass in the sun's shadow maps (bush, blades, the chunks' tufts)
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -79,6 +80,7 @@ namespace
 			{"groundShade", nullptr, &p.groundShade}, {"tuftJitter", nullptr, &p.tuftJitter},
 			{"farCards", nullptr, &p.farCards}, {"farRecolour", nullptr, &p.farRecolour},
 			{"trimTufts", nullptr, &p.trimTufts}, {"wideCopies", nullptr, &p.wideCopies},
+			{"grassShadows", nullptr, &p.grassShadows},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -324,6 +326,13 @@ namespace
 			{
 				if (key == "dayTime") { b.dayTime = (float)std::atof(value.c_str()); known = true; }
 				if (key == "stillTime") { b.stillTime = (float)std::atof(value.c_str()); known = true; }
+				// The grass's fragment count pass (drawn again with no depth
+				// test, on most frames, inside the frame's timed span) and its
+				// own pass: off and off time the frame as the game draws it.
+				if (key == "countFragments") { b.countFragments = std::atoi(value.c_str()) != 0; known = true; }
+				if (key == "ownPass") { b.ownPass = std::atoi(value.c_str()) != 0; known = true; }
+				// The GPU timestamp queries: off for runs timed by the clock alone.
+				if (key == "timing") { b.timing = std::atoi(value.c_str()) != 0; known = true; }
 			}
 			else if (section == InPreset)
 			{
@@ -361,7 +370,10 @@ namespace
 			"# used in (any whose folder's name starts with it; none: any world). The game\n"
 			"# writes this file when a preset is saved from the bench's window.\n\n";
 		out << "[bench]\ndayTime = " << b.dayTime << "   # 0.25 is noon\nstillTime = " << b.stillTime
-			<< "   # the animation's clock while it is held, seconds\n\n";
+			<< "   # the animation's clock while it is held, seconds\ncountFragments = " << (b.countFragments ? 1 : 0)
+			<< "   # the grass's fragment count pass (dear: it is inside the frame's time)\nownPass = "
+			<< (b.ownPass ? 1 : 0) << "   # the grass in a pass of its own, timed alone\ntiming = " << (b.timing ? 1 : 0)
+			<< "   # the GPU timestamp queries\n\n";
 		for (Bookmark &m : b.allBookmarks)
 		{
 			out << "[bookmark " << m.name << "]\neye = " << m.eye.x << ", " << m.eye.y << ", " << m.eye.z
@@ -950,6 +962,7 @@ void update(Renderer &renderer)
 			t.farRecolour = p.farRecolour != 0;
 			t.trimFarTufts = p.trimTufts != 0;
 			t.wideCopies = p.wideCopies != 0;
+			t.grassShadows = p.grassShadows != 0;
 		}
 		wgpuWorld::setGrassTechniques(t);
 	}
@@ -1111,6 +1124,7 @@ void panel(Renderer &renderer)
 	flag("Far recolour", b.current.farRecolour);
 	flag("Trim far tufts (P2)", b.current.trimTufts);
 	flag("Bare tops' copies four far out (P5)", b.current.wideCopies);
+	flag("Grass shadows", b.current.grassShadows);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

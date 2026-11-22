@@ -40,5 +40,10 @@ namespace wgpuWindow
 	// values are shown as sRGB on wide-gamut displays, as OpenGL shows them.
 	// No-op elsewhere. Implemented in wgpuMetalLayer.mm.
 	void pinMetalLayerToSRGB(GLFWwindow *window);
+
+	// Roadmap F1: macOS hides the menu bar and the Dock while the game is
+	// the active app (they come back by themselves when it isn't), so the
+	// borderless full-screen window shows over them. No-op elsewhere. Implemented in wgpuMetalLayer.mm.
+	void hideMenuBarAndDock(GLFWwindow *window, bool hide);
 }
 

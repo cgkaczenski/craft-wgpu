@@ -34,6 +34,7 @@
 #include "rendering/camera.h"
 #include "chunk.h"
 #include "rendering/frustumCulling.h"
+#include "gameLayer.h" // platform::getRefreshRate, for the frame pacing line
 
 #include <render/wgpuFrame.h>
 #include <render/wgpu2d.h>
@@ -304,7 +305,14 @@ namespace
 	}
 
 	// Frames skipped before timing starts: chunks are still loading then.
-	constexpr uint64_t timingWarmupFrames = 300;
+	// OURCRAFT_TIMING_WARMUP=<frames> sets it (at view 50 the world loads
+	// for some thousands of frames, baking as it goes).
+	const uint64_t timingWarmupFrames = []()
+	{
+		const char *env = std::getenv("OURCRAFT_TIMING_WARMUP");
+		const long long n = env ? std::atoll(env) : 0;
+		return n > 0 ? (uint64_t)n : (uint64_t)300;
+	}();
 
 	// A model or item mesh: vertices, and indices when indexed.
 	struct Mesh
@@ -801,6 +809,9 @@ namespace
 		double recordMsTotal = 0;
 		double frameMsTotal = 0;
 		std::chrono::steady_clock::time_point lastFrameStart = {};
+		// Roadmap F0: every timed frame's interval, for the percentiles and
+		// the frames that missed a refresh (a mean hides the pacing).
+		std::vector<float> frameMs;
 
 		// The last frame's numbers, printed at shutdown.
 		uint32_t lastDrawCalls = 0;
@@ -6372,7 +6383,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			bounds.minVertex = { chunk->data.x * CHUNK_SIZE, 0, chunk->data.z * CHUNK_SIZE };
 			bounds.maxVertex = { (chunk->data.x + 1) * CHUNK_SIZE, CHUNK_HEIGHT + 1, (chunk->data.z + 1) * CHUNK_SIZE };
 			if (!CheckFrustumVsAABB(box, bounds)) { continue; }
-			const uint32_t drawn = opaqueFaces(chunk, range);
+			const uint32_t drawn = w.techniques.grassShadows ? opaqueFaces(chunk, range)
+				: range.faceCount - range.tuftFaces;
 			if (drawn == 0) { continue; }
 			w.drawArgs.push_back(DrawArgs{ 4, drawn, 0, range.firstFace });
 			faces += drawn;
@@ -6453,7 +6465,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			}
 			// The grass blades into the nearest cascade: the cells in view,
 			// as the opaque pass draws them.
-			if (i == 0 && w.bladeShadowPipeline && w.grassBindGroup && w.grassCells && w.grassRadius > 0.f)
+			if (i == 0 && w.techniques.grassShadows && w.bladeShadowPipeline && w.grassBindGroup && w.grassCells
+				&& w.grassRadius > 0.f)
 			{
 				bool bladesBound = false, bushBound = false;
 				for (int g = 0; g < grassGroups; g++)
@@ -6807,7 +6820,9 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	{
 		w.timedFrames++;
 		w.recordMsTotal += std::chrono::duration<double, std::milli>(recordEnd - recordStart).count();
-		w.frameMsTotal += std::chrono::duration<double, std::milli>(recordStart - w.lastFrameStart).count();
+		const double frameMs = std::chrono::duration<double, std::milli>(recordStart - w.lastFrameStart).count();
+		w.frameMsTotal += frameMs;
+		w.frameMs.push_back((float)frameMs);
 	}
 	w.lastFrameStart = recordStart;
 
@@ -7591,6 +7606,39 @@ bool reloadShaders()
 	return ok;
 }
 
+// Roadmap F0: the frames' times as the player feels them. With vsync a
+// mean of 20 ms can be every frame at 20 or one refresh and two in turn;
+// the percentiles and the count of frames that took two refreshes or three
+// tell them apart. With vsync a frame takes a whole number of refreshes,
+// but the CPU's clock around them wobbles (13.3 ms frames read 12 to 16),
+// so a frame counts as two refreshes from 1.5 of one and three from 2.5.
+static void printFramePacing(std::vector<float> times)
+{
+	if (times.empty()) { return; }
+	std::sort(times.begin(), times.end());
+	const auto percentile = [&](double p)
+	{
+		const size_t rank = (size_t)std::ceil(p / 100.0 * (double)times.size());
+		return times[std::min(times.size() - 1, rank > 0 ? rank - 1 : 0)];
+	};
+	const int hz = platform::getRefreshRate();
+	std::cout << "WebGPU frame pacing (" << times.size() << " frames): 50% " << percentile(50) << " ms, 90% "
+		<< percentile(90) << ", 99% " << percentile(99) << ", slowest " << times.back();
+	if (hz > 0)
+	{
+		const double refresh = 1000.0 / hz;
+		const auto over = [&](double ms)
+		{
+			return (size_t)(times.end() - std::upper_bound(times.begin(), times.end(), (float)ms));
+		};
+		const size_t two = over(1.5 * refresh), three = over(2.5 * refresh);
+		std::cout << "; at " << hz << " Hz (" << refresh << " ms) " << two - three << " frames took two refreshes ("
+			<< 100.0 * (double)(two - three) / times.size() << "%), " << three << " three or more ("
+			<< 100.0 * (double)three / times.size() << "%)";
+	}
+	std::cout << "\n";
+}
+
 void shutdown()
 {
 	if (w.initialized)
@@ -7616,6 +7664,7 @@ void shutdown()
 				<< " frames after " << timingWarmupFrames << "): recording the chunk draws "
 				<< 1000.0 * w.recordMsTotal / w.timedFrames << " us, frame "
 				<< w.frameMsTotal / w.timedFrames << " ms\n";
+			printFramePacing(w.frameMs);
 		}
 		// Roadmap G0: the GPU's time per pass, over the last readings.
 		if (w.timerReadings)

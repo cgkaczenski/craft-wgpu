@@ -559,6 +559,10 @@ namespace wgpuWorld
 		// Roadmap P5: a bare top's copies fewer and wider far out
 		// (grassWideFrom). Off draws sixteen at every distance.
 		bool wideCopies = true;
+		// The grass's shadows: the near bush and blades in the nearest
+		// cascade, and the chunks' tufts (the far cards, the last faces of
+		// a chunk's range) in every cascade. Off, the cascades draw neither.
+		bool grassShadows = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

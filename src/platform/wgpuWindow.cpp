@@ -200,6 +200,7 @@ void shutdown()
 
 #ifndef __APPLE__
 void pinMetalLayerToSRGB(GLFWwindow *) {}
+void hideMenuBarAndDock(GLFWwindow *, bool) {}
 #endif
 
 }
