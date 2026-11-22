@@ -16,6 +16,12 @@ namespace platform
 	// The refresh rate (Hz) of the monitor the window is on; 0 if unknown.
 	int getRefreshRate();
 
+	// Roadmap F5: vsync on or off (Immediate: frames shown as soon as they
+	// are done, tearing), and a frame cap the loop waits out each frame
+	// (frames a second, 0 none). Cheap to call every frame.
+	void setVsync(bool vsync);
+	void setFrameCap(float framesPerSecond);
+
 //gets the drawing region sizes
 	glm::ivec2 getWindowSize();
 

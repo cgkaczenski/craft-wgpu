@@ -21,6 +21,8 @@
 #include <vector>
 
 #include "wgpuWindow.h"
+#include <render/wgpuContext.h> // wgpuSetVsync
+#include <thread>
 #include "wgpuImgui.h"
 #include "rendering/wgpuWorld.h"
 
@@ -55,6 +57,14 @@ bool fullScreen = 0;
 // size, for test runs timed at the size the game is played at. It doesn't
 // wait for the window to be focused, as F11's switch does.
 bool fullScreenFromEnvironment = 0;
+// Roadmap F5: frames a second the loop holds to (0: as fast as it goes, or
+// vsync's). OURCRAFT_FRAME_CAP=<fps> overrides the setting for test runs.
+float frameCap = 0;
+const float frameCapFromEnvironment = []()
+{
+	const char *env = std::getenv("OURCRAFT_FRAME_CAP");
+	return env ? (float)std::atof(env) : -1.f;
+}();
 
 #pragma endregion
 
@@ -383,6 +393,16 @@ namespace platform
 	bool isFullScreen()
 	{
 		return fullScreen;
+	}
+
+	void setVsync(bool vsync)
+	{
+		render::wgpuSetVsync(vsync);
+	}
+
+	void setFrameCap(float framesPerSecond)
+	{
+		frameCap = framesPerSecond;
 	}
 
 	int getRefreshRate()
@@ -785,6 +805,37 @@ int main()
 		pl.start();
 		wgpuWindow::endFrame();
 		pl.end();
+
+		// Roadmap F5: the frame cap. Each frame is held to the next tick of
+		// a steady clock (the last tick plus a period), so frames are even
+		// rather than each one waiting a period from wherever it ended; a
+		// frame later than a whole period starts the clock again. Sleeps to
+		// a millisecond and a half short of the tick (the system's sleeps
+		// overshoot), then yields until it.
+		{
+			using Clock = std::chrono::steady_clock;
+			static Clock::time_point nextFrame = {};
+			const float cap = frameCapFromEnvironment >= 0 ? frameCapFromEnvironment : frameCap;
+			static float lastCap = -1;
+			if (cap != lastCap)
+			{
+				std::cout << "frame cap: " << (cap > 0 ? std::to_string((int)std::lround(cap)) + " a second" : std::string("none")) << "\n";
+				lastCap = cap;
+			}
+			if (cap > 0)
+			{
+				const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / cap));
+				const auto now = Clock::now();
+				if (nextFrame == Clock::time_point{} || now > nextFrame + period) { nextFrame = now; }
+				else if (now < nextFrame)
+				{
+					std::this_thread::sleep_until(nextFrame - std::chrono::microseconds(1500));
+					while (Clock::now() < nextFrame) { std::this_thread::yield(); }
+				}
+				nextFrame += period;
+			}
+			else { nextFrame = {}; }
+		}
 
 		//if (pl.rezult.timeSeconds * 1000 > (17))
 		//{

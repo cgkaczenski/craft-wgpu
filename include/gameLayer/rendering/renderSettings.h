@@ -111,6 +111,11 @@ struct ShadingSettings
 	// Roadmap F4: the grass in the sun's shadow maps (wgpuWorld's
 	// GrassTechniques::grassShadows): 0 off, 1 on. Only with shadows on.
 	int grassShadows = 1;
+	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
+	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
+	// refresh rate, 2 60.
+	int vsync = 1;
+	int frameCap = 0;
 
 	glm::vec3 toneMapLift = glm::vec3(0.5);
 	glm::vec3 toneMapGain = glm::vec3(0.5);

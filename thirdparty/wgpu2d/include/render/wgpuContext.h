@@ -56,6 +56,12 @@ namespace render
 	// visible world does not change.
 	void wgpuResize(int width, int height);
 
+	// Vsync on (Fifo, the default) or off (Immediate, if the surface offers
+	// it; else it stays on). Reconfigures the surface when it changes.
+	// OURCRAFT_VSYNC=0/1 overrides it for test runs. (ourCraft addition,
+	// roadmap F5.)
+	void wgpuSetVsync(bool vsync);
+
 	// Frame bracket, called by the platform loop around the game logic.
 	// wgpuBeginFrame acquires the surface texture and opens a command encoder.
 	// Draws recorded by wgpu2d::Renderer2D::flush during the frame go into

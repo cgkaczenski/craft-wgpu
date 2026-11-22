@@ -1921,7 +1921,8 @@ start; with a render scale of 75% or 50% there is room to spare.
 (small, and the switches exist), F2, F5, F6. F0 and F1 are built: reach 24
 at view 50 now holds 75 at full screen, and reach 48 shows about 56 fps
 where it showed 50. F3 and F4 are built: Grass reach (default 32, which
-holds 75 standing) and Grass shadows are settings.
+holds 75 standing) and Grass shadows are settings. F5 is built: Vsync
+on/off and a frame cap when off, vsync on by default.
 
 #### F0. Frame times, not only their mean
 
@@ -2128,6 +2129,65 @@ a test.
 
 **Done when:** each is tried at the heavier view, with F0's percentiles
 and a look for tearing while turning, and the default chosen by them.
+
+**Built (2026-11-21).** On the Rendering page, "Vsync: OFF|ON" and, while
+it is off, "Frame cap: NONE|DISPLAY RATE|60" (`ShadingSettings::vsync`,
+`frameCap`, saved; vsync on and no cap by default). The game passes them to
+the platform every frame (`platform::setVsync`, `setFrameCap`):
+- **Vsync** is wgpu2d's `wgpuSetVsync`, Fifo or Immediate (when the
+  surface offers it; else it stays Fifo and says so). It reconfigures the
+  surface at the start of the next frame: done at once, from the menu in
+  the middle of a frame, wgpu panicked (``SurfaceOutput` must be dropped
+  before a new `Surface` is made``), as the frame's drawable was still
+  held. The log says which mode each configure chose.
+- **The cap** waits in the main loop after the present, to the next tick
+  of a steady clock (the last tick plus a period, so frames come evenly
+  rather than each waiting a period from wherever it ended; a frame later
+  than a whole period starts the clock again): sleeps to 1.5 ms short of
+  the tick, then yields. "Display rate" is the window's monitor's refresh
+  (`platform::getRefreshRate`). The log says when the cap changes.
+- For test runs `OURCRAFT_VSYNC=0/1` and `OURCRAFT_FRAME_CAP=<fps>` hold
+  them over the setting.
+
+**Measured** (test5's spawn east, view 50, LOD 5, medium, grass shadows
+on, 1920×1080 borderless; 1500 frames after 3600; ms):
+
+| | mean | 50% | 90% | 99% | slowest |
+|---|---|---|---|---|---|
+| reach 32, vsync (F3) | 13.34 | 13.33 | 13.65 | 15.47 | 16.1 |
+| reach 32, off | 12.75 | 12.63 | 13.19 | 14.70 | 20.8 |
+| reach 32, off, cap 75 | 13.33 | 13.31 | 13.91 | 15.19 | 16.7 |
+| reach 32, off, cap 60 | 16.67 | 16.69 | 17.18 | 17.67 | 19.1 |
+| reach 48, vsync (F0) | 17.98 | 13.47 | 26.76 | 27.45 | 40.0 |
+| reach 48, off | 17.40 | 17.31 | 17.88 | 19.27 | 25.1 |
+| reach 48, off, cap 75 | 17.46 | 17.34 | 18.00 | 19.33 | 26.4 |
+| reach 48, off, cap 60 | 17.48 | 17.39 | 18.03 | 19.40 | 26.4 |
+
+- **Off** shows what each frame costs: at reach 48 every frame is
+  17.3 ms (about 58 fps) where vsync shows two frames in three at 13.3
+  and the third at 26.7. Same frame rate, but even.
+- **A cap** only holds when the frame is faster than it: at reach 32 the
+  cap at 60 gives 16.67 ms with a 99th of 17.7, steadier than either; at
+  reach 48 the frames are slower than both caps, so they do nothing.
+- **Default: vsync on.** At the default reach (32) it already holds 75
+  standing, with no tearing; off gains 0.6 ms of frame nobody sees.
+  Off is the choice for a heavier set-up (reach 40 or 48) where vsync's
+  steps show.
+
+**Not checked: tearing.** The frame capture reads the frame before the
+display does, so a tear can't show in it, and the screen can't be
+recorded from here. Worth a look by eye: vsync off, turning at reach 48.
+
+**Variable refresh** needs nothing from the game. macOS lists both
+displays at fixed rates (CB242Y 75.00 Hz, MP275Q 60.00 Hz); if the CB242Y
+offers Adaptive Sync it shows as "Variable" under Displays, to be turned
+on there and tried with vsync on, in the borderless window.
+
+**Found on the way: a scripted Escape in a world stalls the loop.**
+After `key@Escape` (the pause menu) each frame waits about a second in
+`nextDrawable` (the drawable isn't given back), windowed or borderless,
+and the run crawls; the same with F5 set aside, so it is older. Clicking
+through the title screen's menus is fine, so F5's menu was checked there.
 
 #### F6. The grass's sway switched off (from reading)
 

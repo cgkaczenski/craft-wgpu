@@ -293,6 +293,18 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.ToggleButton("FXAA", Colors_White, &getShadingSettings().FXAA, programData.ui.buttonTexture,
 		Colors_Gray);
 
+	// Roadmap F5.
+	programData.ui.menuRenderer.toggleOptions("Vsync: ", "OFF|ON", &getShadingSettings().vsync, true,
+		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"On: no tearing, but a frame a little too slow waits for the next refresh.\n"
+		"Off: every frame is shown as soon as it is done, with tearing.");
+	if (!getShadingSettings().vsync)
+	{
+		programData.ui.menuRenderer.toggleOptions("Frame cap: ", "NONE|DISPLAY RATE|60", &getShadingSettings().frameCap,
+			true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+			"Holds the frame rate steady: frames come evenly, still with tearing.");
+	}
+
 
 }
 
@@ -908,6 +920,8 @@ void saveShadingSettings()
 	SET_INT(grassDetail);
 	SET_INT(grassReach);
 	SET_INT(grassShadows);
+	SET_INT(vsync);
+	SET_INT(frameCap);
 	SET_VEC3(toneMapLift);
 	SET_VEC3(toneMapGain);
 
@@ -965,6 +979,8 @@ void loadShadingSettings()
 		GET_INT(grassDetail);
 		GET_INT(grassReach);
 		GET_INT(grassShadows);
+		GET_INT(vsync);
+		GET_INT(frameCap);
 
 
 		void *rawData = 0;
@@ -1709,6 +1725,8 @@ void ShadingSettings::normalize()
 	grassDetail = glm::clamp(grassDetail, 0, 3);
 	grassReach = glm::clamp(grassReach, 0, 3);
 	grassShadows = glm::clamp(grassShadows, 0, 1);
+	vsync = glm::clamp(vsync, 0, 1);
+	frameCap = glm::clamp(frameCap, 0, 2);
 	glm::vec3 toneMapLift = glm::clamp(toneMapLift ,glm::vec3(0.f), glm::vec3(1));
 	glm::vec3 toneMapGain = glm::clamp(toneMapGain, glm::vec3(0.f), glm::vec3(1));
 

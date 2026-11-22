@@ -118,6 +118,12 @@ namespace
 		int surfaceHeight = 0;
 		bool surfaceConfigured = false;
 		bool firstFramePresented = false;
+		// Vsync (Fifo) or not (Immediate, when the surface offers it): set by
+		// wgpuSetVsync; OURCRAFT_VSYNC=0/1 holds it for test runs.
+		bool vsync = true;
+		bool vsyncFromEnvironment = false;
+		bool immediateOffered = false;
+		bool presentModeChanged = false; // applied by the next wgpuBeginFrame
 
 		// 2, then R2: a render pipeline bakes in its colour target's format and
 		// its blend state, so "the pipeline" is really one per (format, blend)
@@ -644,19 +650,16 @@ namespace
 		config.viewFormatCount = 0;
 		config.viewFormats = nullptr;
 		config.alphaMode = CompositeAlphaMode::Auto;
-		config.presentMode = PresentMode::Fifo; // vsync, always supported
-		// OURCRAFT_VSYNC=0: Immediate, for timing a frame's cost without
-		// the refresh's steps (roadmap F0; this Mac offers it, logged at start).
-		if (const char *env = std::getenv("OURCRAFT_VSYNC"); env && std::atoi(env) == 0)
-		{
-			config.presentMode = PresentMode::Immediate;
-		}
+		// Fifo is vsync and always supported; Immediate shows each frame when
+		// it is done, tearing (roadmap F5).
+		config.presentMode = (g.vsync || !g.immediateOffered) ? PresentMode::Fifo : PresentMode::Immediate;
 
 		g.surface.configure(config);
 		g.surfaceWidth = w;
 		g.surfaceHeight = h;
 		g.surfaceConfigured = true;
-		std::cout << "WebGPU surface configured at " << w << "x" << h << "\n";
+		std::cout << "WebGPU surface configured at " << w << "x" << h << ", "
+			<< (config.presentMode == PresentMode::Fifo ? "vsync (Fifo)" : "no vsync (Immediate)") << "\n";
 		std::cout.flush();
 	}
 
@@ -3268,11 +3271,17 @@ bool wgpuInit(WGPUSurface surface, int width, int height)
 	for (size_t i = 0; i < caps.presentModeCount; i++)
 	{
 		const PresentMode m = caps.presentModes[i];
+		if (m == PresentMode::Immediate) { g.immediateOffered = true; }
 		std::cout << " " << (m == PresentMode::Fifo ? "Fifo" : m == PresentMode::FifoRelaxed ? "FifoRelaxed"
 			: m == PresentMode::Immediate ? "Immediate" : m == PresentMode::Mailbox ? "Mailbox" : "?");
 	}
 	std::cout << "\n";
 	caps.freeMembers();
+	if (const char *env = std::getenv("OURCRAFT_VSYNC"))
+	{
+		g.vsync = std::atoi(env) != 0;
+		g.vsyncFromEnvironment = true;
+	}
 
 	// Configure the surface: this is the OpenGL default framebuffer plus
 	//    swap interval, expressed as an explicit object.
@@ -3368,6 +3377,20 @@ bool wgpuTakeFrameCapture(std::vector<unsigned char> &rgba, int &width, int &hei
 	return true;
 }
 
+void wgpuSetVsync(bool vsync)
+{
+	if (g.vsyncFromEnvironment || vsync == g.vsync) { return; }
+	g.vsync = vsync;
+	if (!g.vsync && !g.immediateOffered)
+	{
+		std::cout << "WebGPU: the surface offers no Immediate present mode; vsync stays on\n";
+	}
+	// Not now: this is called during a frame, while the frame's surface
+	// texture is held, and the surface can't be configured again until it
+	// is presented. The next wgpuBeginFrame does it, before it acquires.
+	g.presentModeChanged = true;
+}
+
 void wgpuResize(int width, int height)
 {
 	if (!g.surface) { return; }
@@ -3395,6 +3418,13 @@ void wgpuBeginFrame()
 	// Outdated. The Outdated/Lost path below stays as a backstop for backends
 	// that do report it.
 	if (!g.surfaceConfigured) { return; } // minimized, or resize not pushed yet
+
+	// wgpuSetVsync's change, now that no surface texture is held.
+	if (g.presentModeChanged)
+	{
+		g.presentModeChanged = false;
+		configureSurface(g.surfaceWidth, g.surfaceHeight);
+	}
 
 	// F7: a final effect can be set or cleared at any time, and setting one is
 	// what makes the frame's target exist. Checking here rather than in the

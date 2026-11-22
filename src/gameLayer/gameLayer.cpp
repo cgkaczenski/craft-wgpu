@@ -18,6 +18,7 @@
 #include "rendering/UiEngine.h"
 #include "glui/glui.h"
 #include "gamePlayLogic.h"
+#include "rendering/renderSettings.h"
 #include "multyPlayer/splitUpdatesLogic.h"
 #include <rendering/renderSettings.h>
 #include <ourJson.h>
@@ -509,6 +510,16 @@ bool gameLogic(float deltaTime)
 	if (platform::isKeyPressedOn(platform::Button::F11))
 	{
 		platform::setFullScreen(!platform::isFullScreen());
+	}
+
+	// Roadmap F5: vsync, and the frame cap while it is off.
+	{
+		const ShadingSettings &s = getShadingSettings();
+		platform::setVsync(s.vsync != 0);
+		float cap = 0;
+		if (!s.vsync && s.frameCap == 1) { cap = (float)platform::getRefreshRate(); }
+		if (!s.vsync && s.frameCap == 2) { cap = 60; }
+		platform::setFrameCap(cap);
 	}
 
 
