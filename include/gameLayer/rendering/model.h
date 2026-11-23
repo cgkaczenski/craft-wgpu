@@ -243,6 +243,12 @@ struct ModelsManager
 		flowerButtercupModel,
 		flowerBellflowerModel,
 		flowerSeedHeadModel,
+		// Roadmap M7: the far grass cards pictured from the curved blades
+		// (tools/blender/build_far_cards.py), drawn in grassBushFarModel's
+		// faces' place by the shader (GrassTechniques::bladeCards), so a
+		// chunk needs no rebake to switch. Its faces with their backs must
+		// be no more than grassBushFarModel's.
+		grassFarCardsModel,
 
 		BLOCK_MODELS_COUNT
 

@@ -108,8 +108,8 @@ namespace
 		glm::vec4 shellColour;       // rgb linear, w 1 for the layer view
 		glm::vec4 shellShade;        // x the occlusion's attenuation, y its bias, z the push's strength
 		glm::vec4 ripples[64];       // the rings on the water, two each (Lighting's ripples); animation.w how many
-		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all
-		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*); yz the bush model's middle (M0)
+		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all; z the far tuft's first row, w the blade cards' (M7, 0 none)
+		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*); yz the bush model's middle (M0); w the blade cards' faces (M7)
 		glm::vec4 flowerSetup;       // roadmap M6: x the flower kinds loaded (0 none), y the most quads of any kind
 		glm::vec4 flowerKinds[4];    // roadmap M6: each kind's x first corner row, y quads, z height in blocks
 	};
@@ -915,6 +915,11 @@ namespace
 		float bushKeepFar = grassDetailKeepFar[1];
 		// The far grass cards' fade (setGrassFarCards), in blocks.
 		glm::vec2 grassFar = glm::vec2(0.f);
+		// Roadmap M7 (setGrassFarCardModels): the far tuft's first row, and
+		// the blade cards' first row and faces (0: not loaded).
+		int farTuftFirst = 0;
+		int bladeCardsFirst = 0;
+		int bladeCardsFaces = 0;
 		// The grass's counts (grassCounts): this frame's draws, on the CPU,
 		// and its fragments, counted on the GPU by a pass of its own
 		// (fs_*Count: an atomic per fragment the cut leaves, and another
@@ -6254,19 +6259,24 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		return v;
 	}();
 	if (farFromEnvironment.x >= 0.f) { w.grassFar = farFromEnvironment; }
-	uniforms.grassFar = glm::vec4(w.grassFar, 0.f, 0.f);
+	// zw (roadmap M7): the far tuft's first row and the blade cards' (0: the
+	// old far cards), their faces in grassSwitches.w.
+	uniforms.grassFar = glm::vec4(w.grassFar, (float)w.farTuftFirst,
+		w.bladeCardsFaces > 0 ? (float)w.bladeCardsFirst : 0.f);
 	{
 		const GrassTechniques &t = w.techniques;
 		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
 			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u)
 			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u)
-			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u) | (t.flowers ? 8192u : 0u);
+			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u) | (t.flowers ? 8192u : 0u)
+			| (t.bladeCards ? 16384u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.
 		const glm::vec2 centre = w.clumpInUse ? glm::vec2(0.f) : glm::vec2(0.075f, 0.002f);
-		uniforms.grassSwitches = glm::vec4((float)bits, centre.x, centre.y, 0.f);
+		// w: the blade cards' faces (roadmap M7, setGrassFarCardModels).
+		uniforms.grassSwitches = glm::vec4((float)bits, centre.x, centre.y, (float)w.bladeCardsFaces);
 		uniforms.flowerSetup = glm::vec4((float)w.flowerKinds, (float)w.flowerMaxQuads, 0.f, 0.f);
 		for (int k = 0; k < grassFlowerKindsMax; k++) { uniforms.flowerKinds[k] = w.flowerKindData[k]; }
 	}
@@ -7552,6 +7562,20 @@ void setGrassLowPolyClump(int firstRow, int quads)
 	w.clumpFirst = firstRow;
 	w.clumpQuads = quads > 0 ? (uint32_t)quads : 0;
 	pickBushModel();
+}
+
+void setGrassFarCardModels(int farFirstRow, int farFaces, int cardsFirstRow, int cardsFaces)
+{
+	w.farTuftFirst = farFirstRow;
+	w.bladeCardsFirst = cardsFirstRow;
+	// Two faces a card (its front and back); no more than the far tuft's.
+	const bool fits = cardsFaces > 0 && cardsFaces % 2 == 0 && cardsFaces <= farFaces;
+	w.bladeCardsFaces = fits ? cardsFaces : 0;
+	if (!fits)
+	{
+		std::cout << "WebGPU world: far grass cards (M7) with " << cardsFaces << " faces don't fit the far tuft's "
+			<< farFaces << "; the old far cards stay\n";
+	}
 }
 
 void setGrassFlowers(const int firstRows[], const int quads[], const float heights[], int kinds)

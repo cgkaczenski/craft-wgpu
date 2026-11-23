@@ -786,6 +786,7 @@ void ModelsManager::loadAllModels(std::string path, bool reportErrors)
 		"flowerButtercup.glb",
 		"flowerBellflower.glb",
 		"flowerSeedHead.glb",
+		"grassFarCards.glb",
 	};
 
 	static_assert(sizeof(blockModelsNames) / sizeof(blockModelsNames[0]) == BLOCK_MODELS_COUNT);
@@ -831,12 +832,16 @@ void ModelsManager::loadAllModels(std::string path, bool reportErrors)
 		if (!blockModels[i].vertices.size())
 		{
 			loadBlockModel((path + blockModelsNames[i]).c_str(), blockModels[i]);
-			if (i == grassBushFarModel)
+			if (i == grassBushFarModel || i == grassFarCardsModel)
 			{
 				addCardBacks(blockModels[i]);
 				if (blockModels[i].vertices.empty())
 				{
-					std::cout << "Error loading: " << path << "grassBushFar.glb\n";
+					std::cout << "Error loading: " << path << blockModelsNames[i] << "\n";
+				}
+				if (i == grassFarCardsModel)
+				{
+					std::cout << "Far grass cards (M7): " << blockModels[i].vertices.size() / 24 << " cards\n";
 				}
 			}
 			// One quad per card. With none of them kept, the grass up close stays

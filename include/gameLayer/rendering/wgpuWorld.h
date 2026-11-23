@@ -264,6 +264,12 @@ namespace wgpuWorld
 	// first corner-table row, its quads (one turn of it) and its height in
 	// blocks; up to grassFlowerKindsMax. A kind with no quads ends the list.
 	void setGrassFlowers(const int firstRows[], const int quads[], const float heights[], int kinds);
+	// Roadmap M7: the far tuft model's first corner-table row and faces
+	// (grassBushFar.glb, as the chunks bake it), and the cards pictured from
+	// the curved blades (grassFarCards.glb) drawn in those faces' place when
+	// GrassTechniques::bladeCards is on. Cards with more faces than the far
+	// tuft, or none, leave the old far cards.
+	void setGrassFarCardModels(int farFirstRow, int farFaces, int cardsFirstRow, int cardsFaces);
 
 	// The corner table (4 corners x 3 floats per face orientation) and the UV
 	// table (4 corners x 2 floats) that Renderer::recreateBlockGeometryData
@@ -625,6 +631,13 @@ namespace wgpuWorld
 		// a few a block at most, in patches, thinning out with distance.
 		// Wherever the grass's cells are drawn (any grass style). Off: none.
 		bool flowers = true;
+		// Roadmap M7: the far grass (the chunks' tufts past the blades'
+		// reach) as cards pictured from the curved blades themselves
+		// (tools/blender/build_far_cards.py; chunkFaces.wgsl's faceVertex),
+		// with each tuft's own colour, so no change is seen where the
+		// blades take over. Only with curvedBlades. Off: the tall-grass
+		// sprite on grassBushFar.glb, recoloured (farRecolour).
+		bool bladeCards = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

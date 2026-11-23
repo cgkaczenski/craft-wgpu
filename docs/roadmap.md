@@ -2059,6 +2059,127 @@ The far cards (`grassBushFar.glb`) and, if kept, the near bush use it.
 where the blades take over from the cards, in screenshots; then one reading
 on a contact sheet, as the far grass is on every screen.
 
+**Built (2026-11-22)** in Blender, as the route quicker to get right: the
+blades' code is short enough to copy into Python, and the pictures can be
+looked at before the game is started. On by default
+(`GrassTechniques::bladeCards`, switch bit 16384, preset key `bladeCards`,
+the bench panel's "Far cards from the blades (M7)"); in the game Settings,
+Rendering, Grass, "Grass far cards" (OLD|FROM THE BLADES, saved as
+`grassFarCards`, on by default; `OURCRAFT_GRASS_FAR_CARDS=0|1` holds it for
+test runs). The bench preset "Curved old far cards" (`bladeCards = 0`) is
+the old look, to compare with "Curved blades". It only applies with curved
+blades: the mesh clump and the card bush keep the old far cards, which
+match their own near grass.
+- **The pictures.** `tools/blender/build_far_cards.py` (live through the
+  connector, or headless: `Blender -b --factory-startup --python
+  tools/blender/build_far_cards.py`) builds a tuft of curved blades as
+  `bladeVertex` does: the spot sequence, the pull toward a clump's middle,
+  heights, leans and the Bezier, M2's kinds and curl from
+  `grassBladeShapes.wgsl` (parsed, so a new table is picked up), and M1's
+  colours from each tall-grass sprite's own texels (the `ourcraft` pack's
+  `grass.png`, `yellowGrass.png`, `snowGrass.png`), the clump's hue and
+  the blade's tint baked in. The colour is worked out four times between
+  two of the table's levels, so it follows `bladeColour`'s smoothsteps as
+  the fragment stage does. 16 blades a picture, 1.6 times as wide as near
+  (the far band keeps 20-32 a tuft, widened by `sqrt(64 / kept)`), seen
+  side on by an orthographic camera. Workbench renders the vertex colours
+  flat to an EXR (linear, checked exact against a known colour) at 8 times
+  the picture's size; each texel is opaque where blades cover more than
+  0.35 of it, its colour their mean in linear light, and clear texels take
+  the nearest opaque colour, so the mips don't pull in a grey edge.
+- **What it writes.** Twelve 32×32 pictures, four tufts each in green,
+  yellow and snowy, as block textures:
+  `resources/assets/blocks/grassFarCards/<biome><n>.png`
+  (`blocksLoader.cpp`'s texture names 147-158). Through the block texture
+  array they get the sprites' mips, nearest sampler and PSX handling with
+  no new binding. The cards: `resources/assets/models/grassFarCards.glb`,
+  three crossed quads 60 degrees apart, 1.25 blocks wide and tall (the
+  blades reach 0.83 up and 0.69 out for 98% of their points), so 25.6
+  texels a block, square. A contact sheet of the pictures,
+  `resources/assets/textures/grassFarCards_sheet.png`, for looking at.
+- **Drawn in the far tuft's place, no rebake.** The chunks still bake
+  `grassBushFar.glb`'s faces for each tall-grass block. With the switch on,
+  `faceVertex` reads each of those faces' corners and UVs from the new
+  model's rows instead (`u.grassFar.z` the far tuft's first row,
+  `u.grassFar.w` the cards', `u.grassSwitches.w` their faces with their
+  backs, from `setGrassFarCardModels`); faces past the cards' six collapse.
+  So a preset or the setting switches it at once, and the P2 trimming, the
+  fade before half-detail chunks and the shadows are unchanged. Each tuft's
+  cards are turned by a hash of the block (`bladeCardTurned`, before the
+  sway), each card takes one of its biome's four pictures by a hash
+  (`bladeCardSlot`), and a card is marked `blade.w` 1.25 for the fragment
+  stage.
+- **Lit as a blade.** Taking the sun straight from above, as the sprites
+  do, the cards were clearly darker than the blades with an afternoon
+  sun: a curved blade takes it by its own normal turned to the sun and
+  half way to upright (`sunFacing`). A blade card now takes it the same
+  way by its face's normal, so with random turns the field averages what
+  the blades do. `farGrassColour` and the root fade leave blade cards
+  alone: their colour and dark roots are in the picture.
+- **One green, near and far.** M1 eased a green blade's body to
+  `cardColour` (the photographic bush's mean) toward the hand-over, only so
+  it met the old cards; the far meadow read as a dry olive. With the blade
+  cards drawn the body stays the near green to the end (`bladeColour`'s
+  ease is 0), and the green pictures are made in it. With the switch off
+  the ease is as before.
+
+What the screenshots show (1280×720, view distance 12, sun held at 0.444,
+clear weather; test2Tmp lawn and meadow bookmarks, and the same raised 6
+blocks and looking down 12 degrees through a temporary
+`resources/grassBench.txt`, since at eye level the field past the reach is
+a few rows of pixels under the horizon):
+- **The yellow lawn, raised.** Old: past the reach a flat rusty-orange
+  band of blobs, a different colour from the golden blades. New: tufts of
+  the blades' gold carry on to the horizon. Stepped forward 4 blocks at a
+  time (four shots) the place where cards become blades isn't found.
+- **The meadow, raised, facing the sun.** Old: yellow-olive blobs under
+  the trees. New: green tufts with lit tips continuing the near blades;
+  three steps forward show no seam. The yellow field beside it matches its
+  blades too.
+- **At eye level** (a walk west across the lawn, five frames): the far
+  band continues the blades where the old one darkened to a brown strip,
+  and the green field beyond the river keeps its colour.
+- **PSX look** (`OURCRAFT_PSX=2`): the cards sit in its grain, no seams.
+- View 12 was enough to show the far grass: the cards end at the Grass
+  detail setting's distance or before half-detail chunks, not at the view
+  distance.
+- **Not seen yet:** a snowy biome (none at the test2 bookmarks; its
+  pictures are on the contact sheet); shimmer in motion (stills can't show
+  it; the mips are the sprites').
+- **Knobs:** blades a picture (`BLADES`, 16: the far field shows a little
+  more ground between tufts than the blades near), the width (`WIDEN`),
+  the cut-out's threshold (`COVER`), the card size.
+
+The contact sheet, the one reading the milestone allows ("Curved blades"
+against "Curved old far cards", test2 meadow and lawn at eye level and
+horizon, the looking-down views left out as they show no far grass; frames
+1920×1080, view 50, LOD 1, Grass detail medium, reach 32, 120 GPU readings
+a tile):
+
+| | Old far cards | Blade cards | Difference |
+|---|---|---|---|
+| Lawn horizon: opaque pass | 7.10 ms | 7.06 ms | -0.04 |
+| Lawn horizon: shadow 2 | 5.19 ms | 5.36 ms | +0.18 |
+| Lawn horizon: frame | 12.35 ms | 12.25 ms | -0.10 |
+| Lawn eye level: opaque pass | 10.09 ms | 10.18 ms | +0.08 |
+| Lawn eye level: shadow 2 | 5.48 ms | 5.52 ms | +0.04 |
+| Lawn eye level: frame | 15.50 ms | 15.52 ms | +0.02 |
+| Grass pass (blades), all four | 0.97-1.13 ms | 0.97-1.12 ms | none |
+
+- The far cards are chunk faces, so their cost is in the opaque pass and
+  the shadow cascades, not the grass pass, which is unchanged.
+- **Only the lawn's tiles compare.** Their faces match between the two
+  presets (1.86M and 2.75-2.76M opaque, 4.93M and 5.46-5.47M in the far
+  cascade). The meadow's don't: the first preset drew 2.07M opaque faces
+  and 5.50M in the far cascade against the second's 1.92M and 5.20M, as
+  chunks were still coming in at view 50, so its +0.37-0.42 ms frame is
+  mostly a bigger scene. Two of the four old-card tiles and one of the new
+  were flagged "scene moved".
+- So the blade cards cost about what the old ones did: the opaque pass
+  within 0.1 ms either way, the far shadow cascade up to 0.2 ms more (the
+  cards are bigger, 1.25 blocks a side against 0.9 tall, though there are
+  six faces drawn against ten), the frame within the readings' spread.
+
 #### M8. Bands: curved blades near, cards beyond
 
 G5 with M7's cards: curved blades out to 0.38 of the reach, where they

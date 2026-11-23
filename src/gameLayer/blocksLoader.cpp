@@ -170,6 +170,22 @@ const char *texturesNames[] = {
 	"grassDecal/full",		//145
 	"grassDecal/3sides",	//146
 
+	// Roadmap M7: the far grass cards' pictures, made from the curved blades
+	// by tools/blender/build_far_cards.py: four tufts, green, yellow and
+	// snowy (grass.wgsl's bladeCardFirst and bladeCardVariants: keep them
+	// alike). Drawn on grassFarCards.glb in the far tuft's place.
+	"grassFarCards/green0",	//147
+	"grassFarCards/green1",	//148
+	"grassFarCards/green2",	//149
+	"grassFarCards/green3",	//150
+	"grassFarCards/yellow0",	//151
+	"grassFarCards/yellow1",	//152
+	"grassFarCards/yellow2",	//153
+	"grassFarCards/yellow3",	//154
+	"grassFarCards/snow0",	//155
+	"grassFarCards/snow1",	//156
+	"grassFarCards/snow2",	//157
+	"grassFarCards/snow3",	//158
 
 };
 

@@ -501,10 +501,10 @@ fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u
     // Roadmap F6: the grass standing still, its waves not summed.
     let grassStill = !grassSwitch(grassSwitchSway);
     if (tuft) {
-        if (grassStill) { return cornerShape(orientation, corner); }
+        if (grassStill) { return bladeCardTurned(orientation, cornerShape(orientation, corner), facePosition); }
         // The far grass bush (grassBushFar.glb). Its cards are not the crossed
         // sprite's rows, so a corner sways when it is off the ground.
-        var shape = cornerShape(orientation, corner);
+        var shape = bladeCardTurned(orientation, cornerShape(orientation, corner), facePosition);
         let mask = select(0.0, 1.0, shape.y > -0.2);
         let dir = normalize(vec2f(0.5, 1.0));
         let dir2 = normalize(vec2f(0.9, 1.0));
@@ -605,6 +605,13 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     // Tall grass is the tuft model, not orientations 6-9. Flowers and cobwebs
     // still use those rows.
     let tuft = (flags & tallGrassFlag) != 0u;
+    // Roadmap M7: the far tuft's faces drawn as the cards pictured from the
+    // curved blades (bladeCardFace), a face past theirs not at all.
+    var bladeCard = -1;
+    if (tuft) {
+        bladeCard = bladeCardFace(orientation);
+        if (bladeCard >= 0) { orientation = i32(u.grassFar.w) + (orientation - i32(u.grassFar.z)); }
+    }
     var shape = animatedCorner(orientation, corner, facePosition, surface, tuft);
     // Half-detail water's surface (roadmap P1): the same long waves as
     // full detail's, and as far under the block's top, so it moves and
@@ -613,7 +620,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         let waves = waterWaves(waveCoordinate(facePosition.xz + shape.xz), waveVertexCount, 0.0);
         shape.y += waves.height - 0.08;
     }
-    if (tuft && grassSwitch(grassSwitchTuftJitter)) {
+    if (tuft && grassSwitch(grassSwitchTuftJitter) && bladeCard == -1) {
         // Off the block's middle and wider by the same hash as its near bush
         // (bushVertex), so the rows aren't straight past the bush's reach
         // and a tuft doesn't move at the hand-off.
@@ -644,7 +651,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     // ground's grass tint, and are not drawn past u.grassFar.y, in every
     // shadow cascade too: before half-detail chunks begin, where they used
     // to vanish all at once (wgpuWorld's setGrassFarCards).
-    if (tuft && !grassSwitch(grassSwitchFarCards)) { shape = vec3f(0.0, -0.5, 0.0); }
+    if (tuft && (!grassSwitch(grassSwitchFarCards) || bladeCard == -2)) { shape = vec3f(0.0, -0.5, 0.0); }
     if (tuft && u.grassFar.y > 0.0) {
         let away = length(vec2f(blockPosition.xz - u.positionInt.xz) - u.positionFloat.xz);
         dissolve = max(dissolve, smoothstep(u.grassFar.x, u.grassFar.y, away));
@@ -705,6 +712,15 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     // whether its feet fade to the roots' colour (grassSpriteGreen).
     out.blade = vec4f(0.0, dissolve, select(0.0, 1.0, tuft && grassSpriteGreen(textureIndex)),
         select(0.0, 1.0, tuft));
+    // Roadmap M7: a card pictured from the blades: its tuft's biome's
+    // picture (blade.w 1.25, bladeCard).
+    if (bladeCard >= 0) {
+        let slot = bladeCardSlot(textureIndex, blockPosition, u32(bladeCard));
+        out.layer = textureLayers[slot] & layerMask;
+        out.normalLayer = textureLayers[slot + 1u] & layerMask;
+        out.materialLayer = textureLayers[slot + 2u] & layerMask;
+        out.blade.w = bladeCardMark;
+    }
     return out;
 }
 
@@ -1024,7 +1040,11 @@ fn sunFacing(in: VertexOutput) -> vec3f {
     // sun's side, as light through the blade lights both of its faces, and
     // half way to straight up: no line through the camera, as either face
     // takes the sun, and the blades edge on to it darker than those facing it.
-    if (in.blade.x > 0.0 && grassSwitch(grassSwitchCurved)) {
+    // Roadmap M7: a card pictured from the blades is lit as a blade that
+    // faces its way (its face's normal), so the far field takes the sun
+    // as the blades do where they hand over; straight up, it was darker
+    // than they are with the sun anywhere but high.
+    if ((in.blade.x > 0.0 && grassSwitch(grassSwitchCurved)) || isBladeCard(in)) {
         let n = normalize(in.normal);
         let toSun = n * select(-1.0, 1.0, dot(n, u.sunDirection.xyz) >= 0.0);
         return normalize(vec3f(0.0, 1.0, 0.0) + toSun);

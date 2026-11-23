@@ -71,6 +71,7 @@ const grassSwitchBladeShapes = 1024u; // roadmap M2: the curved blades' kinds, d
 const grassSwitchBladeLight = 2048u; // roadmap M3: the sun through the curved blades, and their sheen (bladeVertex, bladeLight)
 const grassSwitchClumpShade = 4096u; // roadmap M5: the ground's shade follows the clumps, not a dither (bladeGroundShadeOf)
 const grassSwitchFlowers = 8192u;   // roadmap M6: flowers and seed heads among the blades (flowerVertex, flowerColour)
+const grassSwitchBladeCards = 16384u; // roadmap M7: the far cards pictured from the curved blades (bladeCardFace, bladeColour, sunFacing)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // Roadmap M2: the blade kinds' table (bladeShapeTable and the rest),
@@ -366,12 +367,71 @@ fn pictureGreen(mean: vec3f) -> f32 {
     return smoothstep(1.15, 1.6, mean.g / max(max(mean.r, mean.b), 0.001));
 }
 
+// ---- Roadmap M7: far cards pictured from the curved blades ----------------
+// tools/blender/build_far_cards.py builds a tuft of curved blades as
+// bladeVertex does (M2's kinds, M1's colours: a green blade's near body,
+// which bladeColour keeps to the hand-over while they are drawn) and pictures it side
+// on, orthographic, at 25.6 texels a block, cut out: bladeCardVariants
+// tufts, for the green, yellow and snowy tall grass each. The pictures are
+// block textures (blocksLoader.cpp's texturesNames "grassFarCards/...",
+// from bladeCardFirst), so they have the sprites' mips and sampler; the
+// cards are grassFarCards.glb, drawn in the far tuft model's faces' place
+// (u.grassFar.z its first row, u.grassFar.w the cards', u.grassSwitches.w
+// their faces with their backs), so no chunk is rebaked to switch.
+const bladeCardFirst = 147u;
+const bladeCardVariants = 4u;
+const bladeCardMark = 1.25; // blade.w of a blade card (a far sprite card is 1)
+
+fn bladeCardsDrawn() -> bool {
+    return grassSwitch(grassSwitchBladeCards) && grassSwitch(grassSwitchCurved) && u.grassFar.w > 0.0
+        && u.grassSwitches.w > 0.0;
+}
+
+// Which of the blade cards' faces a far tuft's face (its corner row) is
+// drawn as: its number among them, -2 for a face past theirs (not drawn),
+// -1 when the blade cards aren't drawn.
+fn bladeCardFace(orientation: i32) -> i32 {
+    if (!bladeCardsDrawn()) { return -1; }
+    let face = orientation - i32(u.grassFar.z);
+    if (face < 0 || face >= i32(u.grassSwitches.w)) { return -2; }
+    return face;
+}
+
+// A blade card's corner (its row among the blade cards') turned about the
+// upright by its tuft's own angle, so the tufts' cards don't line up from
+// block to block. Any other corner as it is.
+fn bladeCardTurned(orientation: i32, shape: vec3f, facePosition: vec3f) -> vec3f {
+    let first = i32(u.grassFar.w);
+    if (first <= 0 || orientation < first || orientation >= first + i32(u.grassSwitches.w)) { return shape; }
+    let a = bladeHash(vec3i(facePosition), 6029u).x * 6.2831853;
+    let c = cos(a);
+    let s = sin(a);
+    return vec3f(shape.x * c - shape.z * s, shape.y, shape.x * s + shape.z * c);
+}
+
+// A blade card's texture slot: its tuft's biome (the yellow and snowy tall
+// grass by slot, as grassSpriteGreen), and a picture by a hash of the block
+// and the card (a card's back, the same card, the same picture).
+fn bladeCardSlot(textureIndex: u32, blockPosition: vec3i, face: u32) -> u32 {
+    let card = face % max(u32(u.grassSwitches.w) / 2u, 1u);
+    var biome = 0u;
+    if (textureIndex == 97u * 4u) { biome = 1u; }
+    if (textureIndex == 82u * 4u) { biome = 2u; }
+    let pick = min(u32(bladeHash(blockPosition, 6131u + card).x * f32(bladeCardVariants)), bladeCardVariants - 1u);
+    return (bladeCardFirst + biome * bladeCardVariants + pick) * 4u;
+}
+
+fn isBladeCard(in: VertexOutput) -> bool {
+    return in.blade.x <= 0.0 && abs(in.blade.w - bladeCardMark) < 0.01;
+}
+
 // A far green card (blade.w 1, blade.z from grassSpriteGreen) recoloured to
 // cardColour, by the ratio of that to the sprite's mean, so the sprite's own
 // light and dark stay. Yellow and snow tufts, and a painted one, keep the
 // sprite. A generated blade's w is which blade it is, so blade.x stays out.
+// A blade card (M7) has its colour in its picture.
 fn farGrassColour(in: VertexOutput, albedo: vec3f) -> vec3f {
-    if (!grassSwitch(grassSwitchFarRecolour)) { return albedo; }
+    if (!grassSwitch(grassSwitchFarRecolour) || isBladeCard(in)) { return albedo; }
     if (in.blade.x > 0.0 || in.blade.w < 0.5 || in.blade.w >= 1.5 || in.blade.z <= 0.0
         || in.colors != 0u) { return albedo; }
     let mean = max(toLinear(pictureMean(in.layer).rgb), vec3f(0.004));
@@ -427,7 +487,11 @@ fn bladeColour(in: VertexOutput, texel: vec3f) -> vec3f {
     var tip = own * vec3f(1.2, 1.2, 1.1);
     if (green) {
         let shade = clamp(dot(own, luma) / dot(grassSpriteMean, luma), 0.8, 1.2);
-        body = mix(mix(cardColour, grassSpriteMean, 0.5), cardColour, in.blade.z) * shade;
+        // Roadmap M7: with the far cards pictured from the blades, the
+        // body stays the near green to the end, as the cards are; the ease
+        // to cardColour was to meet the old cards.
+        let ease = select(in.blade.z, 0.0, bladeCardsDrawn());
+        body = mix(mix(cardColour, grassSpriteMean, 0.5), cardColour, ease) * shade;
         root = grassRootColour;
         tip = body * vec3f(1.3, 1.45, 1.1);
     }
@@ -523,8 +587,9 @@ fn bladeLight(in: VertexOutput, albedo: vec3f, sun: vec3f, shadow: f32) -> vec3f
 // A grass card's foot (the near bush, blade.w 2, or the far cards, w 1):
 // how far it has faded to grassRootColour, 1 at the ground.
 // Only the plain green tuft's (blade.z, from grassSpriteGreen).
+// A blade card (M7) has its blades' dark roots in its picture already.
 fn grassRootFade(in: VertexOutput) -> f32 {
-    if (in.blade.x > 0.0 || in.blade.w < 1.0 || !grassSwitch(grassSwitchRootFade)) { return 0.0; }
+    if (in.blade.x > 0.0 || in.blade.w < 1.0 || !grassSwitch(grassSwitchRootFade) || isBladeCard(in)) { return 0.0; }
     return in.blade.z * (1.0 - smoothstep(0.0, grassRootHeight, in.inBlock.y + 0.5));
 }
 

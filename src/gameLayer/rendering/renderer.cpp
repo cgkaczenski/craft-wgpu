@@ -1778,6 +1778,13 @@ void Renderer::recreateBlockGeometryData(ModelsManager &modelsManager)
 	// Roadmap M0: the low-poly clump, drawn by the same path when asked.
 	const BlockGeometryIndex &clump = blockGeometry[ModelsManager::grassLowPolyClumpModel];
 	wgpuWorld::setGrassLowPolyClump(clump.startIndex, clump.componentCount);
+	// Roadmap M7: the far tuft's faces, and the cards from the blades drawn
+	// in their place.
+	{
+		const BlockGeometryIndex &far = blockGeometry[ModelsManager::grassBushFarModel];
+		const BlockGeometryIndex &cards = blockGeometry[ModelsManager::grassFarCardsModel];
+		wgpuWorld::setGrassFarCardModels(far.startIndex, far.componentCount, cards.startIndex, cards.componentCount);
+	}
 	// Roadmap M6: the flowers, each kind's rows and its height.
 	{
 		const int first = ModelsManager::flowerDaisyModel;

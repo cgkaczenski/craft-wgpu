@@ -125,10 +125,15 @@ struct Uniforms {
     ripples: array<vec4f, 64>,
     // The far grass cards (chunkFaces.wgsl's faceVertex): x where they start
     // fading, y where they are gone, in blocks from the camera; y 0 keeps
-    // them all (wgpuWorld's setGrassFarCards).
+    // them all (wgpuWorld's setGrassFarCards). Roadmap M7: z the far tuft
+    // model's first corner row (grassBushFar.glb), w the first row of the
+    // cards pictured from the blades drawn in its faces' place
+    // (grassFarCards.glb; 0: not loaded); wgpuWorld's setGrassFarCardModels.
     grassFar: vec4f,
     // Roadmap G1: x the grass techniques' switches as bits
-    // (chunkFaces.wgsl's grassSwitch*; wgpuWorld's GrassTechniques).
+    // (chunkFaces.wgsl's grassSwitch*; wgpuWorld's GrassTechniques). yz
+    // the bush model's middle (M0). w the blade cards' faces, their backs
+    // included (roadmap M7).
     grassSwitches: vec4f,
     // Roadmap M6: the flowers (grass.wgsl's flowerVertex). x the kinds
     // loaded (0 none), y the most quads of any kind (a slot's vertices are
