@@ -605,6 +605,11 @@ namespace wgpuWorld
 		// sun, most at the thin tips) and a narrow sheen along each from its
 		// rounded normal (grass.wgsl's bladeLight). Off: lit as M2 left them.
 		bool bladeLight = true;
+		// Roadmap M5: the shade on the ground under the grass follows the
+		// curved blades' clumps, darkest under a clump's middle, in whole
+		// texels with no pattern (grass.wgsl's bladeGroundShadeOf). Off:
+		// the 4x4 dither's checkerboard. Only where groundShade is on.
+		bool clumpShade = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

@@ -19,7 +19,7 @@
 //  - Its own bind group 2: the grass's cells (Renderer's grassCellsInView).
 // And chunkFaces.wgsl calls back into it: faceVertex (bladeSpriteShare,
 // bladeShadowShare, bladeHash, grassSwitch), shade (farGrassColour,
-// grassGroundTint, grassRootFade, bladeGroundShaded, shellGround) and
+// grassGroundTint, grassRootFade, bladeGroundShadeOf, shellGround) and
 // fs_main (spriteDissolved, bladeDissolved). See docs/roadmap.md, G1.
 
 // ---- Grass blades -----------------------------------------------------------
@@ -69,6 +69,7 @@ const grassSwitchCurved = 256u;     // roadmap G3: the blades as curves, in clum
 const grassSwitchBladeColour = 512u; // roadmap M1: the blades' colour root to tip, clump hues, dry blades (bladeColour)
 const grassSwitchBladeShapes = 1024u; // roadmap M2: the curved blades' kinds, drawn in Blender (bladeVertex, bladeColour)
 const grassSwitchBladeLight = 2048u; // roadmap M3: the sun through the curved blades, and their sheen (bladeVertex, bladeLight)
+const grassSwitchClumpShade = 4096u; // roadmap M5: the ground's shade follows the clumps, not a dither (bladeGroundShadeOf)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // Roadmap M2: the blade kinds' table (bladeShapeTable and the rest),
@@ -215,8 +216,9 @@ fn spriteDissolved(in: VertexOutput) -> bool {
 // The ground under the blades: how much of it their roots and the shade of
 // them cover, 0..1, where a tuft stands (most of its block) and where short
 // grass does (the whole top, out to where the next block's grass meets it),
-// a little more in the lush patches. Shown as a dither (bladeGroundShaded),
-// so it is whole texels, darker or not, as the held light's bands are.
+// a little more in the lush patches. Shown in whole texels: by the clumps
+// (bladeGroundShadeOf, roadmap M5), or as a dither (bladeGroundShaded),
+// darker or not, as the held light's bands are.
 fn bladeGroundCover(in: VertexOutput) -> f32 {
     if (!grassSwitch(grassSwitchGroundShade)) { return 0.0; }
     if ((in.flags & bladeGroundFlag) == 0u || u.grass.x <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
@@ -251,6 +253,72 @@ fn bladeGroundShaded(in: VertexOutput) -> bool {
 
 // How dark a shaded texel of the ground under the blades is.
 const bladeGroundShade = 0.5;
+
+// Roadmap M5's cover, 0..1: like bladeGroundCover, but smooth from block to
+// block, where the dither hid the steps. Whole on a bare top (its blades
+// cross into the next block's), and under a tuft out to most of its block,
+// the bare tops' share at its edge; a little less out of the lush patches
+// (bladePatch at the texel, not per block); faded toward the edge of the
+// reach by the texel's own distance (`relative`, from the camera).
+fn bladeGroundClumpCover(in: VertexOutput, at: vec2f, relative: vec2f) -> f32 {
+    if (!grassSwitch(grassSwitchGroundShade)) { return 0.0; }
+    if ((in.flags & bladeGroundFlag) == 0u || u.grass.x <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
+    let shown = 1.0 - bladeSpriteShare(length(relative));
+    if (shown <= 0.0) { return 0.0; }
+    let bare = select(0.0, 0.85, u.grass.w > 0.0);
+    var cover = select(0.0, 1.0, u.grass.w > 0.0);
+    if ((in.flags & tuftAboveFlag) != 0u) {
+        cover = max(1.0 - smoothstep(0.2, 0.6, length(in.inBlock.xz)), bare);
+    }
+    let lush = smoothstep(0.25, 0.75, bladePatch(at));
+    return cover * mix(0.8, 1.0, lush) * shown * min(u.grass.z * 1.5, 1.0);
+}
+
+// Roadmap M5: the ground's shade follows the clumps the curved blades grow
+// in (bladeClumpAt), where the dither above laid a checkerboard over every
+// top. Each texel of the top (16 a block, so it stays on the blocks' grid)
+// takes one shade, worked out at its middle: darkest under a clump's middle,
+// where its blades stand thickest, lightest between clumps. The clumps'
+// points are jittered, and each texel moves the edge a little by a hash of
+// its own, so no pattern repeats. How much darker, times the cover
+// (bladeGroundClumpCover, which fades it with distance and toward a
+// tuft's edge): bladeGroundGap between clumps, so at eye level the gaps still read
+// as the shade under grass rather than the bright top, and bladeGroundUnder
+// under a clump's middle. The texture's own light and dark give way to its
+// mean, as litter and roots hide it: bladeGroundFlatten under a clump,
+// bladeGroundFlattenGap between them, so the block's texture repeating
+// every block shows less from above. Any ground, green, yellow or snowy,
+// darkens its own colour.
+const bladeGroundGap = 0.45;
+const bladeGroundUnder = 0.92;
+const bladeGroundFlatten = 0.6;
+const bladeGroundFlattenGap = 0.3;
+fn bladeGroundShadeOf(in: VertexOutput, albedo: vec3f) -> vec3f {
+    if (!grassSwitch(grassSwitchClumpShade)) { return select(albedo, albedo * bladeGroundShade, bladeGroundShaded(in)); }
+    let here = vec2f(in.blockPos.xz) + in.inBlock.xz;
+    let texel = vec2i(floor((here + 0.5) * 16.0));
+    // The texel's middle in the blades' own frame (a block's middle at its
+    // whole coordinates, as bladeVertex places them).
+    let at = (vec2f(texel) + 0.5) / 16.0 - 0.5;
+    let cover = bladeGroundClumpCover(in, at, in.relative.xz + at - here);
+    if (cover <= 0.0) { return albedo; }
+    let clump = bladeClumpAt(at);
+    let own = bladeHash(vec3i(texel.x, 70001, texel.y), 0u);
+    // 0 at the clump's middle; about 0.35-0.7 where its cell meets the next.
+    let d = length(at - clump.centre) / curvedClumpSpacing + (own.x - 0.5) * 0.16;
+    // Taller clumps (bladeVertex's height, clump.r.x) shade wider.
+    let under = 1.0 - smoothstep(0.12, mix(0.4, 0.6, clump.r.x), d);
+    // The ground's mean: its picture's, or the roots' colour where the tint
+    // has taken it (shade's groundTint).
+    let mean = toLinear(pictureMean(in.layer).rgb);
+    let tint = grassGroundTint(in) * pictureGreen(mean);
+    let groundMean = mix(mean, grassRootColour, tint);
+    let flattened = mix(albedo, groundMean, mix(bladeGroundFlattenGap, bladeGroundFlatten, under) * cover);
+    // The roots' colour is dark already: three quarters of the shade there,
+    // or the green ground goes black.
+    let dark = cover * mix(1.0, 0.75, tint) * (mix(bladeGroundGap, bladeGroundUnder, under) + (own.y - 0.5) * 0.06);
+    return flattened * (1.0 - clamp(dark, 0.0, 0.94));
+}
 
 // The colour grass roots and the ground between them share (linear): a dark
 // olive, about the near card clump's own green in its shade. The ground

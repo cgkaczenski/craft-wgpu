@@ -6200,7 +6200,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
 			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u)
 			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u)
-			| (t.bladeLight ? 2048u : 0u);
+			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.

@@ -1103,7 +1103,9 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
     }
     let rootFade = grassRootFade(in);
     if (rootFade > 0.0) { albedo = mix(albedo, grassRootColour, rootFade * 0.9); }
-    if (bladeGroundShaded(in)) { albedo *= bladeGroundShade; }
+    // The shade under the blades: roadmap M5's, by the clumps, or the
+    // dither's whole texels at bladeGroundShade.
+    albedo = bladeGroundShadeOf(in, albedo);
     // Under the shells the top is their layer 0: their colour, at the root.
     if (in.shell.x == 0.0 && shellGround(in)) { albedo = u.shellColour.rgb * shellOcclusion(0.0); }
 

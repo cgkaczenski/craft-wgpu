@@ -1878,6 +1878,66 @@ and snowy grounds.
 pattern shows; at eye level the gaps between clumps read as shade, not as
 the bright grass top.
 
+**Built (2026-11-22)** in `grass.wgsl`'s `bladeGroundShadeOf`, called from
+`shade` in `chunkFaces.wgsl` where the dither's `bladeGroundShaded` was.
+On by default (`GrassTechniques::clumpShade`, switch bit 4096, preset key
+`clumpShade`, the bench panel's "Ground shade by the clumps (M5)"); the
+bench preset "Curved checkerboard" (`clumpShade = 0`) is the dither, to
+compare with "Curved blades". It sits under the existing `groundShade`
+switch: with that off there is no shade either way.
+- **One shade per texel.** The top's texel (16 a block) is found from the
+  fragment, and everything is worked out at its middle, so the shade is
+  whole texels on the blocks' grid and stays put as the camera moves.
+- **By the clumps.** `bladeClumpAt` at the texel's middle gives the
+  nearest clump; the shade is darkest within 0.12 of the spacing from its
+  middle and fades out by 0.4-0.6 of it (wider for the taller clumps,
+  `clump.r.x`, which is what sets a clump's height in `bladeVertex`).
+  Each texel moves that edge by its own hash (±0.08) and its darkness by a
+  little (±0.03), so the blots are ragged and nothing repeats: the clumps'
+  points are a jittered grid already.
+- **How dark.** In linear light, times the cover: 0.45 darker between
+  clumps (`bladeGroundGap`), so at eye level the gaps read as shade, and
+  0.92 under a clump's middle (`bladeGroundUnder`). The dither's 0.5 on
+  half its texels had looked strong because each texel was either-or; a
+  smooth 0.5 in linear light is only about a fifth darker on the screen,
+  so the first try (0.3 and 0.72 of a cover that topped out near 0.6)
+  barely showed. The green ground is the roots' colour already, so it
+  takes three quarters of that, or it goes black.
+- **Litter hides the texture.** Under a clump the ground's own light and
+  dark texels give way to its mean (0.6, `bladeGroundFlatten`), and 0.3
+  between clumps (`bladeGroundFlattenGap`): the mean is the picture's
+  (`pictureMean`), or the roots' colour where the tint took it. From
+  above, the yellow top's texture repeats every block; flattened, the
+  clumps' shade is the pattern you see.
+- **Its own cover** (`bladeGroundClumpCover`), not `bladeGroundCover`'s:
+  that one takes its lushness once per block and fades by the block's
+  distance, steps the dither hid. A smooth shade showed every block's edge.
+  Here the lushness is `bladePatch` at the texel and the fade is the
+  texel's own distance. A bare top is covered whole; a tuft's block from
+  its middle out to its edge, never under the bare tops' share (0.85), so
+  no ring of bright ground shows around a tuft.
+- **Any ground.** Green, yellow or snowy, it darkens and flattens toward its
+  own colour; nothing is recoloured. The snow weather's cover comes after
+  and whitens it as before.
+
+What the screenshots show (test2Tmp at 40,70,40 and 179,70,-26, eye level
+pitch -13.5 and looking down pitch -60, sun held at 0.444, 1280×720, view
+12; the build before against the build after):
+- **Looking down on the lawn** the checkerboard is gone: dark soil, darker
+  in ragged blots under the clumps, and no regular pattern. With the blades
+  hidden (a temporary preset, `bladeBands = 0`) the ground's mean in the
+  same region fell from 128 (the dither) to 112 of 255, with the
+  brightest tenth from 158 to 134.
+- **Looking down on the meadow** the checkerboard in the corners has become
+  a dark olive mottle between the blades.
+- **At eye level** the lawn's gaps are brown shade, not the bright straw
+  top; the meadow's are dark green.
+- **The mesh clump (style 0) and the cards (style 2)** hide nearly all the
+  ground at both bookmarks; where it shows, it is the same shade, with no
+  seams or patterns.
+- **Still to judge:** whether the meadow's ground is too dark looking
+  down. The knobs are `bladeGroundGap` and the 0.75 for tinted ground.
+
 #### M6. Flowers and seed heads as small models
 
 Made in Blender (M0), each 10 to 40 triangles: a stem, two or three
