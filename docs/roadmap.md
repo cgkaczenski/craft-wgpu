@@ -1599,6 +1599,13 @@ test runs. Against the cards it replaces, the clump is the cheaper of the
 two (1.9-2.3 ms against 3.2-3.3 at reach 32); curved blades stay the
 fastest. The bench's presets are unchanged: "Cards" still draws the cards.
 
+**Curved blades the default again (2026-11-22, after M2).** The user's
+rule: whatever is being worked on is the default, with a setting to switch
+back, so opening the game shows it. Grass style's default is 1 (curved
+blades, with M1's colours and M2's shapes), saved under a new key,
+`grassStyleV2`, so a value saved before is left behind. The numbers are
+unchanged: 0 the clump, 1 curved blades, 2 the cards.
+
 **Done when:** one command reports `grass_card_bench`'s budget and exports
 a test model that the game loads in place of `grassCardBench.glb`, with a
 preview image beside it; the low-poly clump has been looked at against the
@@ -1666,6 +1673,66 @@ kind per blade by hash and by clump. The game's blade stays a strip of 2 to
 
 **Done when:** the field shows several kinds of blade at eye level, in
 screenshots (a table read per vertex costs nothing worth timing).
+
+**Built (2026-11-22)** for the curved blades only. On by default
+(`GrassTechniques::bladeShapes`, switch bit 1024); the bench preset
+"Curved one kind" (`bladeShapes = 0`) is G3's single blade, to compare
+with "Curved blades".
+- **The curves, in Blender.** `tools/blender/blade_profiles.py` draws six
+  kinds in the collection "M2 blade profiles" (live through the connector,
+  or headless: `Blender -b --factory-startup --python
+  tools/blender/blade_profiles.py`). Each kind is two Bezier curves: its
+  **outline**, half its width along its length (1 = the game's blade
+  width), drawn mirrored and wider than life; and its **spine**, how it
+  curls seen from the side, with each point's tilt as the twist. Beside
+  them, a preview strip of each kind as the game draws it at 5 and 2
+  segments. The kinds: broad (wide, long pointed tip), fine (narrow, arched
+  more), ribbon (curls over forward and down, half a turn of twist), blunt
+  (short, round tip), spear (wide at the root, straight taper, a slight
+  back bend) and seed stalk (a thin stem, a seed head from 0.66 up, 1.3
+  tall). Their shares: 22, 28, 16, 12, 16 and 6 in 100.
+- **The table.** The script samples each kind at 2, 3, 4 and 5 segments
+  and writes `resources/shaders/webgpu/grassBladeShapes.wgsl`, a WGSL
+  constant array (216 `vec4f`: for each kind, count and level, where the
+  level stands along the blade, its half width, the curl ahead and down,
+  their slopes for the normal and the twist), included by `grass.wgsl`.
+  A level isn't at an even step: for each count a small search
+  (dynamic programming over 200 points of the blade) puts the levels where
+  a strip straight between them best keeps the outline and the curl, with
+  a little weight on even spacing. So the blunt kind's last level is at
+  0.94-0.98, a short round cap, and the stalk's 5-segment strip has levels
+  at 0.68 and 0.76, either side of where its head swells. The tip is always
+  one vertex, a point. The script reports any outline that turns back down
+  or crosses the middle (it is read as a width at each height); a small
+  overshoot from an automatic handle reads as flat.
+- **In `bladeVertex`.** Half a clump's blades take the clump's main kind
+  (`BladeClump::kind`, picked among all but the stalk), the rest any kind
+  by its share, so each clump is a mix with one kind leading. A bare top's
+  short grass keeps a quarter of its stalks; tufts keep all of theirs. The
+  kind scales the height and replaces G3's taper (`1 - along^1.4`) with the
+  table's width; its curl is added on top of the blade's Bezier, the way
+  its tip leans (so it follows the clump's lean and the wind), and its
+  twist turns the width about the upright, one way or the other per
+  blade. The strip is still 2 to 5 segments: the cost is two table reads a
+  vertex.
+- **Colour (M1).** A stalk is flagged in `atlasUV.y` (+4; the flags are
+  read as bits now). `bladeColour` gives its stem the body's colour a
+  third of the way to straw, and its head a tan with a little pink
+  (`bladeSeedHead`), lighter at the top; a yellow or snowy tuft's head is
+  its own texel, warmed.
+
+What the screenshots show (test2Tmp meadow and lawn eye-level bookmarks,
+"Curved blades" against "Curved one kind", 1280×720, view 12):
+- **The meadow** goes from one blade copied to a mix: broad blades among
+  the fine ones, tips curling over, pale seed stalks standing out of the
+  tufts.
+- **The lawn** reads fuller and less combed: the curling and broad kinds
+  break up the even rows of spikes.
+- **Still to judge:** close to the camera the broad and spear blades show
+  their flat facets, and the stalks' heads read as pale thin blades rather
+  than seed heads at this distance. M6's seed-head models may be the
+  better place for heads; the stalk kind is then a candidate to drop or
+  thin.
 
 #### M3. Light through the blades, a sheen
 

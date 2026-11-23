@@ -117,9 +117,11 @@ struct ShadingSettings
 	// What the near grass is made of: 0 the low-poly mesh clump (roadmap M0,
 	// GrassTechniques::lowPolyClump, drawn by the bush's path), 1 curved
 	// blades (G3, GrassTechniques::curvedBlades, drawn in every band in place
-	// of the bush), 2 the card bush. Before M0, 0 was the cards; a saved 0
-	// now loads the clump.
-	int grassStyle = 0;
+	// of the bush, with M1's colours and M2's shapes), 2 the card bush.
+	// Curved blades are the default, as the newest work (the user wants to
+	// open the game on whatever is being worked on); saved as grassStyleV2
+	// so an older saved value doesn't hold it back.
+	int grassStyle = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

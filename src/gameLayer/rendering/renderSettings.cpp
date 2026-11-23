@@ -163,7 +163,7 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		Colors_White);
 	programData.ui.menuRenderer.toggleOptions("Grass style: ", "MESH CLUMPS|CURVED BLADES|CARDS",
 		&getShadingSettings().grassStyle, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
-		"Curved blades are the fastest, cards the slowest.");
+		"Curved blades are the newest and the fastest; cards the slowest.");
 
 	programData.ui.menuRenderer.Text("Grass detail: how much of each tuft is kept farther from you...",
 		Colors_White);
@@ -944,7 +944,10 @@ void saveShadingSettings()
 	SET_INT(grassReach);
 	SET_INT(grassShadows);
 	SET_INT(grassSway);
-	SET_INT(grassStyle);
+	// Saved as grassStyleV2 (2026-11-22): the newest grass work is the
+	// default, so a value saved before curved blades became it is left
+	// behind and everyone opens on the default once.
+	data.setInt("grassStyleV2", shadingSettings.grassStyle);
 	SET_INT(vsync);
 	SET_INT(frameCap);
 	SET_INT(renderScale);
@@ -1006,7 +1009,7 @@ void loadShadingSettings()
 		GET_INT(grassReach);
 		GET_INT(grassShadows);
 		GET_INT(grassSway);
-		GET_INT(grassStyle);
+		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
 		GET_INT(renderScale);
