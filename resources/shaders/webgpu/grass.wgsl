@@ -414,10 +414,11 @@ fn bushCardGone(quad: u32, quads: u32, away: f32) -> f32 {
     let rank = (f32(quad) + 0.5) / f32(quads);
     return clamp((rank - bushCardsKeptShare(away)) / bushKeepSoft + 0.5, 0.0, 1.0);
 }
-const clumpModelCentre = vec2f(0.075, 0.002);
-
+// The bush model's middle in its own xz, which each copy is shifted back
+// by: (0.075, 0.002) for the card clump, whose cards lean to one side; 0
+// for the low-poly clump (roadmap M0), centred on export.
 fn clumpModelCentreFor(turn: u32) -> vec2f {
-    let c = clumpModelCentre;
+    let c = u.grassSwitches.yz;
     if (turn == 1u) { return vec2f(c.y, -c.x); }
     if (turn == 2u) { return vec2f(-c.x, -c.y); }
     if (turn == 3u) { return vec2f(-c.y, c.x); }

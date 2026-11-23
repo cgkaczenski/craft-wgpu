@@ -1302,6 +1302,7 @@ draws:
   blocks' texel density.
 
 In the game it is "Grass style: CARDS|CURVED BLADES" in the Grass menu
+(since M0 "MESH CLUMPS|CURVED BLADES|CARDS", the clump the default; see M0)
 (`grassStyle`, `OURCRAFT_GRASS_STYLE` for test runs): curved blades draw
 in every band in place of the card bush. Cards stay the default. In the
 bench it is the "Curved blades (G3)" switch, with built-in presets "Curved
@@ -1509,6 +1510,87 @@ blades into shards. Exported as quads (each strip segment is one), it can
 go through the card bush's path as a bench preset beside "Curved blades".
 The contact sheet's GPU time and a look at the tiles decide whether
 meshes have a place in the lawn or only among it (M6).
+
+**The low-poly clump test (2026-11-22).** Built live in Blender through
+the connector and kept as scripts in `tools/blender/`:
+- `measure_clumps.py` reads the asset's blades (each loose part one
+  blade): roots within 1-3 cm of a clump's middle, lean from upright
+  15-60 degrees (10th to 90th percentile), the tip's distance from the
+  root 0.7-0.9 of the blade's length.
+- `build_lowpoly_clump.py` builds the clump from those numbers (a seeded
+  Python loop, not Geometry Nodes, so a change reads as a diff): 24 blades,
+  each a strip of 4 flat quads (the blade bends between segments, never
+  within one, so the loader's coplanar pairing keeps each segment as a
+  quad; the tip is a short edge, not a point). The long blades stand in
+  the middle, the short ones arch out and down, as in the asset's mid
+  clumps. 96 quads, 192 triangles, 1 block tall, about 1.15 wide. Its
+  colour is the card atlas, no new picture: each blade's second UV set
+  runs up one texel column of a straight blade in `grassCardBench_albedo`
+  (columns 773-876, opaque over the rows used), so a blade takes that
+  blade's colour from root to tip, and a share of them take a straw one.
+  Exported as `resources/assets/models/grassLowPolyClump.glb`. Headless:
+  `Blender -b resources/tmp/grass_medium_01_1k.blend/grass_medium_01_1k.blend --python tools/blender/build_lowpoly_clump.py`.
+- `check_glb.py` (plain Python) reads a `.glb` as `model.cpp` will: joins
+  vertices, pairs triangles by the same rule, and reports quads kept,
+  triangles dropped, the size and both UV sets. The clump: 96 quads, none
+  dropped; `grassCardBench.glb`: 128.
+
+In the game it is the model slot `grassLowPolyClumpModel`, drawn by the
+card bush's path when `GrassTechniques::lowPolyClump` is on: the bench
+preset "Clump 32" (preset key `clump = 1`), or the Grass style setting.
+The bush shifts each copy by its model's middle; that is now a uniform
+(`u.grassSwitches.yz`: the cards' 0.075, 0.002, the clump's 0).
+
+The contact sheet ("Curved blades" against "Clump 32", test2 meadow and
+lawn bookmarks, view 50, LOD 1, reach 32; frames 1920×1048, the world
+drawn at 1440×786, render scale 75%):
+
+| | Curved blades | Low-poly clump | Card bush (G3's sheet) |
+|---|---|---|---|
+| Grass pass, eye level and horizon | 0.54-0.62 ms | 1.94-2.32 ms | 3.2-3.3 ms |
+| Grass pass, looking down | 0.38-0.48 ms | 0.99-1.09 ms | |
+| Triangles, eye level | 196-198k | 807-840k | 1.1M |
+| Fragments shaded, eye level | 1.15-1.32M | 3.9-4.9M | |
+| Frame, eye level and horizon | 11.1-13.0 ms | 12.7-15.6 ms | |
+
+(The clump's lawn eye-level tile was flagged "scene moved".)
+
+What the tiles show:
+- **At eye level the clump is a mown lawn.** A carpet of fine blades, even
+  in height, with no tufts standing out of it. The curved blades' field
+  has clumps of different heights and leans and reads as a meadow.
+- **Looking down it covers the ground.** No checkerboard of root shade
+  shows between clumps, the fault M5 is for. It does that by brute cover:
+  three to four times the fragments.
+- **One colour for every biome.** The atlas is green, so the yellow-grass
+  lawn turns green near and stays straw in the far cards, with a seam
+  where they meet.
+- **The cost is the copies, not the model.** The bush's path draws a bare
+  top as sixteen copies (four wide ones far out) and a tuft as one, so a
+  near block is about 3,000 triangles of clump against about 600 of
+  curved blades. A copy can only be scaled and turned four ways, and its
+  LOD drops whole quads by size (the tips go first); it can't thin its
+  blades or drop segments with distance as the shader's blades do.
+
+**Verdict: meshes have no place in the lawn; they belong among it (M6).**
+At about four times the curved blades' time (two-thirds of the card
+bush's), the clump looks worse where it matters, at eye level, because a
+static mesh repeats where the shader varies every blade. The lawn stays
+G3's blades. A model earns its triangles where a formula can't make the
+shape and where there are few of them: flowers, seed heads, a tall tuft
+every few blocks, one per cell at most, never sixteen. Two things to
+keep: the atlas column trick (a real blade's colour from root to tip, at
+no cost) is a candidate for M1's gradient, and the full cover looking
+down sets the bar for M5.
+
+**The clump made the default (2026-11-22, the user's call after the
+verdict).** Grass style is now "MESH CLUMPS|CURVED BLADES|CARDS" (Settings,
+Rendering, Grass): 0 the clump, 1 curved blades, 2 the card bush. The old
+0 was the cards, so a saved 0 loads the clump with no migration, and a
+saved 1 stays curved blades. `OURCRAFT_GRASS_STYLE=0|1|2` the same for
+test runs. Against the cards it replaces, the clump is the cheaper of the
+two (1.9-2.3 ms against 3.2-3.3 at reach 32); curved blades stay the
+fastest. The bench's presets are unchanged: "Cards" still draws the cards.
 
 **Done when:** one command reports `grass_card_bench`'s budget and exports
 a test model that the game loads in place of `grassCardBench.glb`, with a

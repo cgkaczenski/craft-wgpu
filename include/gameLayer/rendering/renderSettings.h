@@ -114,9 +114,11 @@ struct ShadingSettings
 	// Roadmap F6: the wind moving the grass (GrassTechniques::sway): 0 still,
 	// 1 swaying.
 	int grassSway = 1;
-	// Roadmap G3: what the near grass is made of: 0 the card bush, 1 curved
-	// blades (GrassTechniques::curvedBlades, drawn in every band in place
-	// of the bush).
+	// What the near grass is made of: 0 the low-poly mesh clump (roadmap M0,
+	// GrassTechniques::lowPolyClump, drawn by the bush's path), 1 curved
+	// blades (G3, GrassTechniques::curvedBlades, drawn in every band in place
+	// of the bush), 2 the card bush. Before M0, 0 was the cards; a saved 0
+	// now loads the clump.
 	int grassStyle = 0;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's

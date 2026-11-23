@@ -231,6 +231,10 @@ struct ModelsManager
 		fenceRight,
 		grassBushFarModel,  // the few cards baked into a chunk, seen from a distance
 		grassBushNearModel, // the card clump drawn up close, where the far cards give way
+		// Roadmap M0: a low-poly mesh clump (24 blade strips, built by
+		// tools/blender/build_lowpoly_clump.py) the bush's path can draw in
+		// place of the cards (GrassTechniques::lowPolyClump).
+		grassLowPolyClumpModel,
 
 		BLOCK_MODELS_COUNT
 

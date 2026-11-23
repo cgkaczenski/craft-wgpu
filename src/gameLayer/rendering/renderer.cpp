@@ -1593,6 +1593,7 @@ static void sortBushCardsLargestFirst(BlockModel &model)
 void Renderer::recreateBlockGeometryData(ModelsManager &modelsManager)
 {
 	sortBushCardsLargestFirst(modelsManager.blockModels[ModelsManager::grassBushNearModel]);
+	sortBushCardsLargestFirst(modelsManager.blockModels[ModelsManager::grassLowPolyClumpModel]);
 
 	auto noRotation = [&](int i)
 	{
@@ -1774,6 +1775,9 @@ void Renderer::recreateBlockGeometryData(ModelsManager &modelsManager)
 	// Tall grass up close draws this instead of the generated blades.
 	const BlockGeometryIndex &bush = blockGeometry[ModelsManager::grassBushNearModel];
 	wgpuWorld::setGrassBush(bush.startIndex, bush.componentCount);
+	// Roadmap M0: the low-poly clump, drawn by the same path when asked.
+	const BlockGeometryIndex &clump = blockGeometry[ModelsManager::grassLowPolyClumpModel];
+	wgpuWorld::setGrassLowPolyClump(clump.startIndex, clump.componentCount);
 }
 
 void Renderer::reloadShaders()

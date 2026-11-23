@@ -251,6 +251,9 @@ namespace wgpuWorld
 	// corner-table row, `quads` how many quads one turn of it is. quads 0
 	// leaves the blades.
 	void setGrassBush(int firstRow, int quads);
+	// Roadmap M0: the low-poly clump (grassLowPolyClump.glb), the same way.
+	// GrassTechniques::lowPolyClump draws it in the bush's place.
+	void setGrassLowPolyClump(int firstRow, int quads);
 
 	// The corner table (4 corners x 3 floats per face orientation) and the UV
 	// table (4 corners x 2 floats) that Renderer::recreateBlockGeometryData
@@ -585,6 +588,9 @@ namespace wgpuWorld
 		// wider with distance, with a normal rounded across the blade. Only
 		// where the blades are drawn (bladeBands).
 		bool curvedBlades = false;
+		// Roadmap M0: the bush's path draws the low-poly mesh clump
+		// (setGrassLowPolyClump) instead of the card clump, when it is loaded.
+		bool lowPolyClump = false;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

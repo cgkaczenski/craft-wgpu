@@ -51,6 +51,7 @@ namespace
 		int grassShadows = 1;  // the grass in the sun's shadow maps (bush, blades, the chunks' tufts)
 		int sway = 1;          // roadmap F6: the wind's sums on the grass (0 skips them; the clock is held either way)
 		int curved = 0;        // roadmap G3: the generated blades as curves, in clumps
+		int clump = 0;         // roadmap M0: the bush's path draws the low-poly mesh clump, not the cards
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -83,7 +84,7 @@ namespace
 			{"farCards", nullptr, &p.farCards}, {"farRecolour", nullptr, &p.farRecolour},
 			{"trimTufts", nullptr, &p.trimTufts}, {"wideCopies", nullptr, &p.wideCopies},
 			{"grassShadows", nullptr, &p.grassShadows}, {"sway", nullptr, &p.sway},
-			{"curved", nullptr, &p.curved},
+			{"curved", nullptr, &p.curved}, {"clump", nullptr, &p.clump},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -207,8 +208,13 @@ namespace
 		Preset cards32 = cards;
 		cards32.name = "Cards 32";
 		cards32.reach = 32;
+		// Roadmap M0: the low-poly mesh clump through the bush's path, at
+		// the curved blades' reach.
+		Preset clump32 = cards32;
+		clump32.name = "Clump 32";
+		clump32.clump = 1;
 		return {cards, blades, none, shells, cards48, curved, blades32, cards32, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
-			onlyShade, mixed, untrimmed, sixteen, sixteen48};
+			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32};
 	}
 
 	struct Tile
@@ -981,6 +987,7 @@ void update(Renderer &renderer)
 			t.grassShadows = p.grassShadows != 0;
 			t.sway = p.sway != 0;
 			t.curvedBlades = p.curved != 0;
+			t.lowPolyClump = p.clump != 0;
 		}
 		else
 		{
@@ -988,8 +995,10 @@ void update(Renderer &renderer)
 			// holds them while it is on.
 			t.grassShadows = getShadingSettings().grassShadows != 0;
 			t.sway = getShadingSettings().grassSway != 0;
-			// Roadmap G3: curved blades in place of the bush, everywhere.
-			// OURCRAFT_GRASS_STYLE=0|1 holds it for test runs.
+			// The Grass style setting: 0 the low-poly mesh clump through the
+			// bush's path (roadmap M0), 1 curved blades in place of the bush
+			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2
+			// holds it for test runs.
 			static const int styleFromEnvironment = []()
 			{
 				const char *env = std::getenv("OURCRAFT_GRASS_STYLE");
@@ -1002,6 +1011,7 @@ void update(Renderer &renderer)
 				t.bladeBands = 7;
 				t.curvedBlades = true;
 			}
+			t.lowPolyClump = style == 0;
 			renderer.grassRadius = grassReachBlocks();
 		}
 		wgpuWorld::setGrassTechniques(t);
@@ -1167,6 +1177,7 @@ void panel(Renderer &renderer)
 	flag("Grass shadows", b.current.grassShadows);
 	flag("Grass sway (F6)", b.current.sway);
 	flag("Curved blades (G3)", b.current.curved);
+	flag("Low-poly clump in the bush's place (M0)", b.current.clump);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

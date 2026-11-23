@@ -109,7 +109,7 @@ namespace
 		glm::vec4 shellShade;        // x the occlusion's attenuation, y its bias, z the push's strength
 		glm::vec4 ripples[64];       // the rings on the water, two each (Lighting's ripples); animation.w how many
 		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all
-		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*)
+		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*); yz the bush model's middle (M0)
 	};
 	static_assert(sizeof(Uniforms) == 1888, "uniform layout must match world.wgsl");
 
@@ -419,6 +419,12 @@ namespace
 		RenderPipeline bushShadowPipeline = nullptr;
 		int bushFirst = 0;
 		uint32_t bushQuads = 0;
+		// Roadmap M0: the two models the bush's path can draw, the card
+		// clump (setGrassBush) and the low-poly clump (setGrassLowPolyClump).
+		// pickBushModel puts the one in use into bushFirst and bushLoadedQuads.
+		int cardFirst = 0, clumpFirst = 0;
+		uint32_t cardQuads = 0, clumpQuads = 0;
+		bool clumpInUse = false;
 		// Shells (roadmap S0; vs_shell): layers over the same cells, with
 		// the blades' layout. Lit on its own, or depth first and lit where
 		// it is Equal, as the blades are.
@@ -6157,7 +6163,11 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
 			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u);
-		uniforms.grassSwitches = glm::vec4((float)bits, 0.f, 0.f, 0.f);
+		// yz: the bush model's middle in its own xz, which each copy is
+		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
+		// cards lean to one side; the low-poly clump is centred on export.
+		const glm::vec2 centre = w.clumpInUse ? glm::vec2(0.f) : glm::vec2(0.075f, 0.002f);
+		uniforms.grassSwitches = glm::vec4((float)bits, centre.x, centre.y, 0.f);
 	}
 	// The weather's fog, and the PSX look on a grid of psxLines
 	// lines, as wide as the screen's aspect makes it. Indoors the grid goes
@@ -7382,11 +7392,27 @@ void setSnow(const SnowLayer &snow)
 	w.snowPending = true;
 }
 
+// Roadmap M0: the low-poly clump when asked for and loaded, else the cards.
+static void pickBushModel()
+{
+	w.clumpInUse = w.techniques.lowPolyClump && w.clumpQuads > 0;
+	w.bushFirst = w.clumpInUse ? w.clumpFirst : w.cardFirst;
+	w.bushLoadedQuads = w.clumpInUse ? w.clumpQuads : w.cardQuads;
+	w.bushQuads = w.techniques.bushBands ? w.bushLoadedQuads : 0;
+}
+
 void setGrassBush(int firstRow, int quads)
 {
-	w.bushFirst = firstRow;
-	w.bushLoadedQuads = quads > 0 ? (uint32_t)quads : 0;
-	w.bushQuads = w.techniques.bushBands ? w.bushLoadedQuads : 0;
+	w.cardFirst = firstRow;
+	w.cardQuads = quads > 0 ? (uint32_t)quads : 0;
+	pickBushModel();
+}
+
+void setGrassLowPolyClump(int firstRow, int quads)
+{
+	w.clumpFirst = firstRow;
+	w.clumpQuads = quads > 0 ? (uint32_t)quads : 0;
+	pickBushModel();
 }
 
 void setGrassCells(const std::vector<glm::ivec4> &cells, const GrassGroup groups[grassGroups])
@@ -7495,7 +7521,7 @@ double gpuTimestampNsPerTick()
 
 void setGrassOwnPass(bool on) { w.grassOwnPass = on; }
 
-void setGrassTechniques(const GrassTechniques &techniques) { w.techniques = techniques; }
+void setGrassTechniques(const GrassTechniques &techniques) { w.techniques = techniques; pickBushModel(); }
 void setGrassBushKeepFar(float share) { w.bushKeepFar = glm::clamp(share, 0.f, 1.f); }
 void setGrassFarCards(float fadeStart, float gone) { w.grassFar = glm::vec2(std::max(fadeStart, 0.f), std::max(gone, 0.f)); }
 
