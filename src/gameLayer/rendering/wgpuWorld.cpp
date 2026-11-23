@@ -6199,7 +6199,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
 			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u)
-			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u);
+			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u)
+			| (t.bladeLight ? 2048u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.
@@ -6261,7 +6262,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			shells.displacementStrength, 0.f);
 	}
 	uniforms.wet = glm::vec4(glm::clamp(lighting.wetness, 0.f, 1.f), glm::clamp(lighting.rainOnGround, 0.f, 1.f),
-		glm::clamp(lighting.snow, 0.f, 1.f), 0.f);
+		glm::clamp(lighting.snow, 0.f, 1.f), glm::clamp(lighting.overcast, 0.f, 1.f));
 	uniforms.lightDebug = glm::vec4((float)glm::clamp(lighting.lightView, 0, 3), (float)glm::clamp(lighting.diffuseModel, 0, 1),
 		lighting.roughnessOverride, lighting.metallicOverride);
 	w.framePsx = psx;

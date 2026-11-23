@@ -68,6 +68,7 @@ const grassSwitchSway = 128u;       // roadmap F6: the wind on the grass (bladeV
 const grassSwitchCurved = 256u;     // roadmap G3: the blades as curves, in clumps (bladeVertex, sunFacing)
 const grassSwitchBladeColour = 512u; // roadmap M1: the blades' colour root to tip, clump hues, dry blades (bladeColour)
 const grassSwitchBladeShapes = 1024u; // roadmap M2: the curved blades' kinds, drawn in Blender (bladeVertex, bladeColour)
+const grassSwitchBladeLight = 2048u; // roadmap M3: the sun through the curved blades, and their sheen (bladeVertex, bladeLight)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // Roadmap M2: the blade kinds' table (bladeShapeTable and the rest),
@@ -384,6 +385,70 @@ fn bladeColour(in: VertexOutput, texel: vec3f) -> vec3f {
     // green), and the blade's own a little within it.
     let shift = (in.atlasUV.x - 0.5) * 2.0 + (fract(in.blade.w * 37.0) - 0.5) * 0.5;
     return max(colour * vec3f(1.0 + 0.12 * shift, 1.0, 1.0 - 0.2 * shift), vec3f(0.0));
+}
+
+// Roadmap M3: the sun on a curved blade beyond what sunLight gives it
+// (which lights a blade by its half-upright sunFacing normal, as the ground
+// it stands on). `sun` is the sun's light there (sunColourAt), `shadow` how
+// much of it reaches (sunShadow), `albedo` the blade's colour (bladeColour).
+// - Light through the blade: looking toward the sun, the blades between
+//   the eye and the sun glow in their own colour, deeper and more yellow
+//   than they reflect, most where they are thin (the tips; M2's width
+//   table, passed in shell.w) and where the sun is behind them. Low down a
+//   blade stands in its clump's shade, so the roots barely glow.
+// - A sheen: a narrow highlight along each blade from its rounded normal
+//   (shell.xyz, smooth across the blade), as a blade's waxy skin catches
+//   the sun. Strongest at grazing angles (Fresnel), so mostly toward the
+//   sun and across it.
+// Looking away from the sun both are nothing. Both are capped well under
+// what reads as bright enough for bloom, and fade as the sky clouds over
+// (u.wet.w): under cloud, rain or snow the light is diffuse, with no sun
+// to shine through a blade.
+const bladeGlowStrength = 3.2;
+const bladeGlowMax = 0.7;      // the most the glow adds, in luminance
+const bladeSheenStrength = 0.9;
+const bladeSheenMax = 0.45;    // the most the sheen adds, in luminance
+fn bladeLight(in: VertexOutput, albedo: vec3f, sun: vec3f, shadow: f32) -> vec3f {
+    if (in.blade.x <= 0.0 || !grassSwitch(grassSwitchCurved) || !grassSwitch(grassSwitchBladeLight)) {
+        return vec3f(0.0);
+    }
+    let clear = 1.0 - clamp(u.wet.w, 0.0, 1.0);
+    if (shadow <= 0.0 || clear <= 0.0 || all(sun == vec3f(0.0))) { return vec3f(0.0); }
+    let luma = vec3f(0.2126, 0.7152, 0.0722);
+    let along = clamp(in.blade.x - 1.0, 0.0, 1.0);
+    let L = u.sunDirection.xyz;
+    let V = -normalize(in.relative);
+    var N = in.shell.xyz;
+    N = select(normalize(N), normalize(in.normal), dot(N, N) < 1e-6);
+    let forward = max(dot(-V, L), 0.0); // 1 looking straight at the sun
+
+    // Through the blade: a wide glow toward the sun and a brighter core
+    // about it, the sun behind the blade (its face toward the eye turned
+    // from the sun) more than edge on, and the thin parts most.
+    let lobe = 0.45 * pow(forward, 2.5) + 1.0 * pow(forward, 10.0);
+    let behind = clamp(0.35 - 0.65 * dot(N, L), 0.0, 1.0);
+    let thin = mix(0.08, 1.0, pow(1.0 - clamp(in.shell.w, 0.0, 1.0), 1.5)) * smoothstep(0.05, 0.7, along);
+    // A leaf passes on its own colour, deeper: the albedo's hue, lighter
+    // and a little more saturated and yellow.
+    let hue = albedo / max(dot(albedo, luma), 1e-4);
+    let through = clamp(hue * vec3f(1.1, 1.0, 0.6), vec3f(0.0), vec3f(3.0)) * sqrt(max(dot(albedo, luma), 0.0));
+    var glow = sun * through * (lobe * behind * thin * bladeGlowStrength);
+    glow *= min(1.0, bladeGlowMax / max(dot(glow, luma), 1e-4));
+
+    // The sheen: a narrow lobe on the rounded normal (Blinn-Phong, about
+    // GGX at roughness 0.25), a waxy skin's reflectance (F0 0.04) rising
+    // to grazing. Nothing with the sun behind the eye.
+    let H = normalize(L + V);
+    let NdotL = max(dot(N, L), 0.0);
+    let NdotH = max(dot(N, H), 0.0);
+    let fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(V, H), 0.0), 5.0);
+    let notAway = smoothstep(-0.5, 0.2, dot(-V, L));
+    let narrow = pow(NdotH, 90.0);
+    var sheen = sun * mix(vec3f(1.0), hue * 0.6, 0.25)
+        * (narrow * fresnel * NdotL * notAway * smoothstep(0.1, 0.5, along) * bladeSheenStrength);
+    sheen *= min(1.0, bladeSheenMax / max(dot(sheen, luma), 1e-4));
+
+    return (glow + sheen) * shadow * clear;
 }
 
 // A grass card's foot (the near bush, blade.w 2, or the far cards, w 1):
@@ -822,6 +887,7 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
 
     var position = relative;
     var bladeNormal = vec3f(0.0);
+    var bladeWidthHere = 0.0; // a curved blade's half width at this level, 1 its widest (roadmap M3)
     if (curved) {
         // Roadmap G3: a curve from the root to the tip (a quadratic Bezier:
         // the root, a point above it, the tip). The tip leans the clump's
@@ -877,6 +943,7 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
         var n = normalize(cross(widthWay, tangent));
         if (dot(n, -position) < 0.0) { n = -n; }
         bladeNormal = normalize(n + widthWay * side * 0.5);
+        bladeWidthHere = halfWidth;
     }
 
     out.position = psxSnap(u.viewProjection * vec4f(position, 1.0));
@@ -894,6 +961,12 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     let plane = select(vec3f(0.70710678, 0.0, 0.70710678), vec3f(0.70710678, 0.0, -0.70710678), r.z < 0.5);
     out.normal = plane * select(-1.0, 1.0, dot(plane, base) <= 0.0);
     if (curved) { out.normal = bladeNormal; }
+    // Roadmap M3 (bladeLight), in the shells' place, which a blade doesn't
+    // use: xyz the rounded normal again, but interpolated (out.normal is
+    // flat: one per triangle), so it rolls smoothly from one edge of the
+    // blade to the other; w how wide the blade is there, for how much sun
+    // gets through.
+    if (curved && grassSwitch(grassSwitchBladeLight)) { out.shell = vec4f(bladeNormal, bladeWidthHere); }
     out.flags = 0u;
     out.blockPos = cell.xyz;
     out.inBlock = position - cellRelative;

@@ -1219,6 +1219,8 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
     // color with distance (GL's computeFogUnderWater), before the
     // reflections and the water's own mix, as in GL.
     var lit = color + albedo * ambient;
+    // Roadmap M3: the sun through a curved blade, and its sheen.
+    lit += bladeLight(in, albedo, sunColourAt(levels), shadow);
     // (Water's is done on its whole colour, in waterColour.)
     if (!water) { lit = underWaterFog(lit, length(in.relative)); }
     // One part of the light alone (roadmap L0), as it left the surface.

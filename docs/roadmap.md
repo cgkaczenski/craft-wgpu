@@ -315,6 +315,7 @@ on top of it.
 | L4 | A material table per texture | | Game-specific |
 | L5 | Sheen | L1, L4 | Mixed |
 | L6 | Snow's soft diffuse, and light through leaves | L1 | Mixed |
+| L7 | **Left for later, needs work:** the sun's direction on the grass, and the ambient's weight | L0 | Look, fix |
 
 #### L0. Lobe views and an energy check
 
@@ -514,6 +515,57 @@ light through thin surfaces; the demo does not have it.
 **Done when:** a canopy seen from below toward a low sun glows and the same
 canopy seen with the sun behind the camera does not; footprints in snow are
 as easy to see as before.
+
+#### L7. The sun's direction on the grass, and the ambient's weight
+
+> **Left for later: this needs to be worked on.** Found 2026-11-22 after
+> the meadow's M3, when the user asked whether the light's direction is
+> used at all: the grass looks lit the same from every side. Not started,
+> on purpose; the meadow's look milestones come first. Nothing below is
+> built.
+
+The sun's direction is used, but for the grass it mostly cancels out.
+Three causes, from reading the code (not yet measured):
+
+- **A blade takes the sun on whichever side faces it.** `sunFacing`
+  (`chunkFaces.wgsl`) flips a curved blade's normal to the sun's side, then
+  tilts it halfway to straight up, so its sunlight depends only on how
+  edge-on it stands to the sun, never on whether the eye sees its lit face
+  or its shaded one. G3 chose this: with one-sided normals a hard line ran
+  across the screen, half the field lit and half not, and it moved with the
+  player. The plant sprites, the card bush and the far cards are lit by
+  straight up, which knows only how high the sun is.
+- **The blades are turned toward the camera** (30-40%), so facing the sun
+  and facing away a blade's face lies about along the sunlight both times.
+  With the flip, the two views get nearly the same diffuse. M3's glow adds
+  light toward the sun; nothing takes light away on the other side.
+- **The ambient outweighs the sun.** At full sky light the sun's direct
+  term is cut to 0.7 (and to 0.6-1.0 more when the sun is low), and
+  `albedo * ambient`, which hardly depends on direction, comes out about
+  twice the direct light on a grass blade. That flattens blocks too, a
+  little; it is a balance for the whole world, not the grass alone.
+
+**What to do, in two parts:**
+1. **The grass's sides** (a grass change; it could also be done as a
+   meadow milestone). Drop the flip and light each blade by its real side,
+   with a soft wrap rather than a cut: the face seen on the sun's side
+   takes the diffuse, the face seen from the far side only what M3 lets
+   through. On rounded, curved blades the old hard line should become a
+   gradient across the view: brighter looking away from the sun, darker
+   with glowing tips looking toward it, as a real field looks. M3 now gives
+   the backlit side its look, which G3 didn't have when it chose the flip.
+2. **The ambient's weight** (the whole world). The sun against the baked
+   ambient, after L1 (the diffuse) and L2 (the sky in the ambient), which
+   change the same balance. Only if blocks, not only the grass, look too
+   flat.
+
+**First:** confirm the causes with L0's light views (the sun's light alone
+on the grass, facing the sun and facing away), one short screenshot run.
+
+**Done when:** the test2 meadow facing the sun and facing away, with the
+same sun, read differently (the one dark with glowing tips, the other
+brightly lit), with no hard line across the field at any yaw; blocks keep
+their look unless part 2 is taken on.
 
 #### Smaller, with L1 or later
 
@@ -1743,6 +1795,64 @@ normal (G3), where a real blade's waxy surface catches the sun.
 
 **Done when:** from a bookmark facing the sun the tips glow and the field
 is not flat; looking away from the sun, unchanged.
+
+**Built (2026-11-22)** for the curved blades, in `grass.wgsl`'s
+`bladeLight`, added to the lit colour in `shade` (`chunkFaces.wgsl`). On
+by default (`GrassTechniques::bladeLight`, switch bit 2048, preset key
+`bladeLight`, the bench panel's "Sun through the blades, sheen (M3)");
+the bench preset "Curved no light" (`bladeLight = 0`) is M2's look, to
+compare with "Curved blades".
+- **The sun's light** is its own function now, `sunColourAt` in
+  `lighting.wgsl` (the colour `sunLight` used: less with little sky
+  light, weaker with the sun low), so the glow takes the same light as
+  the rest.
+- **What the fragment stage gets.** A blade's rounded normal is flat per
+  triangle (`out.normal`), which can't make a narrow line. So
+  `bladeVertex` also passes it interpolated, with the blade's half width
+  at that level (M2's table, or G3's taper), in the shells' place
+  (`out.shell`), which a blade doesn't use.
+- **Light through the blade:** a wide lobe toward the sun and a brighter
+  core about it (`dot(-V, L)` to the 2.5th and 10th), more where the
+  sun is behind the blade's face than edge on, scaled by how thin the
+  blade is there (`(1 - halfWidth)^1.5`, from 0.08 at the widest) and
+  faded out low down, where a blade stands in its clump's shade. Its
+  colour is the blade's own hue, lighter and a little more yellow
+  (`hue × (1.1, 1, 0.6) × sqrt(luma)`), times the sun's light and
+  the shadow term.
+- **The sheen:** a narrow Blinn-Phong lobe (exponent 90) on the
+  interpolated rounded normal, with a waxy skin's Fresnel (F0 0.04 rising
+  to grazing), the sun's colour a quarter of the way to the blade's hue.
+  It is gone with the sun behind the eye (`smoothstep(-0.5, 0.2,
+  dot(-V, L))`), so looking away nothing changes. It is faint next to the
+  glow: it shows on blades that curl over and on thin edges.
+- **Kept out of bloom:** each part is capped in luminance (glow 0.7,
+  sheen 0.45), under what the bloom filter takes as bright; no halo shows
+  around the field in the screenshots.
+- **Weather:** both fade as the sky clouds over, `1 - overcast` (the
+  weather's overcast, passed in `u.wet.w`, unused till now): no sun shines
+  through a blade under cloud, rain or snow. Before that, snow weather
+  (the sun at 0.2) still lit the tips green.
+
+What the screenshots show (test2Tmp at 40,70,40, yaw 264 facing the
+sun and 84 away, pitch -10, the sun about 11° up: the bench's day time
+0.03 through a temporary `resources/grassBench.txt`, "Curved no light"
+against "Curved blades", 1280×720, view 12):
+- **Facing the sun** the field goes from a flat dark green to blades
+  whose tips and thin edges glow yellow-green against darker bases, most
+  toward the sun; 55% of the field's pixels change, the mean rises from
+  79 to 86 (of 255). No bloom from the grass.
+- **Facing away:** unchanged (1.2% of pixels differ, by 8 of 255 at most:
+  run-to-run noise).
+- **PSX look** (`OURCRAFT_PSX=2`): the glow survives the dither and
+  snapping. **Snow weather:** unchanged against "Curved no light" (the
+  mean the same; what differs is the falling snow).
+- **Left for later:** the grass otherwise looks lit the same from every
+  side; why, and what to do, is the lighting section's L7, which is left
+  for later and needs work.
+- **Still to judge:** the sheen barely reads at this distance; its
+  strength (`bladeSheenStrength`) is the knob if it should show more.
+  The broad blades' flat facets (M2's note) still show, lit by the flat
+  normal; the glow doesn't hide them.
 
 #### M4. Gusts that travel
 

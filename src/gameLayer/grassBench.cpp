@@ -54,6 +54,7 @@ namespace
 		int clump = 0;         // roadmap M0: the bush's path draws the low-poly mesh clump, not the cards
 		int bladeColour = 1;   // roadmap M1: the blades' colour root to tip, clump hues, dry blades
 		int bladeShapes = 1;   // roadmap M2: the curved blades in kinds drawn in Blender
+		int bladeLight = 1;    // roadmap M3: the sun through the curved blades, and their sheen
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -88,6 +89,7 @@ namespace
 			{"grassShadows", nullptr, &p.grassShadows}, {"sway", nullptr, &p.sway},
 			{"curved", nullptr, &p.curved}, {"clump", nullptr, &p.clump},
 			{"bladeColour", nullptr, &p.bladeColour}, {"bladeShapes", nullptr, &p.bladeShapes},
+			{"bladeLight", nullptr, &p.bladeLight},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -226,8 +228,13 @@ namespace
 		Preset curvedOneKind = curved;
 		curvedOneKind.name = "Curved one kind";
 		curvedOneKind.bladeShapes = 0;
+		// Roadmap M3: the curved blades without the sun through them or
+		// their sheen, to set beside "Curved blades" (which has them on).
+		Preset curvedNoLight = curved;
+		curvedNoLight.name = "Curved no light";
+		curvedNoLight.bladeLight = 0;
 		return {cards, blades, none, shells, cards48, curved, blades32, cards32, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
-			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32, curvedPlain, curvedOneKind};
+			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32, curvedPlain, curvedOneKind, curvedNoLight};
 	}
 
 	struct Tile
@@ -1003,6 +1010,7 @@ void update(Renderer &renderer)
 			t.lowPolyClump = p.clump != 0;
 			t.bladeColour = p.bladeColour != 0;
 			t.bladeShapes = p.bladeShapes != 0;
+			t.bladeLight = p.bladeLight != 0;
 		}
 		else
 		{
@@ -1195,6 +1203,7 @@ void panel(Renderer &renderer)
 	flag("Low-poly clump in the bush's place (M0)", b.current.clump);
 	flag("Blade colour root to tip (M1)", b.current.bladeColour);
 	flag("Blade kinds from Blender (M2)", b.current.bladeShapes);
+	flag("Sun through the blades, sheen (M3)", b.current.bladeLight);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

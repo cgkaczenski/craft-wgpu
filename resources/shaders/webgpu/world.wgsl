@@ -68,7 +68,9 @@ struct Uniforms {
     heldLight: vec4f,
     // The rain on the ground (chunkFaces.wgsl's groundWet): x how wet it is,
     // 0..1, y how hard it rains now, 0..1 (the rings in the puddles); z how
-    // much it snows, 0..1 (snow on the tops, the ground not wet).
+    // much it snows, 0..1 (snow on the tops, the ground not wet); w how
+    // overcast the sky is, 0..1 (the weather's: the sun's light diffused,
+    // so nothing glows through the grass, roadmap M3).
     wet: vec4f,
     // Grass blades (chunkFaces.wgsl's vs_blade): x how far from the camera
     // they reach, in blocks (0: off, and the tall-grass sprites stay whole),

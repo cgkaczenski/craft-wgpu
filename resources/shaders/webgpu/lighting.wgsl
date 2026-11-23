@@ -505,7 +505,18 @@ fn pointLights(levels: LightLevels, blockPos: vec3i, inBlock: vec3f, metallic: f
 fn sunLight(levels: LightLevels, metallic: f32, roughness: f32, V: vec3f, albedo: vec3f, N: vec3f,
     F0: vec3f, ao: f32, shadow: f32, caustics: vec3f) -> Lobes {
     let none = Lobes(vec3f(0.0), vec3f(0.0));
-    if (levels.skyUnchanged <= 3) { return none; }
+    let color = sunColourAt(levels);
+    if (all(color == vec3f(0.0))) { return none; }
+    let L = u.sunDirection.xyz;
+    return lobesTimes(computePointLightSource(L, metallic, roughness, color * caustics, V, albedo, N, F0),
+        shadow * sqrt(ao));
+}
+
+// The sun's (or moon's) light where a face is, before its shadow: none
+// where little sky reaches or with the sun well under the horizon.
+fn sunColourAt(levels: LightLevels) -> vec3f {
+    if (levels.skyUnchanged <= 3) { return vec3f(0.0); }
+    if (dot(u.sunDirection.xyz, vec3f(0.0, 1.0, 0.0)) <= -0.2) { return vec3f(0.0); }
     var color = u.sunLightColor.rgb * 1.9;
     // Less where little sky light reaches, and a little less at full light.
     color *= clamp(1.0 - (f32(15 - levels.skyUnchanged) / 9.0), 0.0, 1.0);
@@ -514,10 +525,7 @@ fn sunLight(levels: LightLevels, metallic: f32, roughness: f32, V: vec3f, albedo
     color *= mix(1.0, 0.7, decrease);
     // Weaker low down (lowSunStrength), as the shadows fade.
     color *= mix(0.6, 1.0, lowSunStrength());
-    let L = u.sunDirection.xyz;
-    if (dot(L, vec3f(0.0, 1.0, 0.0)) <= -0.2) { return none; }
-    return lobesTimes(computePointLightSource(L, metallic, roughness, color * caustics, V, albedo, N, F0),
-        shadow * sqrt(ao));
+    return color;
 }
 
 // How much of the sun's (or moon's) shadows and direct light there is by
