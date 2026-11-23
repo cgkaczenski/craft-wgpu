@@ -130,6 +130,13 @@ struct Uniforms {
     // Roadmap G1: x the grass techniques' switches as bits
     // (chunkFaces.wgsl's grassSwitch*; wgpuWorld's GrassTechniques).
     grassSwitches: vec4f,
+    // Roadmap M6: the flowers (grass.wgsl's flowerVertex). x the kinds
+    // loaded (0 none), y the most quads of any kind (a slot's vertices are
+    // six a quad), z the reach's share where they are all gone.
+    flowerSetup: vec4f,
+    // Each kind: x its first corner row, y its quads, z its height in
+    // blocks, w unused (wgpuWorld's setGrassFlowers).
+    flowerKinds: array<vec4f, 4>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 

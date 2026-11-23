@@ -122,6 +122,10 @@ struct ShadingSettings
 	// open the game on whatever is being worked on); saved as grassStyleV2
 	// so an older saved value doesn't hold it back.
 	int grassStyle = 1;
+	// Roadmap M6: flowers and seed heads among the grass
+	// (GrassTechniques::flowers): 0 off, 1 on. On by default, as the newest
+	// grass work.
+	int grassFlowers = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

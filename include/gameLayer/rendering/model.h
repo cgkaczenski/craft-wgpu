@@ -235,6 +235,14 @@ struct ModelsManager
 		// tools/blender/build_lowpoly_clump.py) the bush's path can draw in
 		// place of the cards (GrassTechniques::lowPolyClump).
 		grassLowPolyClumpModel,
+		// Roadmap M6: the meadow's flowers and seed heads (cards with a
+		// picture each, tools/blender/build_flowers.py), drawn among the
+		// grass blades (GrassTechniques::flowers). In the script's order:
+		// the shader picks kinds by these places (grass.wgsl's flowerKind*).
+		flowerDaisyModel,
+		flowerButtercupModel,
+		flowerBellflowerModel,
+		flowerSeedHeadModel,
 
 		BLOCK_MODELS_COUNT
 

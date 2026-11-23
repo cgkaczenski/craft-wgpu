@@ -217,6 +217,12 @@ namespace wgpuWorld
 	// A band's bit in GrassTechniques' band masks: 1 near, 2 middle, 4 far
 	// (both far bands).
 	constexpr uint32_t grassBandBit(int band) { return band >= 2 ? 4u : 1u << band; }
+	// Roadmap M6: a grass cell's flower slots by band (grass.wgsl's
+	// flowerSlots: keep them alike). Each slot is one flower or none, the
+	// same in every band out to the grass's reach, so no flower comes or
+	// goes, or changes size, as the camera moves.
+	constexpr uint32_t grassFlowerSlots[grassBands] = {3, 3, 3, 3};
+	constexpr int grassFlowerKindsMax = 4;
 	// The near bush's cards thin out with distance (chunkFaces.wgsl's
 	// bushCardGone: keep them alike). The cards are sorted largest first
 	// (renderer.cpp's sortBushCardsLargestFirst), and the share kept falls
@@ -254,6 +260,10 @@ namespace wgpuWorld
 	// Roadmap M0: the low-poly clump (grassLowPolyClump.glb), the same way.
 	// GrassTechniques::lowPolyClump draws it in the bush's place.
 	void setGrassLowPolyClump(int firstRow, int quads);
+	// Roadmap M6: the flowers' kinds (flowerDaisy.glb and on): each one's
+	// first corner-table row, its quads (one turn of it) and its height in
+	// blocks; up to grassFlowerKindsMax. A kind with no quads ends the list.
+	void setGrassFlowers(const int firstRows[], const int quads[], const float heights[], int kinds);
 
 	// The corner table (4 corners x 3 floats per face orientation) and the UV
 	// table (4 corners x 2 floats) that Renderer::recreateBlockGeometryData
@@ -610,6 +620,11 @@ namespace wgpuWorld
 		// texels with no pattern (grass.wgsl's bladeGroundShadeOf). Off:
 		// the 4x4 dither's checkerboard. Only where groundShade is on.
 		bool clumpShade = true;
+		// Roadmap M6: flowers and seed heads among the grass (small models
+		// from tools/blender/build_flowers.py, grass.wgsl's flowerVertex),
+		// a few a block at most, in patches, thinning out with distance.
+		// Wherever the grass's cells are drawn (any grass style). Off: none.
+		bool flowers = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

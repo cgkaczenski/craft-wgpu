@@ -70,6 +70,7 @@ const grassSwitchBladeColour = 512u; // roadmap M1: the blades' colour root to t
 const grassSwitchBladeShapes = 1024u; // roadmap M2: the curved blades' kinds, drawn in Blender (bladeVertex, bladeColour)
 const grassSwitchBladeLight = 2048u; // roadmap M3: the sun through the curved blades, and their sheen (bladeVertex, bladeLight)
 const grassSwitchClumpShade = 4096u; // roadmap M5: the ground's shade follows the clumps, not a dither (bladeGroundShadeOf)
+const grassSwitchFlowers = 8192u;   // roadmap M6: flowers and seed heads among the blades (flowerVertex, flowerColour)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // Roadmap M2: the blade kinds' table (bladeShapeTable and the rest),
@@ -384,7 +385,7 @@ fn farGrassColour(in: VertexOutput, albedo: vec3f) -> vec3f {
 // and dark stay. Without it the yellow lawn's clumps were the atlas's green.
 fn bushTuftColour(in: VertexOutput, albedo: vec3f) -> vec3f {
     if (!grassSwitch(grassSwitchBladeColour)) { return albedo; }
-    if (in.blade.x > 0.0 || in.blade.w < 1.5 || in.blade.z > 0.5 || in.colors != 0u
+    if (in.blade.x > 0.0 || in.blade.w < 1.5 || in.blade.w > 2.5 || in.blade.z > 0.5 || in.colors != 0u
         || u.bush.w <= 0.0) { return albedo; }
     let mean = toLinear(pictureMean(in.layer).rgb);
     return albedo * clamp(mean / cardColour, vec3f(0.15), vec3f(8.0));
@@ -779,6 +780,196 @@ fn vs_bush(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) ins
 @vertex
 fn vs_bushShadow(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instance: u32) -> VertexOutput {
     return bushVertex(vertexIndex, instance, true);
+}
+
+// ---- Flowers and seed heads (roadmap M6) ----------------------------------
+// Small models made in Blender (tools/blender/build_flowers.py: a daisy, a
+// buttercup, a purple bellflower spike and a grass seed head, 5 to 12 cards
+// each), scattered among the blades by the same cells. A draw is a group of
+// cells (one instance a cell, as vs_blade); each cell has a few slots, and
+// each slot's flower is one strip of its kind's quads, six vertices a quad
+// (a quad's first and last corner doubled, so the strip's joins have no
+// area), padded to the most quads of any kind (u.flowerSetup.y). The
+// corners are the models' rows in the corner table (u.flowerKinds), as the
+// bush's are.
+//  - The same slots in every band out to the grass's reach (flowerSlots;
+//    wgpuWorld's grassFlowerSlots: keep them alike), each flower full size
+//    at any distance: one that shrank with distance was seen to grow as
+//    the player walked toward it. Toward the reach's edge they dissolve a
+//    texel at a time as the blades give way (bladeSpriteShare,
+//    spriteDissolved).
+//  - Where they grow: patches of their own (a slower noise than the
+//    blades' bladePatch), thicker in the lush patches; a few anywhere.
+//    Each patch has a main kind, the rest mixed; seed heads more in the
+//    thin patches. On yellow grass only buttercups and seed heads, fewer;
+//    on snowy grass a few seed heads.
+//  - Each its own turn, size (about the blocks' 16 texels a block: 0.85 to
+//    1 of the model on a bare top, 1.1 to 1.3 in a tuft, to stand out of
+//    it), a slight lean, and the blades' wind (grassSwitchSway), bending
+//    more toward the top.
+// Lit as a plant's sprite (plantSpriteFlag); its colour from the flowers'
+// atlas (mixRooibos, blade.w 3), the stems the tuft's grass (flowerColour).
+const flowerSlots = array<u32, 4>(3u, 3u, 3u, 3u);
+const flowerKindSeedHead = 3u; // build_flowers.py's KINDS order
+const flowerKindButtercup = 1u;
+
+fn flowerVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput {
+    var out: VertexOutput;
+    out.position = bladeHidden;
+    let kinds = u32(u.flowerSetup.x);
+    let maxQuads = u32(u.flowerSetup.y);
+    if (kinds == 0u || maxQuads == 0u || !grassSwitch(grassSwitchFlowers)) { return out; }
+
+    let perSlot = maxQuads * 6u;
+    let slot = vertexIndex / perSlot;
+    let inSlot = vertexIndex % perSlot;
+    let quad = inSlot / 6u;
+    let corner = stripToCorner[u32(clamp(i32(inSlot % 6u) - 1, 0, 3))];
+
+    let cell = grassCells[instance];
+    let packed = u32(cell.w);
+    let band = (packed >> 20u) & 3u;
+    let tuft = ((packed >> 19u) & 1u) != 0u;
+    if (slot >= flowerSlots[band]) { return out; }
+    let textureIndex = (packed >> 8u) & 0x7FFu;
+    let snowy = textureIndex == 82u * 4u;
+    let yellow = textureIndex == 97u * 4u;
+
+    let h = bladeHash(cell.xyz, 8101u + slot);
+    let h2 = bladeHash(cell.xyz, 8209u + slot);
+    let spot = (h.xy - 0.5) * 0.86;
+    let world = vec2f(cell.xz) + spot;
+
+    // Whether this slot has a flower.
+    let field = smoothstep(0.42, 0.78, bladeNoise(world * 0.13 + vec2f(17.3, 5.1)));
+    let lush = smoothstep(0.25, 0.75, bladePatch(world));
+    var chance = (0.025 + 0.38 * field) * mix(0.45, 1.0, lush);
+    if (yellow) { chance *= 0.6; }
+    if (snowy) { chance *= 0.25; }
+    if (h.z >= chance) { return out; }
+
+    // Its kind: the patch's main flower (by a coarse grid with wandering
+    // edges), or any flower; a share of seed heads, more where the grass is
+    // thin. (Seed heads as a patch's main kind outnumbered the flowers.)
+    let flowerKinds = max(min(kinds, flowerKindSeedHead), 1u);
+    let wander = vec2f(bladeNoise(world * 0.21), bladeNoise(world * 0.21 + vec2f(9.7, 3.3))) - 0.5;
+    let coarse = vec2i(floor((world + wander * 7.0) / 7.0));
+    let main = u32(bladeHash(vec3i(coarse.x, 911, coarse.y), 0u).x * f32(flowerKinds));
+    var kind = select(u32(h.w * f32(flowerKinds)), main, h2.x < 0.6);
+    if (h2.y < mix(0.2, 0.06, lush)) { kind = flowerKindSeedHead; }
+    if (yellow) { kind = select(flowerKindButtercup, flowerKindSeedHead, h.w < 0.55); }
+    if (snowy) { kind = flowerKindSeedHead; }
+    kind = min(kind, kinds - 1u);
+    let shape = u.flowerKinds[kind];
+    let quads = u32(shape.y);
+    if (quad >= quads) { return out; }
+
+    // Out to the grass's reach, gone toward its edge as the blades are
+    // (by the cell's distance, as theirs); in the shadow map, as far as the
+    // blades' shadows go.
+    let cellRelative = vec3f(cell.xyz - u.positionInt.xyz) - u.positionFloat.xyz;
+    let away = length(cellRelative.xz);
+    if (u.grass.x <= 0.0 || away >= u.grass.x) { return out; }
+    let gone = bladeSpriteShare(away);
+    if (gone >= 1.0) { return out; }
+    if (forShadow && bladeShadowShare(away) <= h2.z) { return out; }
+
+    let scale = select(mix(0.85, 1.0, h2.w), mix(1.1, 1.3, h2.w), tuft) * mix(0.9, 1.0, lush);
+    let height = max(shape.z, 0.05) * scale;
+
+    // The corner, turned its own way, scaled about its root.
+    let row = i32(shape.x) + i32(quad);
+    let angle = h2.y * 6.2831853 + h.x * 3.0;
+    let c = cos(angle);
+    let s = sin(angle);
+    let turn = mat2x2f(c, s, -s, c);
+    let raw = cornerShape(row, corner);
+    let turned = turn * raw.xz;
+    var local = vec3f(turned.x, raw.y + 0.5, turned.y) * scale;
+    // The quad's normal, from its corners as turned (the wind's bend aside).
+    let r1 = cornerShape(row, (corner + 1u) % 4u);
+    let r2 = cornerShape(row, (corner + 2u) % 4u);
+    let flatN = cross(r2 - r1, raw - r1);
+    var normal = vec3f((turn * flatN.xz).x, flatN.y, (turn * flatN.xz).y);
+    normal = normalize(normal + vec3f(0.0, 1e-6, 0.0));
+
+    // A slight lean of its own, and the wind: the blades' gusts at its
+    // place, a flutter of its own, bending it more toward the top (it keeps
+    // about its height: a bent stem droops a little).
+    let up = clamp(local.y / max(height, 0.05), 0.0, 1.2);
+    let leanAngle = h2.x * 6.2831853;
+    var bend = vec2f(cos(leanAngle), sin(leanAngle)) * mix(0.03, 0.18, h.y);
+    if (grassSwitch(grassSwitchSway)) {
+        let t = u.animation.x;
+        let windDirection = normalize(vec2f(1.0, 0.35));
+        let gust = 0.7 * bladeNoise(world * 0.09 - windDirection * t * 0.55)
+            + 0.3 * bladeNoise(world * 0.31 - windDirection * t * 1.1 + vec2f(5.2, 9.1));
+        let sway = min((0.1 + 1.5 * gust * gust) * u.grass.y * 0.45, 0.55)
+            + sin(t * (1.8 + h.x * 1.4) + h.y * 6.2831853) * 0.035;
+        bend += windDirection * sway;
+    }
+    let shift = bend * height * up * up;
+    local += vec3f(shift.x, -0.35 * dot(shift, shift) / max(height, 0.05) * up, shift.y);
+
+    let stood = vec3f(spot.x, -0.5, spot.y) + local;
+    let relative = cellRelative + stood;
+    let placed = vec4f(relative, 1.0);
+    out.position = select(psxSnap(u.viewProjection * placed), u.shadowMatrices[0] * placed, forShadow);
+    if (dot(normal, -relative) < 0.0) { normal = -normal; }
+
+    let uvBase = u32(row) * 8u + corner * 2u;
+    out.atlasUV = vec2f(bushAtlasUV[uvBase], bushAtlasUV[uvBase + 1u]);
+    // The sprite's UVs go unread (mixRooibos reads the atlas); spriteDissolved
+    // cuts in 16ths of them, so these are the atlas's 64 texels / 4: it
+    // dissolves an atlas texel at a time.
+    out.uv = out.atlasUV * 4.0;
+    out.affineUV = out.uv;
+    out.layer = textureLayers[textureIndex] & layerMask;
+    out.normalLayer = textureLayers[textureIndex + 1u] & layerMask;
+    out.materialLayer = textureLayers[textureIndex + 2u] & layerMask;
+    out.ambientMultiplier = vertexColor[6];
+    out.relative = relative;
+    out.normal = normal;
+    out.flags = plantSpriteFlag;
+    out.blockPos = cell.xyz;
+    out.inBlock = stood;
+    out.light = packed & 0xFFu;
+    out.colors = 0u;
+    // A face (blade.x 0); y how much has dissolved toward the reach's edge
+    // (spriteDissolved); z whether it stands in the plain green grass
+    // (grassSpriteGreen, for flowerColour); w 3: a flower, its colour from
+    // the flowers' atlas (mixRooibos).
+    out.blade = vec4f(0.0, gone, select(0.0, 1.0, grassSpriteGreen(textureIndex)), 3.0);
+    return out;
+}
+
+@vertex
+fn vs_flower(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instance: u32) -> VertexOutput {
+    return flowerVertex(vertexIndex, instance, false);
+}
+
+@vertex
+fn vs_flowerShadow(@builtin(vertex_index) vertexIndex: u32, @builtin(instance_index) instance: u32) -> VertexOutput {
+    return flowerVertex(vertexIndex, instance, true);
+}
+
+// Roadmap M6: a flower's colour (blade.w 3), by its atlas texel's alpha
+// (build_flowers.py): petals and seeds (255) their own; foliage (191) the
+// grass it stands in, green as M1's blades near the camera, a yellow or
+// snowy tuft's its picture's mean, keeping the texel's light and dark
+// against flowerFoliageLuma; a dry stem (153) that, halfway to straw.
+// With the blades' colour off (grassSwitchBladeColour), the atlas's green.
+const flowerFoliageLuma = 0.1754; // the atlas's stem green, 'g' (84, 128, 48), linear
+fn flowerColour(in: VertexOutput, albedo: vec3f, alpha: f32) -> vec3f {
+    if (in.blade.x > 0.0 || in.blade.w < 2.5 || alpha > 0.9) { return albedo; }
+    if (!grassSwitch(grassSwitchBladeColour)) { return albedo; }
+    let luma = vec3f(0.2126, 0.7152, 0.0722);
+    let shade = clamp(dot(albedo, luma) / flowerFoliageLuma, 0.6, 1.5);
+    var grass = toLinear(pictureMean(in.layer).rgb);
+    if (in.blade.z > 0.5) { grass = mix(cardColour, grassSpriteMean, 0.5) * 1.2; }
+    var colour = grass * shade;
+    if (alpha < 0.7) { colour = mix(colour, bladeStraw, 0.5); }
+    return colour;
 }
 
 // How much of a tuft's shadow, in the nearest cascade, is its blades' (the

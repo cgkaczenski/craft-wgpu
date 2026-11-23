@@ -189,6 +189,12 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		&getShadingSettings().grassSway, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
 		"Off stands the grass still.");
 
+	programData.ui.menuRenderer.Text("Grass flowers: daisies, buttercups, bellflowers and seed heads in the grass...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass flowers: ", "OFF|ON",
+		&getShadingSettings().grassFlowers, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Off leaves only the grass.");
+
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
 
@@ -944,6 +950,7 @@ void saveShadingSettings()
 	SET_INT(grassReach);
 	SET_INT(grassShadows);
 	SET_INT(grassSway);
+	SET_INT(grassFlowers);
 	// Saved as grassStyleV2 (2026-11-22): the newest grass work is the
 	// default, so a value saved before curved blades became it is left
 	// behind and everyone opens on the default once.
@@ -1009,6 +1016,7 @@ void loadShadingSettings()
 		GET_INT(grassReach);
 		GET_INT(grassShadows);
 		GET_INT(grassSway);
+		GET_INT(grassFlowers);
 		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
@@ -1758,6 +1766,7 @@ void ShadingSettings::normalize()
 	grassReach = glm::clamp(grassReach, 0, 3);
 	grassShadows = glm::clamp(grassShadows, 0, 1);
 	grassSway = glm::clamp(grassSway, 0, 1);
+	grassFlowers = glm::clamp(grassFlowers, 0, 1);
 	grassStyle = glm::clamp(grassStyle, 0, 2);
 	vsync = glm::clamp(vsync, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);

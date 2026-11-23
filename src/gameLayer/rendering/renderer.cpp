@@ -1778,6 +1778,22 @@ void Renderer::recreateBlockGeometryData(ModelsManager &modelsManager)
 	// Roadmap M0: the low-poly clump, drawn by the same path when asked.
 	const BlockGeometryIndex &clump = blockGeometry[ModelsManager::grassLowPolyClumpModel];
 	wgpuWorld::setGrassLowPolyClump(clump.startIndex, clump.componentCount);
+	// Roadmap M6: the flowers, each kind's rows and its height.
+	{
+		const int first = ModelsManager::flowerDaisyModel;
+		const int count = ModelsManager::flowerSeedHeadModel - first + 1;
+		int rows[4] = {}, quads[4] = {};
+		float heights[4] = {};
+		for (int k = 0; k < count && k < 4; k++)
+		{
+			const BlockGeometryIndex &g = blockGeometry[first + k];
+			BlockModel &model = modelsManager.blockModels[first + k];
+			rows[k] = g.startIndex;
+			quads[k] = g.componentCount;
+			heights[k] = model.vertices.empty() ? 0.f : model.maxPos.y - model.minPos.y;
+		}
+		wgpuWorld::setGrassFlowers(rows, quads, heights, count);
+	}
 }
 
 void Renderer::reloadShaders()

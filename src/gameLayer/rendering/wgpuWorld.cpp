@@ -110,8 +110,10 @@ namespace
 		glm::vec4 ripples[64];       // the rings on the water, two each (Lighting's ripples); animation.w how many
 		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all
 		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*); yz the bush model's middle (M0)
+		glm::vec4 flowerSetup;       // roadmap M6: x the flower kinds loaded (0 none), y the most quads of any kind
+		glm::vec4 flowerKinds[4];    // roadmap M6: each kind's x first corner row, y quads, z height in blocks
 	};
-	static_assert(sizeof(Uniforms) == 1888, "uniform layout must match world.wgsl");
+	static_assert(sizeof(Uniforms) == 1968, "uniform layout must match world.wgsl");
 
 	// The PSX look's lines down the screen: the PlayStation's usual 240.
 	constexpr float psxLines = 240.f;
@@ -425,6 +427,17 @@ namespace
 		int cardFirst = 0, clumpFirst = 0;
 		uint32_t cardQuads = 0, clumpQuads = 0;
 		bool clumpInUse = false;
+		// Roadmap M6: the flowers among the grass (vs_flower), one strip of
+		// grassFlowerSlots[band] flowers a cell, each its kind's quads
+		// padded to flowerMaxQuads (setGrassFlowers).
+		RenderPipeline flowerPipeline = nullptr;
+		RenderPipeline flowerPrepassPipeline = nullptr;
+		RenderPipeline flowerEqualPipeline = nullptr;
+		RenderPipeline flowerShadowPipeline = nullptr;
+		RenderPipeline flowerCountPipeline = nullptr;
+		int flowerKinds = 0;
+		uint32_t flowerMaxQuads = 0;
+		glm::vec4 flowerKindData[grassFlowerKindsMax] = {};
 		// Shells (roadmap S0; vs_shell): layers over the same cells, with
 		// the blades' layout. Lit on its own, or depth first and lit where
 		// it is Equal, as the blades are.
@@ -767,6 +780,9 @@ namespace
 		TextureView cardNormalView = nullptr;
 		Texture cardMaterial = nullptr;
 		TextureView cardMaterialView = nullptr;
+		// Roadmap M6: the flowers' atlas (binding 25), read texel for texel.
+		Texture flowerAtlas = nullptr;
+		TextureView flowerAtlasView = nullptr;
 
 		// The loader's texture slots (BlocksLoader::gpuIds) and what is built
 		// from them: the texture array, its view, the slot -> layer table.
@@ -1028,7 +1044,7 @@ namespace
 	{
 		ErrorScope scope("world bind group layout");
 
-		constexpr uint32_t worldBindings = 25;
+		constexpr uint32_t worldBindings = 26;
 		BindGroupLayoutEntry entries[worldBindings];
 		entries[0] = Default;
 		entries[0].binding = 0;
@@ -1124,6 +1140,9 @@ namespace
 		entries[23].binding = 23;
 		entries[24] = entries[18];
 		entries[24].binding = 24;
+		// 25: the flowers' atlas (roadmap M6), read with textureLoad.
+		entries[25] = entries[18];
+		entries[25].binding = 25;
 
 		BindGroupLayoutDescriptor layoutDesc = Default;
 		layoutDesc.label = StringView("world bind group layout");
@@ -1522,6 +1541,14 @@ namespace
 		return {(uint32_t)std::ceil(most * w.grassDensityNow),
 			tuft ? grassCurvedTuftSegments[band] : grassCurvedClumpSegments[band]};
 	}
+	// Roadmap M6: a group's flowers, one strip of grassFlowerSlots[band]
+	// slots a cell, each slot its kind's quads padded to the most of any
+	// kind, six vertices a quad (grass.wgsl's flowerVertex).
+	bool groupDrawsFlowers(int g)
+	{
+		return w.techniques.flowers && w.flowerKinds > 0 && w.flowerMaxQuads > 0 && grassFlowerSlots[g / 2] > 0;
+	}
+	uint32_t flowerVertices(int g) { return grassFlowerSlots[g / 2] * w.flowerMaxQuads * 6; }
 	bool groupDrawsBlades(int g)
 	{
 		if (!bladeShape(g).blades) { return false; }
@@ -1692,6 +1719,29 @@ namespace
 		bush.targets = ColorTargets::None;
 		w.bushShadowPipeline = createFacePipeline(module, bush);
 
+		// Roadmap M6: the flowers, the same four with their own vertex stage.
+		FacePipelineDesc flower;
+		flower.label = "world grass flowers";
+		flower.layout = w.bladePipelineLayout;
+		flower.vertexEntry = "vs_flower";
+		flower.faceBuffer = false;
+		flower.cull = CullMode::None;
+		w.flowerPipeline = createFacePipeline(module, flower);
+		flower.label = "world grass flowers, depth Equal";
+		flower.depthCompare = CompareFunction::Equal;
+		flower.depthWrite = false;
+		w.flowerEqualPipeline = createFacePipeline(module, flower);
+		flower.label = "world grass flowers, depth prepass";
+		flower.depthCompare = CompareFunction::Less;
+		flower.depthWrite = true;
+		flower.fragmentEntry = "fs_depth";
+		flower.targets = ColorTargets::GBufferMasked;
+		w.flowerPrepassPipeline = createFacePipeline(module, flower);
+		flower.label = "world grass flowers, sun shadow cascade 0";
+		flower.vertexEntry = "vs_flowerShadow";
+		flower.targets = ColorTargets::None;
+		w.flowerShadowPipeline = createFacePipeline(module, flower);
+
 		// Shells: the same three, less the shadow. Both sides, as the demo
 		// (a layer is seen from below over a ledge).
 		FacePipelineDesc shells;
@@ -1737,6 +1787,10 @@ namespace
 		count.vertexEntry = "vs_shell";
 		count.fragmentEntry = "fs_shellCount";
 		w.shellCountPipeline = createFacePipeline(module, count);
+		count.label = "world grass flowers, fragment count";
+		count.vertexEntry = "vs_flower";
+		count.fragmentEntry = "fs_bushCount";
+		w.flowerCountPipeline = createFacePipeline(module, count);
 
 		// Pass 4: water into the peel depth, no color (glColorMask 0).
 		FacePipelineDesc waterDepth;
@@ -1788,7 +1842,9 @@ namespace
 			&& w.shadowPipelines[2] && w.bladePipeline && w.bladeEqualPipeline && w.bladePrepassPipeline && w.bladeShadowPipeline
 			&& w.bushPipeline && w.bushEqualPipeline && w.bushPrepassPipeline && w.bushShadowPipeline
 			&& w.shellPipeline && w.shellEqualPipeline && w.shellPrepassPipeline
-			&& w.bushCountPipeline && w.bladeCountPipeline && w.shellCountPipeline && !invalid;
+			&& w.bushCountPipeline && w.bladeCountPipeline && w.shellCountPipeline
+			&& w.flowerPipeline && w.flowerEqualPipeline && w.flowerPrepassPipeline && w.flowerShadowPipeline
+			&& w.flowerCountPipeline && !invalid;
 	}
 
 	// The dropped block cubes and the gizmo lines (entities.wgsl).
@@ -3596,7 +3652,7 @@ namespace
 		if (w.bindGroup) { w.bindGroup.release(); w.bindGroup = nullptr; }
 		if (w.shadowPassBindGroup) { w.shadowPassBindGroup.release(); w.shadowPassBindGroup = nullptr; }
 
-		constexpr uint32_t worldBindings = 25;
+		constexpr uint32_t worldBindings = 26;
 		BindGroupEntry entries[worldBindings];
 		for (uint32_t i = 0; i < worldBindings; i++) { entries[i] = Default; entries[i].binding = i; }
 		entries[0].buffer = w.uniformBuffer;
@@ -3636,6 +3692,7 @@ namespace
 		entries[22].textureView = w.cardAlbedoView;
 		entries[23].textureView = w.cardNormalView;
 		entries[24].textureView = w.cardMaterialView;
+		entries[25].textureView = w.flowerAtlasView;
 
 		BindGroupDescriptor groupDesc = Default;
 		groupDesc.label = StringView("world bind group");
@@ -3688,7 +3745,7 @@ namespace
 	// the material map. The grass sprites stay in the block texture array.
 	bool ensureRooibosTextures()
 	{
-		if (w.rooibosAlbedoView && w.rooibosSampler && w.cardAlbedoView) { return true; }
+		if (w.rooibosAlbedoView && w.rooibosSampler && w.cardAlbedoView && w.flowerAtlasView) { return true; }
 		if (!w.rooibosSampler)
 		{
 			SamplerDescriptor samplerDesc = Default;
@@ -3755,7 +3812,9 @@ namespace
 			&& load((dir + "grassCardBench_normal.png").c_str(), "world grass card normal",
 				w.cardNormal, w.cardNormalView)
 			&& load((dir + "grassCardBench_material.png").c_str(), "world grass card material",
-				w.cardMaterial, w.cardMaterialView);
+				w.cardMaterial, w.cardMaterialView)
+			&& load((dir + "grassFlowers_atlas.png").c_str(), "world grass flowers atlas",
+				w.flowerAtlas, w.flowerAtlasView);
 	}
 
 	void releaseTargets()
@@ -5845,7 +5904,9 @@ namespace
 			&w.bladePipeline, &w.bladeEqualPipeline, &w.bladePrepassPipeline, &w.bladeShadowPipeline,
 			&w.bushPipeline, &w.bushEqualPipeline, &w.bushPrepassPipeline, &w.bushShadowPipeline,
 			&w.shellPipeline, &w.shellEqualPipeline, &w.shellPrepassPipeline,
-			&w.bushCountPipeline, &w.bladeCountPipeline, &w.shellCountPipeline };
+			&w.bushCountPipeline, &w.bladeCountPipeline, &w.shellCountPipeline,
+			&w.flowerPipeline, &w.flowerEqualPipeline, &w.flowerPrepassPipeline, &w.flowerShadowPipeline,
+			&w.flowerCountPipeline };
 		for (RenderPipeline *pipeline : pipelines) { onPipeline(*pipeline); }
 		for (RenderPipeline &pipeline : w.shadowPipelines) { onPipeline(pipeline); }
 		for (RenderPipeline &pipeline : w.viewPipelines) { onPipeline(pipeline); }
@@ -6200,12 +6261,14 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
 			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u)
 			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u)
-			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u);
+			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u) | (t.flowers ? 8192u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.
 		const glm::vec2 centre = w.clumpInUse ? glm::vec2(0.f) : glm::vec2(0.075f, 0.002f);
 		uniforms.grassSwitches = glm::vec4((float)bits, centre.x, centre.y, 0.f);
+		uniforms.flowerSetup = glm::vec4((float)w.flowerKinds, (float)w.flowerMaxQuads, 0.f, 0.f);
+		for (int k = 0; k < grassFlowerKindsMax; k++) { uniforms.flowerKinds[k] = w.flowerKindData[k]; }
 	}
 	// The weather's fog, and the PSX look on a grid of psxLines
 	// lines, as wide as the screen's aspect makes it. Indoors the grid goes
@@ -6602,6 +6665,17 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						}
 						shadowPass.draw(bladeShape(g).vertices(), group.cells, 0, group.firstCell);
 					}
+					// Roadmap M6: the flowers' shadows, near.
+					if (groupDrawsFlowers(g) && w.flowerShadowPipeline)
+					{
+						shadowPass.setPipeline(w.flowerShadowPipeline);
+						shadowPass.setBindGroup(0, w.shadowPassBindGroup, 0, nullptr);
+						shadowPass.setBindGroup(1, w.peelBindGroup, 0, nullptr);
+						shadowPass.setBindGroup(2, w.grassBindGroup, 0, nullptr);
+						bladesBound = false;
+						bushBound = false;
+						shadowPass.draw(flowerVertices(g), group.cells, 0, group.firstCell);
+					}
 				}
 			}
 			shadowPass.end();
@@ -6660,9 +6734,9 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		// and the short clumps both. No bush loaded: the generated blades stay.
 		// `extra` is the count pass's group 3.
 		auto drawBlades = [&](RenderPassEncoder target, RenderPipeline bladePipe, RenderPipeline bushPipe,
-			BindGroup extra = nullptr)
+			RenderPipeline flowerPipe, BindGroup extra = nullptr)
 		{
-			bool bladesBound = false, bushBound = false;
+			bool bladesBound = false, bushBound = false, flowersBound = false;
 			for (int g = 0; g < grassGroups; g++)
 			{
 				const GrassGroup &group = w.grassGroupsNow[g];
@@ -6678,6 +6752,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						if (extra) { target.setBindGroup(3, extra, 0, nullptr); }
 						bushBound = true;
 						bladesBound = false;
+						flowersBound = false;
 					}
 					BushInstances ranges[2];
 					const int rangeCount = bushInstances(g, ranges);
@@ -6701,8 +6776,25 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 						if (extra) { target.setBindGroup(3, extra, 0, nullptr); }
 						bladesBound = true;
 						bushBound = false;
+						flowersBound = false;
 					}
 					target.draw(bladeShape(g).vertices(), group.cells, 0, group.firstCell);
+				}
+				// Roadmap M6: the flowers among them.
+				if (groupDrawsFlowers(g) && flowerPipe)
+				{
+					if (!flowersBound)
+					{
+						target.setPipeline(flowerPipe);
+						target.setBindGroup(0, w.bindGroup, 0, nullptr);
+						target.setBindGroup(1, w.peelBindGroup, 0, nullptr);
+						target.setBindGroup(2, w.grassBindGroup, 0, nullptr);
+						if (extra) { target.setBindGroup(3, extra, 0, nullptr); }
+						flowersBound = true;
+						bladesBound = false;
+						bushBound = false;
+					}
+					target.draw(flowerVertices(g), group.cells, 0, group.firstCell);
 				}
 			}
 		};
@@ -6726,7 +6818,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			if (prepassFirst)
 			{
 				DebugGroup group(target, "grass blades: depth prepass");
-				drawBlades(target, w.bladePrepassPipeline, w.bushPrepassPipeline);
+				drawBlades(target, w.bladePrepassPipeline, w.bushPrepassPipeline, w.flowerPrepassPipeline);
 				if (shells)
 				{
 					DebugGroup group(target, "shells: depth prepass");
@@ -6740,7 +6832,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			{
 				DebugGroup group(target, afterPrepass ? "grass blades (depth Equal)" : "grass blades (depth Less)");
 				drawBlades(target, afterPrepass ? w.bladeEqualPipeline : w.bladePipeline,
-					afterPrepass ? w.bushEqualPipeline : w.bushPipeline);
+					afterPrepass ? w.bushEqualPipeline : w.bushPipeline,
+					afterPrepass ? w.flowerEqualPipeline : w.flowerPipeline);
 			}
 			if (shells)
 			{
@@ -6826,6 +6919,14 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 					counts.triangles += (uint64_t)group.cells * shape.blades * (2 * shape.segments - 1);
 					counts.draws += 1;
 				}
+				// Roadmap M6: the flowers' strips as drawn (every slot's
+				// padded quads; most slots are empty and collapse).
+				if (groupDrawsFlowers(g))
+				{
+					counts.instances += group.cells;
+					counts.triangles += (uint64_t)group.cells * flowerVertices(g) / 3;
+					counts.draws += 1;
+				}
 			}
 			if (shells)
 			{
@@ -6876,7 +6977,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				passDesc.occlusionQuerySet = nullptr;
 				passDesc.timestampWrites = timePass("world grass count pass");
 				RenderPassEncoder countPass = encoder.beginRenderPass(passDesc);
-				drawBlades(countPass, w.bladeCountPipeline, w.bushCountPipeline, w.countBindGroup);
+				drawBlades(countPass, w.bladeCountPipeline, w.bushCountPipeline, w.flowerCountPipeline, w.countBindGroup);
 				if (shells) { drawShells(countPass, w.shellCountPipeline, w.countBindGroup); }
 				countPass.end();
 				countPass.release();
@@ -7451,6 +7552,19 @@ void setGrassLowPolyClump(int firstRow, int quads)
 	w.clumpFirst = firstRow;
 	w.clumpQuads = quads > 0 ? (uint32_t)quads : 0;
 	pickBushModel();
+}
+
+void setGrassFlowers(const int firstRows[], const int quads[], const float heights[], int kinds)
+{
+	w.flowerKinds = 0;
+	w.flowerMaxQuads = 0;
+	for (int k = 0; k < std::min(kinds, grassFlowerKindsMax); k++)
+	{
+		if (quads[k] <= 0) { break; }
+		w.flowerKindData[k] = glm::vec4((float)firstRows[k], (float)quads[k], heights[k], 0.f);
+		w.flowerMaxQuads = std::max(w.flowerMaxQuads, (uint32_t)quads[k]);
+		w.flowerKinds = k + 1;
+	}
 }
 
 void setGrassCells(const std::vector<glm::ivec4> &cells, const GrassGroup groups[grassGroups])
@@ -8086,6 +8200,11 @@ void shutdown()
 	if (w.bushEqualPipeline) { w.bushEqualPipeline.release(); w.bushEqualPipeline = nullptr; }
 	if (w.bushPrepassPipeline) { w.bushPrepassPipeline.release(); w.bushPrepassPipeline = nullptr; }
 	if (w.bushShadowPipeline) { w.bushShadowPipeline.release(); w.bushShadowPipeline = nullptr; }
+	for (RenderPipeline *pipeline : { &w.flowerPipeline, &w.flowerEqualPipeline, &w.flowerPrepassPipeline,
+		&w.flowerShadowPipeline, &w.flowerCountPipeline })
+	{
+		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
+	}
 	if (w.shellPipeline) { w.shellPipeline.release(); w.shellPipeline = nullptr; }
 	if (w.shellEqualPipeline) { w.shellEqualPipeline.release(); w.shellEqualPipeline = nullptr; }
 	if (w.shellPrepassPipeline) { w.shellPrepassPipeline.release(); w.shellPrepassPipeline = nullptr; }
@@ -8212,6 +8331,8 @@ void shutdown()
 	if (w.cardNormal) { w.cardNormal.destroy(); w.cardNormal.release(); w.cardNormal = nullptr; }
 	if (w.cardMaterialView) { w.cardMaterialView.release(); w.cardMaterialView = nullptr; }
 	if (w.cardMaterial) { w.cardMaterial.destroy(); w.cardMaterial.release(); w.cardMaterial = nullptr; }
+	if (w.flowerAtlasView) { w.flowerAtlasView.release(); w.flowerAtlasView = nullptr; }
+	if (w.flowerAtlas) { w.flowerAtlas.destroy(); w.flowerAtlas.release(); w.flowerAtlas = nullptr; }
 	if (w.textureLayerBuffer) { w.textureLayerBuffer.release(); w.textureLayerBuffer = nullptr; }
 	if (w.textureArrayView) { w.textureArrayView.release(); w.textureArrayView = nullptr; }
 	if (w.textureArray) { w.textureArray.destroy(); w.textureArray.release(); w.textureArray = nullptr; }

@@ -56,6 +56,7 @@ namespace
 		int bladeShapes = 1;   // roadmap M2: the curved blades in kinds drawn in Blender
 		int bladeLight = 1;    // roadmap M3: the sun through the curved blades, and their sheen
 		int clumpShade = 1;    // roadmap M5: the ground's shade follows the clumps (0: the dither's checkerboard)
+		int flowers = 1;       // roadmap M6: flowers and seed heads among the grass
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -91,6 +92,7 @@ namespace
 			{"curved", nullptr, &p.curved}, {"clump", nullptr, &p.clump},
 			{"bladeColour", nullptr, &p.bladeColour}, {"bladeShapes", nullptr, &p.bladeShapes},
 			{"bladeLight", nullptr, &p.bladeLight}, {"clumpShade", nullptr, &p.clumpShade},
+			{"flowers", nullptr, &p.flowers},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -240,8 +242,14 @@ namespace
 		Preset curvedChecker = curved;
 		curvedChecker.name = "Curved checkerboard";
 		curvedChecker.clumpShade = 0;
+		// Roadmap M6: the curved blades without the flowers, to set beside
+		// "Curved blades" (which has them on).
+		Preset curvedNoFlowers = curved;
+		curvedNoFlowers.name = "Curved no flowers";
+		curvedNoFlowers.flowers = 0;
 		return {cards, blades, none, shells, cards48, curved, blades32, cards32, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
-			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32, curvedPlain, curvedOneKind, curvedNoLight, curvedChecker};
+			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32, curvedPlain, curvedOneKind, curvedNoLight, curvedChecker,
+			curvedNoFlowers};
 	}
 
 	struct Tile
@@ -1019,6 +1027,7 @@ void update(Renderer &renderer)
 			t.bladeShapes = p.bladeShapes != 0;
 			t.bladeLight = p.bladeLight != 0;
 			t.clumpShade = p.clumpShade != 0;
+			t.flowers = p.flowers != 0;
 		}
 		else
 		{
@@ -1026,6 +1035,14 @@ void update(Renderer &renderer)
 			// holds them while it is on.
 			t.grassShadows = getShadingSettings().grassShadows != 0;
 			t.sway = getShadingSettings().grassSway != 0;
+			// Roadmap M6: the Grass flowers setting; OURCRAFT_GRASS_FLOWERS=0|1
+			// holds it for test runs.
+			static const int flowersFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_FLOWERS");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.flowers = (flowersFromEnvironment >= 0 ? flowersFromEnvironment : getShadingSettings().grassFlowers) != 0;
 			// The Grass style setting: 0 the low-poly mesh clump through the
 			// bush's path (roadmap M0), 1 curved blades in place of the bush
 			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2
@@ -1213,6 +1230,7 @@ void panel(Renderer &renderer)
 	flag("Blade kinds from Blender (M2)", b.current.bladeShapes);
 	flag("Sun through the blades, sheen (M3)", b.current.bladeLight);
 	flag("Ground shade by the clumps (M5)", b.current.clumpShade);
+	flag("Flowers and seed heads (M6)", b.current.flowers);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

@@ -94,6 +94,9 @@
 @group(0) @binding(22) var cardAlbedo: texture_2d<f32>;
 @group(0) @binding(23) var cardNormal: texture_2d<f32>;
 @group(0) @binding(24) var cardMaterial: texture_2d<f32>;
+// Roadmap M6: the flowers' atlas (grassFlowers_atlas.png, painted by
+// tools/blender/build_flowers.py), read texel for texel (textureLoad).
+@group(0) @binding(25) var flowerAtlas: texture_2d<f32>;
 
 // 18-parity: the water's textures (GL's u_dudv, u_dudvNormal, u_caustics:
 // waterDUDV.png, normal.png, caustics), tiled across the world by the
@@ -743,7 +746,21 @@ fn mixRooibos(in: VertexOutput, albedo: vec4f, normalMap: vec3f, material: vec3f
     r.material = material;
     // blade.x is a generated blade, whose w means which blade it is.
     // Far grass (blade.w 1) stays the sprite passed in.
-    if (in.blade.x > 0.0 || in.blade.w < 2.0 || u.bush.w <= 0.0) { return r; }
+    if (in.blade.x > 0.0 || in.blade.w < 2.0) { return r; }
+    // Roadmap M6: a flower (blade.w 3), its atlas's texel; the alpha keeps
+    // the texel's kind for flowerColour.
+    if (in.blade.w > 2.5) {
+        let size = vec2i(textureDimensions(flowerAtlas));
+        let texel = clamp(vec2i(floor(in.atlasUV * vec2f(size))), vec2i(0), size - 1);
+        r.albedo = textureLoad(flowerAtlas, texel, 0);
+        r.normalMap = vec3f(0.5, 0.5, 1.0);
+        // Matte (lighting.wgsl's material: roughness (1 - r)^2, so 0.1 is
+        // about 0.8; 1 would be 0.09, a mirror that showed the sky as blue
+        // and pink spots on the petals).
+        r.material = vec3f(0.1, 0.0, 0.0);
+        return r;
+    }
+    if (u.bush.w <= 0.0) { return r; }
     let uv = in.atlasUV;
     r.albedo = textureSampleLevel(cardAlbedo, rooibosSampler, uv, 0.0);
     r.normalMap = textureSampleLevel(cardNormal, rooibosSampler, uv, 0.0).rgb;
@@ -1090,6 +1107,8 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
     // bush in a yellow or snowy tuft that tuft's colour.
     albedo = bladeColour(in, albedo);
     if (!water) { albedo = bushTuftColour(in, albedo); }
+    // Roadmap M6: a flower's stems and leaves the grass's colour.
+    albedo = flowerColour(in, albedo, t.albedo.a);
     // The ground under grass, recoloured to the roots' colour. Its own
     // texels' light and dark stay: each is scaled by how it stands to the
     // picture's mean (its last mip), so the top still reads as texels.

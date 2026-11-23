@@ -782,6 +782,10 @@ void ModelsManager::loadAllModels(std::string path, bool reportErrors)
 		"grassBushFar.glb",
 		"grassCardBench.glb",
 		"grassLowPolyClump.glb",
+		"flowerDaisy.glb",
+		"flowerButtercup.glb",
+		"flowerBellflower.glb",
+		"flowerSeedHead.glb",
 	};
 
 	static_assert(sizeof(blockModelsNames) / sizeof(blockModelsNames[0]) == BLOCK_MODELS_COUNT);
@@ -852,6 +856,10 @@ void ModelsManager::loadAllModels(std::string path, bool reportErrors)
 			if (i == grassLowPolyClumpModel)
 			{
 				std::cout << "Low-poly grass clump: " << blockModels[i].vertices.size() / 12 << " quads\n";
+			}
+			if (i >= flowerDaisyModel && i <= flowerSeedHeadModel)
+			{
+				std::cout << "Flower " << blockModelsNames[i] << ": " << blockModels[i].vertices.size() / 12 << " quads\n";
 			}
 		}
 

@@ -1959,6 +1959,91 @@ The outline's 19j has the sources and how to adapt them.
 once they look right, one reading on a contact sheet: under 0.3 ms added at
 reach 32.
 
+**Built (2026-11-22).** On by default (`GrassTechniques::flowers`, switch
+bit 8192, preset key `flowers`, the bench panel's "Flowers and seed heads
+(M6)"); in the game Settings, Rendering, Grass, "Grass flowers" (saved as
+`grassFlowers`, on by default; `OURCRAFT_GRASS_FLOWERS=0|1` holds it for
+test runs). The bench preset "Curved no flowers" (`flowers = 0`) is M5's
+look, to compare with "Curved blades". They are drawn wherever the grass's
+cells are, whatever the grass style.
+- **The models, in Blender.** `tools/blender/build_flowers.py` (live
+  through the connector, or headless: `Blender -b --factory-startup
+  --python tools/blender/build_flowers.py`) builds four kinds of crossed
+  cards in the collection "M6 flowers", beside a block, and exports
+  `resources/assets/models/flowerDaisy.glb`, `flowerButtercup.glb`,
+  `flowerBellflower.glb` and `flowerSeedHead.glb`: a daisy (a stem, a flat
+  head seen from above and its edge from the side, 5 quads, 10 triangles,
+  0.59 tall), a buttercup (a forked stem, two cups, 8 quads), a purple
+  bellflower (two spikes of three crossed cards, 6 quads) and a seed head
+  (two nodding stalks in two bent segments with thin plumes, 12 quads,
+  0.95 tall). Every card has vertices of its own, so `check_glb.py` finds
+  every quad kept and none dropped.
+- **The pictures** are grids of characters in the script, one per texel,
+  painted into `resources/assets/textures/grassFlowers_atlas.png` (64×64,
+  15 colours). A card is its picture's size in texels / 16, so every card
+  is at the blocks' 16 texels a block. The atlas's alpha also says how a
+  texel is coloured (M1's handling, `flowerColour`): 255 its own (petals,
+  seeds), 191 foliage, which takes the grass of the tuft it stands in (M1's
+  near green, or a yellow or snowy tuft's picture mean) with its own light
+  and dark, 153 a dry stem, that grass halfway to straw. The game reads the
+  atlas texel for texel (`textureLoad`, binding 25).
+- **Drawn as the blades are, one draw per group.** In the game the models
+  are block-model slots (`flowerDaisyModel` and on) whose corner rows go to
+  the shader in `u.flowerKinds` (first row, quads, height). Each grass
+  group (band and bare or tuft) draws its cells once more with `vs_flower`
+  (`grass.wgsl`'s `flowerVertex`): a cell has 3 flower slots in every band
+  (`grassFlowerSlots`), and each slot is one strip of its kind's quads, six
+  vertices a quad, padded to the most quads of any kind (12). That is one
+  draw per group instead of the bush's one per quad per band. Empty slots
+  collapse in the vertex stage: 216 vertices a cell, most of them thrown
+  away, in every cell out to the reach. Shadows in the nearest cascade, the
+  depth prepass, the lit pass and the fragment count all draw them.
+- **Where.** A slot has a flower by a slower noise than the blades'
+  patches (patches of flowers a few blocks across), more in the lush
+  patches, a few anywhere: about 0.03 a slot outside a patch and up to 0.4
+  in one. Each patch has a main kind (a coarse 7-block grid with wandering
+  edges), 60% of its flowers; seed heads are never a patch's main kind, a
+  share of 6-20% (more where the grass is thin). On yellow grass only
+  buttercups and seed heads, 0.6 as many; on snowy grass a quarter as many,
+  seed heads only.
+- **Each flower** is turned its own way (any angle, not the corner table's
+  four turns), 0.85-1 of its size on a bare top and 1.1-1.3 in a tuft (to
+  stand out of it), leans a little, and bends with the blades' gusts at its
+  place plus a flutter of its own, more toward its top (`grassSwitchSway`:
+  off, it stands still). It is lit as a plant's sprite (the sun as on the
+  ground), matte.
+- **The grass's reach, full size.** Flowers are drawn out to the grass's
+  reach at full size, and toward its edge dissolve a texel of the atlas at
+  a time as the blades give way (`bladeSpriteShare`, from 0.62 to 0.95 of
+  the reach, by the cell's distance; `spriteDissolved` with the flower's
+  `blade.y`). The first build thinned them by band (3, 2, 1 and no slots)
+  and shrank each slot's flower away before its band ran out, so none
+  popped; but the user saw them grow as the player walked forward, so the
+  slots are the same in every band and nothing changes size.
+- **The first try had faults**, fixed: seed heads as a patch's main kind
+  outnumbered the flowers, and 3-texel plumes read as tan blobs (now 2
+  wide); the material map's default (1, 0, 0) is roughness 0.09, which put
+  blue and pink sky reflections on the petals.
+
+What the screenshots show (test2Tmp meadow 40,70,40 and lawn 179,70,-26,
+yaw 84, pitch -13.5 and -60, sun held at 0.444, clear weather, 1280×720,
+view 12; with `OURCRAFT_GRASS_FLOWERS=0` to compare):
+- **The meadow at eye level:** white daisies, purple spikes, buttercups and
+  a few seed heads among the blades, in patches, with blocks of plain grass
+  between; purple dots carry on into the middle distance. Daisies in the
+  blades' shade read grey, as white does in shadow.
+- **Looking down** the daisies read as daisies (white ray petals, a yellow
+  middle) and the buttercups as yellow cups; the crossed side cards show
+  as an X over a head.
+- **The yellow lawn** has a few buttercups and no daisies; at the lawn
+  bookmark looking down there are none in view, as that spot is out of the
+  flower patches and its tall tufts hide what there is.
+- **After the reach fix** (meadow, pitch -6): flowers at full size into
+  the middle distance, purple and white specks across the far meadow.
+- **Not seen yet:** a snowy biome (none at the test2 bookmarks); the
+  reading the milestone allows (under 0.3 ms at reach 32), which waits for
+  the user's go-ahead.
+
 #### M7. Far cards made from the near grass
 
 The card bush's atlas is photographic: the asset's clump pictures at about
