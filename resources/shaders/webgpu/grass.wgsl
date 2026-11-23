@@ -66,6 +66,7 @@ const grassSwitchFarRecolour = 32u; // farGrassColour
 const grassSwitchWideCopies = 64u;  // roadmap P5: a bare top's copies fewer and wider far out (bushVertex)
 const grassSwitchSway = 128u;       // roadmap F6: the wind on the grass (bladeVertex; animatedCorner's bush and sprites)
 const grassSwitchCurved = 256u;     // roadmap G3: the blades as curves, in clumps (bladeVertex, sunFacing)
+const grassSwitchBladeColour = 512u; // roadmap M1: the blades' colour root to tip, clump hues, dry blades (bladeColour)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // A tuft's blades at most, and its blade's segments in each band; a clump's
@@ -110,6 +111,7 @@ const curvedClumpSpacing = 0.6;
 struct BladeClump {
     centre: vec2f, // in the world, xz
     r: vec4f,      // its own random numbers, 0..1
+    hue: f32,      // roadmap M1: its shift of colour, 0..1 (bladeColour)
 };
 
 fn bladeClumpAt(world: vec2f) -> BladeClump {
@@ -133,6 +135,7 @@ fn bladeClumpAt(world: vec2f) -> BladeClump {
     var out: BladeClump;
     out.centre = centre * curvedClumpSpacing;
     out.r = bladeHash(vec3i(id.x, 40503, id.y), 0u);
+    out.hue = bladeHash(vec3i(id.x, 40503, id.y), 1u).x;
     return out;
 }
 
@@ -269,7 +272,9 @@ fn grassGroundTint(in: VertexOutput) -> f32 {
 }
 
 // A picture's mean colour: its 1x1 mip (wgpuWorld's blockTextureLevels),
-// read past the sampler's level clamp. sRGB, as stored.
+// read past the sampler's level clamp. sRGB, as stored. Since M1 that level
+// is the mean of the opaque texels (weighted by alpha; blockTextures.wgsl's
+// mean), and its alpha the share of the picture that is opaque.
 fn pictureMean(layer: u32) -> vec4f {
     let last = i32(textureNumLevels(blockTextures)) - 1;
     return textureLoad(blockTextures, vec2i(0), i32(layer), last);
@@ -284,18 +289,80 @@ fn pictureGreen(mean: vec3f) -> f32 {
 }
 
 // A far green card (blade.w 1, blade.z from grassSpriteGreen) recoloured to
-// cardColour. The 1x1 mip averages the clear texels in as black; dividing
-// by its alpha puts the mean back on the opaque ones, and the sprite's own
+// cardColour, by the ratio of that to the sprite's mean, so the sprite's own
 // light and dark stay. Yellow and snow tufts, and a painted one, keep the
 // sprite. A generated blade's w is which blade it is, so blade.x stays out.
 fn farGrassColour(in: VertexOutput, albedo: vec3f) -> vec3f {
     if (!grassSwitch(grassSwitchFarRecolour)) { return albedo; }
     if (in.blade.x > 0.0 || in.blade.w < 0.5 || in.blade.w >= 1.5 || in.blade.z <= 0.0
         || in.colors != 0u) { return albedo; }
-    let pic = pictureMean(in.layer);
-    let coverage = max(pic.a, 0.02);
-    let mean = max(toLinear(pic.rgb / coverage), vec3f(0.004));
+    let mean = max(toLinear(pictureMean(in.layer).rgb), vec3f(0.004));
     return albedo * clamp(cardColour / mean, vec3f(0.15), vec3f(8.0));
+}
+
+// Roadmap M1: the near bush (blade.w 2: the card clump or the M0 mesh clump,
+// both coloured from the card atlas) standing in a yellow or snowy tuft
+// (blade.z 0, grassSpriteGreen) takes that tuft's colour: the atlas texel
+// scaled by the sprite's mean over the atlas's (cardColour), so its light
+// and dark stay. Without it the yellow lawn's clumps were the atlas's green.
+fn bushTuftColour(in: VertexOutput, albedo: vec3f) -> vec3f {
+    if (!grassSwitch(grassSwitchBladeColour)) { return albedo; }
+    if (in.blade.x > 0.0 || in.blade.w < 1.5 || in.blade.z > 0.5 || in.colors != 0u
+        || u.bush.w <= 0.0) { return albedo; }
+    let mean = toLinear(pictureMean(in.layer).rgb);
+    return albedo * clamp(mean / cardColour, vec3f(0.15), vec3f(8.0));
+}
+
+// Roadmap M1: a generated blade's colour (linear), from a dark root to a
+// light tip. The sprite's texel at the blade's height used to be the whole
+// colour: a light, even green, and stripes where neighbouring blades took
+// different texels at the same height. Now each blade is a gradient made
+// from one texel of its own (the one bladeVertex picked, in.uv), so the
+// blades of a tuft differ from each other but not along their length.
+//   The plain green tuft's blades are a green between the sprite's and the
+// cards' near the camera (the cards' alone is olive, and a whole field of it
+// reads as dry), easing to the cards' colour (cardColour) as they give way
+// to the far cards (in.blade.z), so the two meet there; lighter or darker
+// by their texel; the roots' colour (grassRootColour) at the foot, so they
+// meet the ground under them.
+// Yellow and snowy tufts keep their texel's own colour. Each clump is shifted
+// a little warmer or cooler; a dry blade is straw from root to tip.
+const bladeStraw = vec3f(0.30, 0.235, 0.095);
+// The plain tall-grass sprite's mean over its opaque texels (grass.png,
+// linear), for how light or dark a blade's own texel is.
+const grassSpriteMean = vec3f(0.063, 0.150, 0.048);
+fn bladeColour(in: VertexOutput, texel: vec3f) -> vec3f {
+    if (in.blade.x <= 0.0 || !grassSwitch(grassSwitchBladeColour)) { return texel; }
+    let along = clamp(in.blade.x - 1.0, 0.0, 1.0);
+    let size = vec2f(textureDimensions(blockTextures).xy);
+    let own = toLinear(textureLoad(blockTextures, vec2i(in.uv * size), i32(in.layer), 0).rgb);
+    let flags = in.atlasUV.y;
+    let green = flags >= 1.5;
+    let dry = fract(flags * 0.5) >= 0.25;
+
+    let luma = vec3f(0.2126, 0.7152, 0.0722);
+    var body = own;
+    var root = own * 0.4;
+    var tip = own * vec3f(1.2, 1.2, 1.1);
+    if (green) {
+        let shade = clamp(dot(own, luma) / dot(grassSpriteMean, luma), 0.8, 1.2);
+        body = mix(mix(cardColour, grassSpriteMean, 0.5), cardColour, in.blade.z) * shade;
+        root = grassRootColour;
+        tip = body * vec3f(1.3, 1.45, 1.1);
+    }
+    if (dry) {
+        let straw = select(own * vec3f(1.12, 1.05, 0.85), bladeStraw, green);
+        body = straw;
+        root = straw * 0.45;
+        tip = straw * 1.25;
+    }
+    var colour = mix(root, body, smoothstep(0.0, 0.4, along));
+    colour = mix(colour, tip, smoothstep(0.45, 1.0, along));
+
+    // The clump's shift, warmer (toward yellow) or cooler (toward blue
+    // green), and the blade's own a little within it.
+    let shift = (in.atlasUV.x - 0.5) * 2.0 + (fract(in.blade.w * 37.0) - 0.5) * 0.5;
+    return max(colour * vec3f(1.0 + 0.12 * shift, 1.0, 1.0 - 0.2 * shift), vec3f(0.0));
 }
 
 // A grass card's foot (the near bush, blade.w 2, or the far cards, w 1):
@@ -774,6 +841,18 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     out.blade = vec4f(1.0 + along, mix(0.93, 1.07, r2.w), gone, (floor(r.y * 1024.0) + 0.5) / 1024.0);
     // A curved blade's clump a shade of its own, lighter or darker.
     if (curved) { out.blade.y *= mix(0.88, 1.12, bladeClump.r.y); }
+    // Roadmap M1 (bladeColour), in the bush's atlas place, which a blade
+    // doesn't use: x its clump's shift of colour (a straight blade's, its
+    // cell's); y 1 for a dry blade, plus 2 for the plain green tuft's
+    // (grassSpriteGreen: by slot, as the snow tuft's picture is about as
+    // green). More of them dry where the patches are thin; the lush
+    // patches have few.
+    if (grassSwitch(grassSwitchBladeColour)) {
+        let dryChance = mix(0.15, 0.02, lush);
+        let dry = bladeHash(cell.xyz, seed + 1931u).x < dryChance;
+        out.atlasUV = vec2f(select(clump.x, bladeClump.hue, curved),
+            select(0.0, 1.0, dry) + select(0.0, 2.0, grassSpriteGreen(textureIndex)));
+    }
     return out;
 }
 

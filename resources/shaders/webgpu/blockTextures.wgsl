@@ -18,6 +18,12 @@
 //
 //   downsample: level N from level N-1, every layer at once (z is the layer):
 //         the rounded 2x2 average of the bytes, as wgpu2d's mipmap.wgsl does.
+//
+//   mean: the last level (1x1), after downsample, from level 0: the mean
+//         colour of the picture's texels weighted by their alpha, and the
+//         share of it that is opaque. The plain average would mix the clear
+//         texels' colour in (the tall-grass sprites' are a light grey), so a
+//         sprite's mean came out far too light. Read by pictureMean.
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var destination: texture_storage_2d<rgba8unorm, write>;
@@ -69,4 +75,28 @@ fn downsample(@builtin(global_invocation_id) id: vec3u)
     let c = round(textureLoad(upperLevel, p + vec2u(0u, 1u), layer, 0) * 255.0);
     let d = round(textureLoad(upperLevel, p + vec2u(1u, 1u), layer, 0) * 255.0);
     textureStore(lowerLevel, id.xy, layer, floor((a + b + c + d + 2.0) * 0.25) / 255.0);
+}
+
+@group(0) @binding(4) var fullLevel: texture_2d_array<f32>;
+@group(0) @binding(5) var meanLevel: texture_storage_2d_array<rgba8unorm, write>;
+
+// One invocation per layer (z), once at load: 128x128 reads each.
+@compute @workgroup_size(1)
+fn mean(@builtin(global_invocation_id) id: vec3u)
+{
+    let layer = id.z;
+    let size = textureDimensions(fullLevel);
+    var colour = vec3f(0.0);
+    var cover = 0.0;
+    for (var y = 0u; y < size.y; y++)
+    {
+        for (var x = 0u; x < size.x; x++)
+        {
+            let t = textureLoad(fullLevel, vec2u(x, y), layer, 0);
+            colour += t.rgb * t.a;
+            cover += t.a;
+        }
+    }
+    let rgb = select(vec3f(0.0), colour / cover, cover > 0.0);
+    textureStore(meanLevel, vec2u(0u), layer, vec4f(rgb, cover / f32(size.x * size.y)));
 }

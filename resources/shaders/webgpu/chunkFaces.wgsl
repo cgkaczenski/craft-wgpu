@@ -1086,6 +1086,10 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
     // Far green cards: the sprite, brought to the near cards' colour so the
     // horizon is not a brighter band of a different green.
     if (!water) { albedo = farGrassColour(in, albedo); }
+    // Roadmap M1: a generated blade's colour from root to tip, and the near
+    // bush in a yellow or snowy tuft that tuft's colour.
+    albedo = bladeColour(in, albedo);
+    if (!water) { albedo = bushTuftColour(in, albedo); }
     // The ground under grass, recoloured to the roots' colour. Its own
     // texels' light and dark stay: each is scaled by how it stands to the
     // picture's mean (its last mip), so the top still reads as texels.

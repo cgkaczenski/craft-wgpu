@@ -52,6 +52,7 @@ namespace
 		int sway = 1;          // roadmap F6: the wind's sums on the grass (0 skips them; the clock is held either way)
 		int curved = 0;        // roadmap G3: the generated blades as curves, in clumps
 		int clump = 0;         // roadmap M0: the bush's path draws the low-poly mesh clump, not the cards
+		int bladeColour = 1;   // roadmap M1: the blades' colour root to tip, clump hues, dry blades
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -85,6 +86,7 @@ namespace
 			{"trimTufts", nullptr, &p.trimTufts}, {"wideCopies", nullptr, &p.wideCopies},
 			{"grassShadows", nullptr, &p.grassShadows}, {"sway", nullptr, &p.sway},
 			{"curved", nullptr, &p.curved}, {"clump", nullptr, &p.clump},
+			{"bladeColour", nullptr, &p.bladeColour},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -213,8 +215,13 @@ namespace
 		Preset clump32 = cards32;
 		clump32.name = "Clump 32";
 		clump32.clump = 1;
+		// Roadmap M1: the curved blades as G3 left them, the sprite's texel,
+		// to set beside "Curved blades" (which has the colour on).
+		Preset curvedPlain = curved;
+		curvedPlain.name = "Curved plain";
+		curvedPlain.bladeColour = 0;
 		return {cards, blades, none, shells, cards48, curved, blades32, cards32, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
-			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32};
+			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32, curvedPlain};
 	}
 
 	struct Tile
@@ -988,6 +995,7 @@ void update(Renderer &renderer)
 			t.sway = p.sway != 0;
 			t.curvedBlades = p.curved != 0;
 			t.lowPolyClump = p.clump != 0;
+			t.bladeColour = p.bladeColour != 0;
 		}
 		else
 		{
@@ -1178,6 +1186,7 @@ void panel(Renderer &renderer)
 	flag("Grass sway (F6)", b.current.sway);
 	flag("Curved blades (G3)", b.current.curved);
 	flag("Low-poly clump in the bush's place (M0)", b.current.clump);
+	flag("Blade colour root to tip (M1)", b.current.bladeColour);
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

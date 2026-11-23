@@ -591,6 +591,11 @@ namespace wgpuWorld
 		// Roadmap M0: the bush's path draws the low-poly mesh clump
 		// (setGrassLowPolyClump) instead of the card clump, when it is loaded.
 		bool lowPolyClump = false;
+		// Roadmap M1: a generated blade's colour from a dark root to a light
+		// tip, a hue of its own per clump, and a share of dry blades, from
+		// the sprite's mean colour (grass.wgsl's bladeColour). Off: the
+		// sprite's texel, as before.
+		bool bladeColour = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

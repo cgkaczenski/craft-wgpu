@@ -779,6 +779,8 @@ namespace
 		Sampler sampler = nullptr;
 		ComputePipeline fillPipeline = nullptr;
 		ComputePipeline downsamplePipeline = nullptr;
+		// The last level: each picture's alpha-weighted mean (blockTextures.wgsl's mean).
+		ComputePipeline meanPipeline = nullptr;
 
 		// The face arena and its allocator, in faces. `freeRanges` maps the
 		// first face of each free range to its length, kept merged.
@@ -3140,7 +3142,7 @@ namespace
 
 	bool ensureBlockTexturePipelines()
 	{
-		if (w.fillPipeline && w.downsamplePipeline) { return true; }
+		if (w.fillPipeline && w.downsamplePipeline && w.meanPipeline) { return true; }
 
 		ShaderModule module = wgpuCreateShaderModuleFromFile(RESOURCES_PATH "shaders/webgpu/blockTextures.wgsl");
 		if (!module) { return false; }
@@ -3164,8 +3166,12 @@ namespace
 		desc.compute.entryPoint = StringView("downsample");
 		w.downsamplePipeline = wgpuDevice().createComputePipeline(desc);
 
+		desc.label = StringView("block texture mean");
+		desc.compute.entryPoint = StringView("mean");
+		w.meanPipeline = wgpuDevice().createComputePipeline(desc);
+
 		module.release();
-		return w.fillPipeline && w.downsamplePipeline && !scope.failed();
+		return w.fillPipeline && w.downsamplePipeline && w.meanPipeline && !scope.failed();
 	}
 
 	TextureView makeArrayView(uint32_t baseLevel, uint32_t levels, uint32_t baseLayer, uint32_t layers,
@@ -3349,6 +3355,36 @@ namespace
 			pass.dispatchWorkgroups((size + 7) / 8, (size + 7) / 8, layers);
 		}
 		downsampleLayout.release();
+
+		// The last level again, as each picture's alpha-weighted mean from
+		// level 0 (pictureMean in the world's shaders).
+		{
+			BindGroupLayout meanLayout = w.meanPipeline.getBindGroupLayout(0);
+			TextureView full = makeArrayView(0, 1, 0, layers, TextureViewDimension::_2DArray,
+				TextureUsage::TextureBinding, "block texture level 0");
+			TextureView last = makeArrayView(blockTextureLevels - 1, 1, 0, layers, TextureViewDimension::_2DArray,
+				TextureUsage::StorageBinding, "block texture mean level");
+			views.push_back(full);
+			views.push_back(last);
+			BindGroupEntry entries[2];
+			entries[0] = Default;
+			entries[0].binding = 4;
+			entries[0].textureView = full;
+			entries[1] = Default;
+			entries[1].binding = 5;
+			entries[1].textureView = last;
+			BindGroupDescriptor groupDesc = Default;
+			groupDesc.label = StringView("block texture mean");
+			groupDesc.layout = meanLayout;
+			groupDesc.entryCount = 2;
+			groupDesc.entries = entries;
+			BindGroup group = wgpuDevice().createBindGroup(groupDesc);
+			groups.push_back(group);
+			pass.setPipeline(w.meanPipeline);
+			pass.setBindGroup(0, group, 0, nullptr);
+			pass.dispatchWorkgroups(1, 1, layers);
+			meanLayout.release();
+		}
 
 		pass.end();
 		CommandBufferDescriptor commandDesc = Default;
@@ -6162,7 +6198,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const GrassTechniques &t = w.techniques;
 		const uint32_t bits = (t.groundTint ? 1u : 0u) | (t.rootFade ? 2u : 0u) | (t.groundShade ? 4u : 0u)
 			| (t.tuftJitter ? 8u : 0u) | (t.farCards ? 16u : 0u) | (t.farRecolour ? 32u : 0u)
-			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u);
+			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u)
+			| (t.bladeColour ? 512u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.
@@ -8180,6 +8217,7 @@ void shutdown()
 	if (w.sampler) { w.sampler.release(); w.sampler = nullptr; }
 	if (w.fillPipeline) { w.fillPipeline.release(); w.fillPipeline = nullptr; }
 	if (w.downsamplePipeline) { w.downsamplePipeline.release(); w.downsamplePipeline = nullptr; }
+	if (w.meanPipeline) { w.meanPipeline.release(); w.meanPipeline = nullptr; }
 	if (w.bindGroupLayout) { w.bindGroupLayout.release(); w.bindGroupLayout = nullptr; }
 	if (w.arena) { w.arena.release(); w.arena = nullptr; }
 	if (w.indirectBuffer) { w.indirectBuffer.release(); w.indirectBuffer = nullptr; }

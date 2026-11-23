@@ -1413,8 +1413,15 @@ looked into: a bluish patch at the horizon at LOD 5, there before and after.
 Drafted 2026-11-22, after G3 (curved blades, the "Grass style" setting).
 The frame-rate section took the game from under 30 fps to 50-75 at full
 screen, and curved blades cost a sixth of the card bush. So the work now is
-the look. Until the look is right, the only number taken is the GPU time a
-contact sheet prints under each tile. No full benchmark runs.
+the look.
+
+**Looks first, performance later** (the user, 2026-11-22). A milestone that
+only changes how the grass looks (M1-M5, M9) is checked with screenshots
+alone: one short run that takes a picture from the spot in question, with
+no timing. Only the milestones that add something new get one reading
+each, once they look right: M6 (new models and draws) and M7 (a new
+picture for the far grass on every screen). M8 is the one timed test,
+where the default grass style is settled against the budget below.
 
 **Budget:** the grass at a reach must cost no more than the card bush did
 there, shadows included. The bush's numbers (1920×1080 at render scale 75%,
@@ -1615,6 +1622,39 @@ whole colour.
 no sprite stripes run along a blade; contact sheet: the grass pass within
 0.1 ms of G3.
 
+**Built (2026-11-22)** for the generated blades (curved and straight), in
+`grass.wgsl`'s `bladeColour`, called from `shade` in `chunkFaces.wgsl`.
+On by default (`GrassTechniques::bladeColour`, switch bit 512); the bench
+preset "Curved plain" (`bladeColour = 0`) is the G3 look to compare with.
+It changes only the Curved blades style: the default style since M0, the
+mesh clump, keeps its colour from the card atlas.
+- **One texel per blade, not one per height.** The vertex stage already
+  picks an opaque texel of the sprite for each blade (`in.uv`). The
+  gradient is built from that texel, so the blades of a tuft differ from
+  each other but no stripes run along a blade.
+- **The plain green tuft:** the roots' colour (`grassRootColour`) at the
+  foot, a body halfway between the sprite's green and the cards' colour,
+  lighter at the tip (×1.3, 1.45, 1.1). The body eases to `cardColour` as
+  the blade gives way to the far cards (`in.blade.z`), so the two meet
+  there. With `cardColour` alone near the camera the meadow read as dry
+  olive.
+- **Yellow and snowy tufts** keep their own texel's colour, from 0.4 of it
+  at the root to 1.2 at the tip. Which tuft is green goes by slot
+  (`grassSpriteGreen`), passed down in `atlasUV.y` (a blade has no atlas).
+- **Each clump** is shifted warmer or cooler (`BladeClump::hue`), and each
+  blade a little within it. **Dry blades** are straw from root to tip:
+  2% of the blades in the lush patches, 15% in the thin ones.
+- **Not the picture's mean:** the sprites' clear texels are light grey
+  (0.72), not black, so `pictureMean` divided by its alpha comes out far
+  too light. Tried first, it turned the yellow lawn white. `farGrassColour`
+  uses it only as a ratio for the green cards, where it holds.
+
+Contact sheet (test2 meadow and lawn bookmarks, view 50, LOD 1, reach 32,
+1920×1080 with the world drawn at 1920×1080): the grass pass 0.89-0.91 ms
+at eye level against 0.82-0.83 for "Curved plain", 0.48-0.53 against
+0.44-0.47 looking down, 0.78-0.82 against 0.71-0.75 at the horizon. That
+is 0.05-0.09 ms more, within the 0.1 ms the milestone allowed.
+
 #### M2. Blade shapes drawn in Blender
 
 Not meshes: profiles. In Blender, four to eight blade kinds drawn as
@@ -1624,8 +1664,8 @@ a small table (a uniform array or a 1D texture). The vertex stage picks a
 kind per blade by hash and by clump. The game's blade stays a strip of 2 to
 5 segments, so the cost is a table read.
 
-**Done when:** the field shows several kinds of blade at eye level; the
-grass pass within 10% of G3.
+**Done when:** the field shows several kinds of blade at eye level, in
+screenshots (a table read per vertex costs nothing worth timing).
 
 #### M3. Light through the blades, a sheen
 
@@ -1678,8 +1718,9 @@ through the blocks' 16 texels a block. Poly Haven's and ambientCG's
 photoreal assets are for reference and for baking, not to use as they are.
 The outline's 19j has the sources and how to adapt them.
 
-**Done when:** a meadow with flowers at eye level; the contact sheet: under
-0.3 ms added at reach 32.
+**Done when:** a meadow with flowers at eye level, in screenshots; then,
+once they look right, one reading on a contact sheet: under 0.3 ms added at
+reach 32.
 
 #### M7. Far cards made from the near grass
 
@@ -1693,7 +1734,8 @@ profiles, or in the game by a bench mode that draws a patch to a texture.
 The far cards (`grassBushFar.glb`) and, if kept, the near bush use it.
 
 **Done when:** walking toward a field, no change in colour or shape is seen
-where the blades take over from the cards.
+where the blades take over from the cards, in screenshots; then one reading
+on a contact sheet, as the far grass is on every screen.
 
 #### M8. Bands: curved blades near, cards beyond
 
@@ -1703,7 +1745,9 @@ at a time as the bands do now. Then "Grass style" defaults to curved blades.
 
 **Done when:** walking, no band's edge is seen; at reach 48 the grass costs
 less than the card bush alone did (7.0-8.2 ms); one timed check at the
-player's full-screen size, asked for first.
+player's full-screen size, asked for first. This is also where the mesh
+clump's place as the default (M0: about four times the curved blades'
+grass pass) is settled against curved blades.
 
 #### M9. Grass that parts where the player walks
 
