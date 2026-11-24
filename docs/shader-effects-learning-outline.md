@@ -1003,6 +1003,8 @@ something is in the way.
 - **Sun shadow maps.** Three cascades with a comparison sampler,
   `lighting.wgsl`'s `sunShadow`; soft shadows are nine taps on a disc
   turned by interleaved gradient noise. The 3D outline's 13.
+  Keeping them steady as the sun moves, and why grass is left out of them,
+  is worked through in 20.
 - **Ambient occlusion**, `hbao.wgsl`. The 3D outline's 17a.
 
 **Read:** LearnOpenGL's
@@ -1907,6 +1909,115 @@ pictures from them.
   in Horizon Zero Dawn": placing vegetation by rules, at runtime.
 - Blender's manual on the glTF exporter and its Python API reference: for
   the scripts in 19h.
+
+---
+
+## 20. Worked example: a flicker in the distance
+
+What one bug taught about shadow maps, wind and far grass. Seen on
+2026-11-23 in test2Tmp, standing still in a meadow at view 50: far grass
+cards blinking, and the shadows of a house and trees jumping. It took a
+day, six wrong guesses and three screen recordings. The notes, with every
+number, are in [`roadmap.md`](roadmap.md) under M8.
+
+### 20a. Look before you guess
+
+Four of the six wrong guesses came before anyone had looked at a frame of
+the problem. What worked:
+- **A screen recording from whoever sees it**, cut into frames (Blender's
+  sequencer reads a `.mov`), then the change of each region frame by frame.
+  The first recording showed the house, trees and sand all changing on the
+  same frames, 51 apart: 0.85 s, the far shadow map's redraw. That one
+  number named the cause.
+- **A difference picture** of one jump (this frame minus the last, red for
+  lighter, green for darker): it showed every shadow _edge_ moving, not the
+  shadows' shapes.
+- **Test frames at the real frame rate.** Saving every frame slows the game
+  to 6 fps, which smears anything that happens between frames. A fixed
+  clock step (`OURCRAFT_FIXED_STEP`) makes each saved frame one 1/75 s of
+  game time, so the frames play as the game does.
+- **The right build.** One round was lost because the player tested the
+  usual game instead of the rolled-back one. Start the build under test
+  yourself, and give a way to tell it apart (here: no flowers).
+- **Rolling back answers "since when",** not "why". Going back ten days
+  showed the jump was older than all the grass work, which ruled out every
+  recent change at once.
+
+### 20b. A shadow map's grid turns with the light
+
+A shadow map is a grid of texels facing the light. When the sun moves, the
+grid turns with it, and it turns about the origin of the light's space.
+Points far from that origin slide across the grid by the turn times their
+distance. With the world's origin 100 blocks away, a quarter of a degree
+slides the grid 0.4 blocks under the player: many texels of a fine map.
+- **Snapping the map to whole texels** (14's cure for swimming) stops the
+  slide when the _camera_ moves. It does nothing for a turning _light_.
+- **Holding the sun and moving it in steps** trades a constant crawl for a
+  jump at every step. Thin shadows (blades, leaves, a fence) all land on
+  other texels at once, and the whole field's shading reshuffles.
+- **Turning about a point near the player** is the fix. The light's space is
+  built around a pivot near the camera (here on a 16-block grid, moved only
+  after 24 blocks). Near the player the grid then slides about as little as
+  the shadows themselves move, and the maps can follow the sun every frame.
+
+**In this game:** `renderer.cpp`'s `shadowPivot`, `sunCascadeMatrix` and
+`sunSphereMatrix`.
+
+### 20c. Coarse texels step; blending lets them slide
+
+A comparison sampler set to _nearest_ answers yes or no for one texel, so
+an edge can only move a whole texel at a time. Set to _linear_, the hardware
+compares the four texels around the point and blends the answers
+(bilinear PCF), and an edge moves by fractions of a texel. It costs nothing
+extra per tap. In the far map, at 0.7 blocks a texel, this was the
+difference between a step and a slide.
+
+A map kept between frames and drawn again now and then (the far cascade)
+still changes all at once when it is redrawn. Keeping the old map and
+fading from it to the new over half a second turns the jump into a dissolve.
+The cleaner answer was to need it less: the middle cascade, redrawn every
+frame, now reaches 96 blocks instead of 44, so the nearby house and trees
+are in a map with a seventh of a block a texel.
+
+**In this game:** `wgpuWorld.cpp`'s shadow sampler (`linearShadows`) and
+`farBeforeTexture`; `lighting.wgsl`'s `farShadow`.
+
+### 20d. Light that follows the wind, and what it costs
+
+A far card's light came from its normal, and its normal came from its
+swaying corners. So every card's brightness changed as it swayed: a fast,
+card-by-card flicker across the far meadow. The old sprite cards were lit
+as if facing straight up and never did it. Two cures:
+- **Light far grass by the time of day alone,** as the ground is lit. Every
+  far card now gets one normal: straight up, leaned toward the sun's side
+  by 2/π, the curved blades' average, so the field still matches the blades
+  where they hand over (`chunkFaces.wgsl`'s `farCardNormal`).
+- **Leave grass out of the shadow maps.** Swaying grass drawn into a map
+  that is drawn again every frame makes the shadows on it change every
+  frame too. "Grass shadows" is now off by default, and the menu warns
+  while it is on.
+
+The rule: anything that moves on its own (wind, water) must not drive
+lighting that is sampled coarsely. A sharp shadow or a normal that changes
+every frame, read at a few texels a block or from a few pixels of a card,
+turns into noise. When the wind is done properly, far lighting can follow
+it on purpose: smoothly, and the same for a whole patch.
+
+**Read:** Microsoft's
+[Common Techniques to Improve Shadow Depth Maps](https://learn.microsoft.com/en-us/windows/win32/dxtecharts/common-techniques-to-improve-shadow-depth-maps)
+(its "moving the light texel-sized increments" is 20b's snapping) · Matt
+Pettineo's [A Sampling of Shadow Techniques](https://therealmjp.github.io/posts/shadow-maps/)
+(stabilising cascades, and filtered comparisons).
+
+**Exercises:**
+- **See the turn.** Run `OURCRAFT_SHADOW_PIVOT=0 OURCRAFT_DAY_TIME=0.29+`
+  and watch the grass shadows near the player, then without the pivot
+  switch.
+- **See the step.** `OURCRAFT_SHADOW_FILTER=0` with
+  `OURCRAFT_SHADOW_MIDDLE_END=44`, and watch a tree 60 blocks away as the
+  sun moves.
+- **See the dissolve.** `OURCRAFT_FAR_SHADOW_FADE=0` against the default,
+  on the same tree.
 
 ---
 

@@ -643,6 +643,19 @@ namespace wgpuWorld
 		// blades take over. Only with curvedBlades. Off: the tall-grass
 		// sprite on grassBushFar.glb, recoloured (farRecolour).
 		bool bladeCards = true;
+		// Roadmap M8, the bands: a tuft's curved blades give way to the far
+		// cards from bandFrom to bandTo blocks from the camera, a texel at a
+		// time, and the tufts' blades are not drawn in the bands that start
+		// past bandTo (grassBandStart). In blocks, not shares of the reach:
+		// a card's texel (25.6 a block) is about a pixel 30 blocks away at
+		// 1920x1080, and nearer it is seen to be coarser than the blades.
+		// Never later than the old hand-over (0.62 to 0.95 of the reach), so
+		// at reach 24 nothing changes. The bare tops' short grass, which has
+		// no card, keeps its blades out to the reach. Only with
+		// curvedBlades. Off: blades for every tuft out to the old hand-over.
+		bool bands = true;
+		float bandFrom = 24.f;
+		float bandTo = 29.5f;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

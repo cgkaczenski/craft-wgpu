@@ -114,8 +114,9 @@ namespace
 		glm::vec4 flowerKinds[4];    // roadmap M6: each kind's x first corner row, y quads, z height in blocks
 		glm::mat4 farShadowBefore;   // the far cascade's map before its last redraw, as shadowMatrices (farShadow)
 		glm::vec4 farShadow;         // x how far the far shadows are from that map to the new one, 0..1 (1: the new one alone); y where the middle cascade ends, z its blend (blocks)
+		glm::vec4 grassBands;        // roadmap M8: x, y where a tuft's blades start and finish giving way to the far cards, shares of the reach (y 0: the old 0.62 to 0.95)
 	};
-	static_assert(sizeof(Uniforms) == 2048, "uniform layout must match world.wgsl");
+	static_assert(sizeof(Uniforms) == 2064, "uniform layout must match world.wgsl");
 
 	// The PSX look's lines down the screen: the PlayStation's usual 240.
 	constexpr float psxLines = 240.f;
@@ -1573,9 +1574,26 @@ namespace
 		return w.techniques.flowers && w.flowerKinds > 0 && w.flowerMaxQuads > 0 && grassFlowerSlots[g / 2] > 0;
 	}
 	uint32_t flowerVertices(int g) { return grassFlowerSlots[g / 2] * w.flowerMaxQuads * 6; }
+	// Roadmap M8: the bands are on, so a tuft's curved blades have all given
+	// way to the far cards by GrassTechniques::bandTo blocks. Where, as
+	// shares of the reach: never later than the old hand-over (grass.wgsl's
+	// bladeBareShare, 0.62 to 0.95).
+	bool bandsOn()
+	{
+		const GrassTechniques &t = w.techniques;
+		return t.curvedBlades && t.bands && t.bandTo > t.bandFrom && t.bandTo > 0.f && w.grassRadius > 0.f;
+	}
+	glm::vec2 bandShares()
+	{
+		const GrassTechniques &t = w.techniques;
+		return {std::min(t.bandFrom / w.grassRadius, 0.62f), std::min(t.bandTo / w.grassRadius, 0.95f)};
+	}
 	bool groupDrawsBlades(int g)
 	{
 		if (!bladeShape(g).blades) { return false; }
+		// A tuft group whose band starts where its blades are gone: none
+		// of them would be more than collapsed by the vertex stage.
+		if (g % 2 && bandsOn() && grassBandStart[g / 2] >= bandShares().y - 1e-4f) { return false; }
 		if (w.techniques.bladeBands < 0) { return !groupDrawsBush(g); }
 		return (uint32_t)w.techniques.bladeBands & grassBandBit(g / 2);
 	}
@@ -6326,6 +6344,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		// w: the blade cards' faces (roadmap M7, setGrassFarCardModels).
 		uniforms.grassSwitches = glm::vec4((float)bits, centre.x, centre.y, (float)w.bladeCardsFaces);
 		uniforms.flowerSetup = glm::vec4((float)w.flowerKinds, (float)w.flowerMaxQuads, 0.f, 0.f);
+		// Roadmap M8: where a tuft's curved blades give way to the far cards.
+		uniforms.grassBands = bandsOn() ? glm::vec4(bandShares(), 0.f, 0.f) : glm::vec4(0.f);
 		for (int k = 0; k < grassFlowerKindsMax; k++) { uniforms.flowerKinds[k] = w.flowerKindData[k]; }
 	}
 	// The weather's fog, and the PSX look on a grid of psxLines

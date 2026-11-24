@@ -1035,16 +1035,34 @@ fn isGrass(in: VertexOutput) -> bool {
     return in.blade.x > 0.0 || (in.flags & plantSpriteFlag) != 0u;
 }
 
+// The far cards' normal (roadmap M7): one for them all, by the time of day
+// alone, as the ground's is. Straight up, tilted toward the sun's side by
+// what the curved blades turned to it come to on average (a blade's is half
+// way between up and its face turned to the sun; over every way a blade
+// faces, that leans toward the sun by 2/pi of its horizontal part), so the
+// field still matches the blades where they hand over. Their own face's
+// normal came from their swaying corners: the sun's light on every card
+// changed as it swayed, a rapid flicker over the far meadow (the user,
+// 2026-11-23). Lighting that follows the wind is for later, with the wind.
+fn farCardNormal() -> vec3f {
+    let across = vec2f(u.sunDirection.x, u.sunDirection.z);
+    let reach = length(across);
+    var lean = vec3f(0.0);
+    if (reach > 0.0001) { lean = vec3f(across.x, 0.0, across.y) / reach * (2.0 / PI); }
+    return normalize(vec3f(0.0, 1.0, 0.0) + lean);
+}
+
 fn sunFacing(in: VertexOutput) -> vec3f {
     // Roadmap G3: a curved blade by its own (rounded) normal, turned to the
     // sun's side, as light through the blade lights both of its faces, and
     // half way to straight up: no line through the camera, as either face
     // takes the sun, and the blades edge on to it darker than those facing it.
-    // Roadmap M7: a card pictured from the blades is lit as a blade that
-    // faces its way (its face's normal), so the far field takes the sun
-    // as the blades do where they hand over; straight up, it was darker
-    // than they are with the sun anywhere but high.
-    if ((in.blade.x > 0.0 && grassSwitch(grassSwitchCurved)) || isBladeCard(in)) {
+    // Roadmap M7: a card pictured from the blades is lit as the blades are
+    // on average (farCardNormal), so the far field takes the sun as the
+    // blades do where they hand over; straight up, it was darker than they
+    // are with the sun anywhere but high.
+    if (isBladeCard(in)) { return farCardNormal(); }
+    if (in.blade.x > 0.0 && grassSwitch(grassSwitchCurved)) {
         let n = normalize(in.normal);
         let toSun = n * select(-1.0, 1.0, dot(n, u.sunDirection.xyz) >= 0.0);
         return normalize(vec3f(0.0, 1.0, 0.0) + toSun);
@@ -1182,6 +1200,8 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
     var normalTexel = t.normalMap;
     if (water) { normalTexel = waterNormalTexel(t.water); }
     var N = applyNormalMap(in.normal, normalTexel, frontFacing);
+    // A far card's light is the time of day's alone, not its sway's.
+    if (isBladeCard(in)) { N = farCardNormal(); }
     // Water's surface (a face that looks up) tilts by its waves instead;
     // the ones too small for this pixel roughen it.
     var waveHeight = 0.0;

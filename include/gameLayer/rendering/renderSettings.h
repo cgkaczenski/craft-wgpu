@@ -110,7 +110,9 @@ struct ShadingSettings
 	int grassReach = 1;
 	// Roadmap F4: the grass in the sun's shadow maps (wgpuWorld's
 	// GrassTechniques::grassShadows): 0 off, 1 on. Only with shadows on.
-	int grassShadows = 1;
+	// Off by default and best left off (2026-11-23): on, the swaying grass
+	// in the shadow maps makes the far grass flicker; the menu warns.
+	int grassShadows = 0;
 	// Roadmap F6: the wind moving the grass (GrassTechniques::sway): 0 still,
 	// 1 swaying.
 	int grassSway = 1;
@@ -134,6 +136,12 @@ struct ShadingSettings
 	// (GrassTechniques::bladeLight): 0 off, 1 on. On by default, as the
 	// grass work it came with. Only with curved blades.
 	int grassSunGlow = 1;
+	// Roadmap M8: the grass in bands (GrassTechniques::bands): 1 curved
+	// blades near and the far cards beyond (a tuft's blades give way to
+	// them from 24 to 29.5 blocks), 0 blades for every tuft out to near the
+	// reach's end. On by default, as the newest grass work. Only with
+	// curved blades.
+	int grassBands = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

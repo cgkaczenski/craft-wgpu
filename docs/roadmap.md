@@ -2197,7 +2197,101 @@ player's full-screen size, asked for first. This is also where the mesh
 clump's place as the default (M0: about four times the curved blades'
 grass pass) is settled against curved blades.
 
-**Built, then rolled back (2026-11-23).** The bands were built (on by
+**Built (2026-11-22).** On by default in the curved style
+(`GrassTechniques::bands`, `bandFrom`/`bandTo`; preset keys `bands`,
+`bandFrom`, `bandTo`; the bench panel's "Bands: blades near, cards beyond
+(M8)" with the two distances as sliders). In the game Settings, Rendering,
+Grass, "Grass bands" (ALL BLADES|BLADES NEAR, saved as `grassBands`, on by
+default); `OURCRAFT_GRASS_BANDS=0|1` holds it for test runs and
+`OURCRAFT_GRASS_BAND_SPLIT=from,to` moves the hand-over (blocks). The
+bench presets "Curved all blades" (`bands = 0`) and "Curved all blades
+48" are the old layout, to set beside "Curved blades" and "Curved 48";
+"Clump 48" is the mesh clump at the same reach. `OURCRAFT_GRASS_REACH`
+holds the reach outside the bench, for test runs.
+- **What moves.** A tuft's curved blades give way to M7's cards from 24
+  to 29.5 blocks, a texel at a time on both sides as before
+  (`bladeSpriteShare`, from `u.grassBands`), and the tufts' blade draws
+  in the bands that start past the hand-over are skipped on the CPU
+  (`groupDrawsBlades`): at reach 48 the two far bands' tufts. The
+  hand-over is never later than the old one (0.62 to 0.95 of the reach),
+  so at reach 32 it is 20 to 29.5 blocks (the old 20 to 30) and at reach
+  24 nothing changes.
+- **What stays.** The bare tops' short grass has no card to give way to,
+  so it keeps its blades to the old hand-over (`bladeBareShare`); so do
+  the ground's tint and M5's shade (under a tuft too: the ground shows
+  between the cards' blades as it does between the curved blades') and
+  M6's flowers (in a tuft too, standing among the cards). Nearer than 24
+  blocks nothing differs from all blades: M1-M3's colours, shapes and
+  light, M5's ground and M6's flowers are the same pixels.
+- **Why blocks, not 0.38 of the reach.** At 0.26 to 0.38 of reach 48 (12
+  to 18 blocks) the cards were plainly coarser than the blades they
+  replaced: taller-looking strands, lighter and flatter, and fewer of the
+  meadow's flowers showing through them. At 0.38 to 0.5 less so; at 0.5
+  to 0.62 (24 to 30 blocks) close to all blades. A card's texel is 1/25.6
+  of a block, about a pixel 30 blocks away at 1920x1080: nearer, it is
+  bigger than the blades' detail, whatever the reach. So the split is a
+  distance. It saves less than 0.38 would have (at reach 48 the far two
+  bands' tufts, about a third of the tufts' blade vertices by area and
+  count; at reach 32 nothing).
+- **What the screenshots show** (1280x720, view 12, sun held at 0.444,
+  clear weather, test2Tmp): walking west across the yellow lawn at eye
+  level, reach 48, five frames, bands on and off can't be told apart.
+  From 6 blocks up (pitch -12), the lawn and the meadow show no edge; set
+  beside all blades, the field 30 to 45 blocks out is a shade lighter and
+  flatter with bands, where all blades still had some blades among the
+  cards: M7's cards are a little lighter than the blades they picture,
+  and the bands move that difference from a 15-block blend to a 6-block
+  one. Reach 32: the same pictures as all blades.
+
+**The timed test (2026-11-23), the Meadow section's one.** A contact
+sheet: "Curved 48" (banded), "Curved all blades 48", "Clump 48" and
+"Cards 48", each from the six test2 bookmarks. Frames 1920x1080 full
+screen (borderless), the world drawn at 1440x810 (render scale 75%, as
+the budget's numbers were), vsync off and no cap, view 50, LOD 5, Grass
+detail medium, grass shadows on, clear weather, `countFragments = 0`,
+GPU timestamps; no tile flagged "scene moved", and each bookmark's cells
+and opaque faces match across the four presets. In ms (eye level and
+horizon; meadow / lawn):
+
+| | Banded curved | All curved | Mesh clump | Card bush |
+|---|---|---|---|---|
+| Grass pass, eye level | 0.92 / 0.92 | 0.99 / 0.98 | 5.07 / 4.67 | 8.24 / 7.37 |
+| Grass pass, horizon | 0.81 / 0.87 | 0.88 / 0.92 | 5.10 / 4.58 | 8.29 / 7.16 |
+| Shadow 0 (near cascade, the near grass's shadows), eye level | 1.46 / 1.36 | 1.59 / 1.45 | 2.24 / 2.20 | 3.75 / 3.67 |
+| Frame, eye level | 8.76 / 8.45 | 9.04 / 8.65 | 13.15 / 12.45 | 16.81 / 15.53 |
+| Frame, horizon | 8.34 / 8.14 | 8.64 / 8.35 | 12.82 / 12.07 | 16.38 / 15.04 |
+| Triangles (grass), eye level | 527k / 478k | 572k / 513k | 1.92M / 1.67M | 2.51M / 2.19M |
+
+Looking down (60 or 30 tufts in view) every style is under 1.2 ms of
+grass pass and the bands change nothing (no tuft is past 24 blocks).
+- **Within budget, by far.** The card bush read 7.2-8.3 ms here, its
+  budget's own 7.0-8.2. The banded curved style's grass pass is 0.8-0.9
+  ms, a ninth of it; with the near cascade's shadows, 2.2-2.4 ms against
+  the bush's 11-12.
+- **What the bands buy at this split:** 0.05-0.07 ms of grass pass, 0.07-
+  0.13 of shadow 0, 0.2-0.3 ms of frame, 7-8% of the grass's triangles.
+  Small, as expected: only the tufts past 30 blocks lose their blades,
+  and they had few left. 0.38 of the reach would have saved more, but
+  showed (above).
+- **The mesh clump** costs 5.5 times the banded blades' grass pass (4.6-
+  5.1 ms) and 4 ms more frame. Under the budget too, but it reads as a
+  mown lawn (M0), and the blades have had M1-M7's work.
+- The opaque pass reads higher with the curved styles (3.2-3.6 ms against
+  the bush's 1.4-1.9 with the same faces) and the far cascade too: likely
+  the GPU's clock under a lighter load (see the bench's notes); the
+  frame, which holds all of it, is the fair comparison.
+- **At the player's 75 Hz:** the banded style's frame (8.1-8.8 ms) is well
+  under the 13.3 ms of a refresh, the card bush's (15-17 ms) is not.
+
+**Recommendation.** Keep curved blades as the default grass style
+(`grassStyleV2` = 1), with the bands on: within budget at reach 48 with
+room for M4 and M9, and the best looking. Keep the mesh clump (style 0)
+as an option only, not the default. The bands' split could come nearer
+if M7's cards are made to match the blades closer up (darker and finer,
+or more texels a block); that is where most of the bands' saving would
+be, but at 0.9 ms there is no need now.
+
+**Built, rolled back, then brought back (2026-11-23).** The bands were built (on by
 default in the curved style, a "Grass bands" setting, bench presets) and
 timed, then taken out over the problem below. The whole change is kept
 as a patch outside the repo, at
@@ -2396,11 +2490,43 @@ sway on, 150 frames: in the far meadow 0.5% of pixels change by more than
 brightness moves under 0.1 a frame. Not reproduced there. (The bug
 snapshot's Time line is the world's clock, not `OURCRAFT_DAY_TIME`.)
 Next: a recording and a bug snapshot (Command+F2) of the far cards from
-the user, for the spot and settings. The rest of this note was the
-plan before that change:
-moving the house and trees out of the far map:
-the middle map (refit every frame, 2048 texels) ends 44 blocks ahead and
-could reach farther, or the far map could be 2048.
+the user, for the spot and settings.
+
+**The far cards lit by the time of day.** The user's recording
+(`bugSnapshots/2026-11-23_19-46-04`, sway on, shadows off didn't help, the
+old sprite cards don't do it): the flicker is card by card over the middle
+and near meadow, the pale tips brightening and dimming from frame to
+frame; the meadow's mean brightness holds still. The M7 cards were lit by
+their face's normal, from their swaying corners (`animatedCorner`), for
+the sun, the edges' coverage (`dotNV`) and the G-buffer normal; the old
+sprite cards by straight up. At the user's request (no lighting that
+follows the sway until the wind is done properly), a far card's normal is
+now one for them all by the time of day (`chunkFaces.wgsl`,
+`farCardNormal`): straight up leaned toward the sun's side by 2/pi, the
+curved blades' average, so they still match where the blades hand over.
+At the snapshot spot with the 75 fps test clock and sway on, the old and
+new cards measure the same (the flicker isn't caught by these runs), so
+it is for the user to judge.
+
+**Fixed, with grass shadows off (the user, 2026-11-23). Grass shadows
+should stay off.** With them on, the swaying grass is drawn into the shadow
+maps and the far grass still flickers. "Grass shadows" (F4) is now off by
+default (`renderSettings.h`, and the bench presets' default), its hint says
+to leave it off, and the menu shows a warning while it is on. What was
+learnt is the shader effects outline's section 20.
+
+**M8 can come back without a rewrite.** Its patch (path above) holds only
+the bands; the shadow attempts are in its roadmap text alone. Against this
+code a three-way apply leaves six conflicts, each just M8's addition beside
+another at the same spot (the bands' setting beside "Grass sun glow", its
+uniform beside the far shadow ones). Keeping both resolves them; the
+uniform block grows to 2064 bytes.
+
+**Brought back (2026-11-23).** At the user's request M8 was merged back
+onto the shadow fixes as described just above: the "Grass bands" setting
+(on by default, BLADES NEAR), the bench presets and the
+`OURCRAFT_GRASS_BANDS`, `OURCRAFT_GRASS_BAND_SPLIT` and
+`OURCRAFT_GRASS_REACH` overrides are all in again. Grass shadows stay off.
 
 #### M9. Grass that parts where the player walks
 
@@ -3211,6 +3337,9 @@ looked at with it off (no shadow from the grass at all).
 shown while Shadows is on (`ShadingSettings::grassShadows`, saved, on by
 default); the bench passes it to `GrassTechniques::grassShadows` while it
 is off, its preset's switch while it is on.
+**Since 2026-11-23 off by default, and best left off:** on, the swaying
+grass in the shadow maps makes the far grass flicker (M8's notes). The
+menu warns while it is on.
 
 **Time** (as F3's table, reach by reach, vsync):
 

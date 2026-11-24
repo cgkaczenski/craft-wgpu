@@ -192,8 +192,23 @@ fn bladePatch(world: vec2f) -> f32 {
 // distance short of that: a cell never gains or loses blades as the camera
 // moves, which is seen as grass growing and dying back (Renderer's
 // grassCellsInView draws the same count in every band).
+//   Roadmap M8, the bands: a tuft's blades give way to the far cards
+// nearer, from u.grassBands.x to u.grassBands.y of the reach (24 to 29.5
+// blocks; the tufts' blades are not drawn in the bands past it,
+// wgpuWorld's groupDrawsBlades), so the curved blades are drawn only where
+// a card's texel would be seen to be coarser than they are.
+// The bare tops' short grass has no card to give way to: it keeps its
+// blades out to the old hand-over (bladeBareShare).
 fn bladeSpriteShare(away: f32) -> f32 {
+    if (u.grassBands.y > 0.0) { return smoothstep(u.grass.x * u.grassBands.x, u.grass.x * u.grassBands.y, away); }
+    return bladeBareShare(away);
+}
+fn bladeBareShare(away: f32) -> f32 {
     return smoothstep(u.grass.x * 0.62, u.grass.x * 0.95, away);
+}
+// A cell's share: a tuft's (bladeSpriteShare) or a bare top's.
+fn bladeCellShare(away: f32, tuft: bool) -> f32 {
+    return select(bladeBareShare(away), bladeSpriteShare(away), tuft);
 }
 
 // A blade giving way to its sprite: whether this piece of it has gone yet.
@@ -227,7 +242,10 @@ fn bladeGroundCover(in: VertexOutput) -> f32 {
     // The blades' cell: the block above this top.
     let cell = in.blockPos + vec3i(0, 1, 0);
     let cellRelative = vec3f(cell - u.positionInt.xyz) - u.positionFloat.xyz;
-    let shown = 1.0 - bladeSpriteShare(length(cellRelative.xz));
+    // The bare tops' hand-over under a tuft too: with the bands (roadmap
+    // M8) the far cards stand there from nearer, and the ground shows
+    // between their blades as it does between the curved blades'.
+    let shown = 1.0 - bladeBareShare(length(cellRelative.xz));
     if (shown <= 0.0) { return 0.0; }
 
     let at = in.inBlock.xz;
@@ -265,7 +283,10 @@ const bladeGroundShade = 0.5;
 fn bladeGroundClumpCover(in: VertexOutput, at: vec2f, relative: vec2f) -> f32 {
     if (!grassSwitch(grassSwitchGroundShade)) { return 0.0; }
     if ((in.flags & bladeGroundFlag) == 0u || u.grass.x <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
-    let shown = 1.0 - bladeSpriteShare(length(relative));
+    // The bare tops' hand-over under a tuft too: with the bands (roadmap
+    // M8) the far cards stand there from nearer, and the ground shows
+    // between their blades as it does between the curved blades'.
+    let shown = 1.0 - bladeBareShare(length(relative));
     if (shown <= 0.0) { return 0.0; }
     let bare = select(0.0, 0.85, u.grass.w > 0.0);
     var cover = select(0.0, 1.0, u.grass.w > 0.0);
@@ -347,7 +368,7 @@ fn grassGroundTint(in: VertexOutput) -> f32 {
     if (u.grass.x <= 0.0 || u.grass.w <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
     let cell = in.blockPos + vec3i(0, 1, 0);
     let cellRelative = vec3f(cell - u.positionInt.xyz) - u.positionFloat.xyz;
-    return 1.0 - bladeSpriteShare(length(cellRelative.xz));
+    return 1.0 - bladeBareShare(length(cellRelative.xz));
 }
 
 // A picture's mean colour: its 1x1 mip (wgpuWorld's blockTextureLevels),
@@ -935,7 +956,9 @@ fn flowerVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutpu
     let cellRelative = vec3f(cell.xyz - u.positionInt.xyz) - u.positionFloat.xyz;
     let away = length(cellRelative.xz);
     if (u.grass.x <= 0.0 || away >= u.grass.x) { return out; }
-    let gone = bladeSpriteShare(away);
+    // The bare tops' hand-over, in a tuft too: the flowers stay out to the
+    // reach with the bands on (roadmap M8), standing out of the far cards.
+    let gone = bladeBareShare(away);
     if (gone >= 1.0) { return out; }
     if (forShadow && bladeShadowShare(away) <= h2.z) { return out; }
 
@@ -1112,7 +1135,7 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     // How much of each has gone to the sprite, by how far the middle of the
     // block is, so it changes as one: wholly gone, no blade.
     let cellAway = length(cellRelative.xz);
-    let gone = bladeSpriteShare(cellAway);
+    let gone = bladeCellShare(cellAway, tuft);
     var count = u.grass.z * select(u.grass.w, bladeTuftCount, tuft);
     // The curved blades thin out with distance instead (curvedCount); the
     // last of them shrinks away rather than going at once, and those left

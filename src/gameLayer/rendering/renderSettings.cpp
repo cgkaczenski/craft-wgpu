@@ -178,10 +178,18 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 
 	if (getShadingSettings().shadows)
 	{
+		// Best left off (2026-11-23): on, the swaying grass casts into the
+		// shadow maps and the far grass flickers (docs/roadmap.md, the
+		// shadow notes under M8). The warning shows while it is on.
 		programData.ui.menuRenderer.Text("Grass shadows: the grass shading the ground and itself...", Colors_White);
+		if (getShadingSettings().grassShadows)
+		{
+			programData.ui.menuRenderer.Text("Warning: on, the far grass flickers as it sways. Best left off.",
+				glm::vec4(1.f, 0.7f, 0.25f, 1.f));
+		}
 		programData.ui.menuRenderer.toggleOptions("Grass shadows: ", "OFF|ON",
 			&getShadingSettings().grassShadows, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
-			"Off is faster. Only with shadows on.");
+			"Leave off: on, the swaying grass makes the far grass flicker. Off is also faster. Only with shadows on.");
 	}
 
 	programData.ui.menuRenderer.Text("Grass sway: the wind moving the grass, or the grass standing still...", Colors_White);
@@ -206,6 +214,12 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.toggleOptions("Grass sun glow: ", "OFF|ON",
 		&getShadingSettings().grassSunGlow, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
 		"Facing the sun, the thin blade tips glow. Only with curved blades.");
+
+	programData.ui.menuRenderer.Text("Grass bands: curved blades up close, cards pictured from them beyond...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass bands: ", "ALL BLADES|BLADES NEAR",
+		&getShadingSettings().grassBands, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Blades near is faster. All blades: the tall grass is blades out to near the reach's end. Only with curved blades.");
 
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
@@ -965,6 +979,7 @@ void saveShadingSettings()
 	SET_INT(grassFlowers);
 	SET_INT(grassFarCards);
 	SET_INT(grassSunGlow);
+	SET_INT(grassBands);
 	// Saved as grassStyleV2 (2026-11-22): the newest grass work is the
 	// default, so a value saved before curved blades became it is left
 	// behind and everyone opens on the default once.
@@ -1033,6 +1048,7 @@ void loadShadingSettings()
 		GET_INT(grassFlowers);
 		GET_INT(grassFarCards);
 		GET_INT(grassSunGlow);
+		GET_INT(grassBands);
 		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
@@ -1785,6 +1801,7 @@ void ShadingSettings::normalize()
 	grassFlowers = glm::clamp(grassFlowers, 0, 1);
 	grassFarCards = glm::clamp(grassFarCards, 0, 1);
 	grassSunGlow = glm::clamp(grassSunGlow, 0, 1);
+	grassBands = glm::clamp(grassBands, 0, 1);
 	grassStyle = glm::clamp(grassStyle, 0, 2);
 	vsync = glm::clamp(vsync, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);

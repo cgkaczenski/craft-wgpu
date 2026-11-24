@@ -48,7 +48,7 @@ namespace
 		int farRecolour = 1;   // the far green sprites brought to the bush's colour
 		int trimTufts = 1;     // roadmap P2: chunks past the far cards' end drawn without their tufts
 		int wideCopies = 1;    // roadmap P5: a bare top's copies four, wider, far out (sixteen at 0)
-		int grassShadows = 1;  // the grass in the sun's shadow maps (bush, blades, the chunks' tufts)
+		int grassShadows = 0;  // the grass in the sun's shadow maps (bush, blades, the chunks' tufts); off, as the game's default (it makes the far grass flicker)
 		int sway = 1;          // roadmap F6: the wind's sums on the grass (0 skips them; the clock is held either way)
 		int curved = 0;        // roadmap G3: the generated blades as curves, in clumps
 		int clump = 0;         // roadmap M0: the bush's path draws the low-poly mesh clump, not the cards
@@ -58,6 +58,9 @@ namespace
 		int clumpShade = 1;    // roadmap M5: the ground's shade follows the clumps (0: the dither's checkerboard)
 		int flowers = 1;       // roadmap M6: flowers and seed heads among the grass
 		int bladeCards = 1;    // roadmap M7: the far cards pictured from the curved blades (0: the sprite cards)
+		int bands = 1;         // roadmap M8: a tuft's curved blades give way to the far cards from bandFrom to bandTo blocks (0: all blades, to 0.62-0.95 of the reach)
+		float bandFrom = 24.f;
+		float bandTo = 29.5f;
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -94,6 +97,7 @@ namespace
 			{"bladeColour", nullptr, &p.bladeColour}, {"bladeShapes", nullptr, &p.bladeShapes},
 			{"bladeLight", nullptr, &p.bladeLight}, {"clumpShade", nullptr, &p.clumpShade},
 			{"flowers", nullptr, &p.flowers}, {"bladeCards", nullptr, &p.bladeCards},
+			{"bands", nullptr, &p.bands}, {"bandFrom", &p.bandFrom, nullptr}, {"bandTo", &p.bandTo, nullptr},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -254,9 +258,25 @@ namespace
 		Preset curvedOldFar = curved;
 		curvedOldFar.name = "Curved old far cards";
 		curvedOldFar.bladeCards = 0;
+		// Roadmap M8: the curved blades out to the old hand-over for every
+		// tuft (0.62 to 0.95 of the reach), to set beside "Curved blades"
+		// (whose tufts give way to the far cards by 29.5 blocks). And the four
+		// styles at the game's longest reach, for M8's timed test.
+		Preset curvedAll = curved;
+		curvedAll.name = "Curved all blades";
+		curvedAll.bands = 0;
+		Preset curved48 = curved;
+		curved48.name = "Curved 48";
+		curved48.reach = 48;
+		Preset curvedAll48 = curvedAll;
+		curvedAll48.name = "Curved all blades 48";
+		curvedAll48.reach = 48;
+		Preset clump48 = clump32;
+		clump48.name = "Clump 48";
+		clump48.reach = 48;
 		return {cards, blades, none, shells, cards48, curved, blades32, cards32, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
 			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32, curvedPlain, curvedOneKind, curvedNoLight, curvedChecker,
-			curvedNoFlowers, curvedOldFar};
+			curvedNoFlowers, curvedOldFar, curvedAll, curved48, curvedAll48, clump48};
 	}
 
 	struct Tile
@@ -1036,6 +1056,9 @@ void update(Renderer &renderer)
 			t.clumpShade = p.clumpShade != 0;
 			t.flowers = p.flowers != 0;
 			t.bladeCards = p.bladeCards != 0;
+			t.bands = p.bands != 0;
+			t.bandFrom = std::max(p.bandFrom, 0.f);
+			t.bandTo = std::max(p.bandTo, 0.f);
 		}
 		else
 		{
@@ -1077,6 +1100,23 @@ void update(Renderer &renderer)
 			}();
 			t.bladeLight = (sunGlowFromEnvironment >= 0 ? sunGlowFromEnvironment
 				: getShadingSettings().grassSunGlow) != 0;
+			// Roadmap M8: the Grass bands setting (1 curved blades near and
+			// the far cards beyond, 0 blades for every tuft out to the old
+			// hand-over); OURCRAFT_GRASS_BANDS=0|1 holds it for test runs,
+			// OURCRAFT_GRASS_BAND_SPLIT=from,to moves the hand-over (blocks).
+			static const int bandsFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_BANDS");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.bands = (bandsFromEnvironment >= 0 ? bandsFromEnvironment : getShadingSettings().grassBands) != 0;
+			static const glm::vec2 splitFromEnvironment = []()
+			{
+				glm::vec2 v(-1.f);
+				if (const char *env = std::getenv("OURCRAFT_GRASS_BAND_SPLIT")) { std::sscanf(env, "%f,%f", &v.x, &v.y); }
+				return v;
+			}();
+			if (splitFromEnvironment.y > 0.f) { t.bandFrom = splitFromEnvironment.x; t.bandTo = splitFromEnvironment.y; }
 			// The Grass style setting: 0 the low-poly mesh clump through the
 			// bush's path (roadmap M0), 1 curved blades in place of the bush
 			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2
@@ -1094,7 +1134,13 @@ void update(Renderer &renderer)
 				t.curvedBlades = true;
 			}
 			t.lowPolyClump = style == 0;
-			renderer.grassRadius = grassReachBlocks();
+			// OURCRAFT_GRASS_REACH=<blocks> holds the reach for test runs.
+			static const float reachFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_REACH");
+				return env ? (float)std::atof(env) : -1.f;
+			}();
+			renderer.grassRadius = reachFromEnvironment > 0.f ? reachFromEnvironment : grassReachBlocks();
 		}
 		wgpuWorld::setGrassTechniques(t);
 	}
@@ -1266,6 +1312,12 @@ void panel(Renderer &renderer)
 	flag("Ground shade by the clumps (M5)", b.current.clumpShade);
 	flag("Flowers and seed heads (M6)", b.current.flowers);
 	flag("Far cards from the blades (M7)", b.current.bladeCards);
+	flag("Bands: blades near, cards beyond (M8)", b.current.bands);
+	if (b.current.bands)
+	{
+		ImGui::SliderFloat("Tufts' hand-over from", &b.current.bandFrom, 0.f, 48.f, "%.1f blocks");
+		ImGui::SliderFloat("Tufts' hand-over to", &b.current.bandTo, 0.f, 48.f, "%.1f blocks");
+	}
 	ImGui::PushItemWidth(200);
 	ImGui::SliderFloat("Wind", &b.current.wind, 0, 1);
 	{

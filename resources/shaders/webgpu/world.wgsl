@@ -149,6 +149,13 @@ struct Uniforms {
     // how many blocks before that it mixes with the far one.
     farShadowBefore: mat4x4f,
     farShadow: vec4f,
+    // Roadmap M8, the bands: x where a tuft's curved blades start giving
+    // way to the far cards, y where they are gone, as shares of the grass's
+    // reach (grass.wgsl's bladeSpriteShare; wgpuWorld's bandShares from
+    // GrassTechniques::bandFrom, bandTo in blocks). y 0: the blades reach out to
+    // the old hand-over (0.62 to 0.95), as the bare tops' short grass
+    // always does (bladeBareShare). wgpuWorld's GrassTechniques::bands.
+    grassBands: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 
