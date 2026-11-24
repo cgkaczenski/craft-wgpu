@@ -142,6 +142,13 @@ struct Uniforms {
     // Each kind: x its first corner row, y its quads, z its height in
     // blocks, w unused (wgpuWorld's setGrassFlowers).
     flowerKinds: array<vec4f, 4>,
+    // The far cascade's map before its last redraw, as shadowMatrices
+    // (lighting.wgsl's farShadow), and x how far the far shadows have gone
+    // from it to the new one, 0..1 (1: the new one alone); y where the
+    // middle cascade ends, in blocks ahead (Renderer's middleEnd), z over
+    // how many blocks before that it mixes with the far one.
+    farShadowBefore: mat4x4f,
+    farShadow: vec4f,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 

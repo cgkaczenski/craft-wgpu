@@ -112,8 +112,10 @@ namespace
 		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*); yz the bush model's middle (M0); w the blade cards' faces (M7)
 		glm::vec4 flowerSetup;       // roadmap M6: x the flower kinds loaded (0 none), y the most quads of any kind
 		glm::vec4 flowerKinds[4];    // roadmap M6: each kind's x first corner row, y quads, z height in blocks
+		glm::mat4 farShadowBefore;   // the far cascade's map before its last redraw, as shadowMatrices (farShadow)
+		glm::vec4 farShadow;         // x how far the far shadows are from that map to the new one, 0..1 (1: the new one alone); y where the middle cascade ends, z its blend (blocks)
 	};
-	static_assert(sizeof(Uniforms) == 1968, "uniform layout must match world.wgsl");
+	static_assert(sizeof(Uniforms) == 2048, "uniform layout must match world.wgsl");
 
 	// The PSX look's lines down the screen: the PlayStation's usual 240.
 	constexpr float psxLines = 240.f;
@@ -500,6 +502,20 @@ namespace
 		// (false until drawn, and once the maps are new or shadows were off).
 		bool farShadowValid = false;
 		uint64_t farShadowDraws = 0, farShadowFrames = 0;
+		// The far map's fade (farShadowFadeSeconds): its texels are most
+		// of a block wide at view 50, and each redraw turns its grid with
+		// the sun, so every far shadow edge snapped by up to a texel at
+		// once, about once a second (house and tree shadows jumping).
+		// Before a redraw the old map is copied here, and the far shadows
+		// go from it to the new map over the fade instead.
+		Texture farBeforeTexture = nullptr;
+		TextureView farBeforeView = nullptr;
+		TextureView boundFarBeforeView = nullptr; // not owned
+		glm::dmat4 farDrawnMatrix = glm::dmat4(1.0); // Lighting::shadowCascades[2] the far map holds
+		glm::dmat4 farBeforeMatrix = glm::dmat4(1.0); // and the copy's
+		bool farBeforeCopy = false;  // copy the far map before drawing it this frame
+		bool farFading = false;
+		float farFadeStart = 0.f; // Lighting::animationTime
 		uint32_t lastShadowChunks[shadowCascades] = {};
 
 		// Milestone 14: the sky (sky.wgsl). The three baked skies, each a
@@ -1049,7 +1065,7 @@ namespace
 	{
 		ErrorScope scope("world bind group layout");
 
-		constexpr uint32_t worldBindings = 26;
+		constexpr uint32_t worldBindings = 27;
 		BindGroupLayoutEntry entries[worldBindings];
 		entries[0] = Default;
 		entries[0].binding = 0;
@@ -1148,6 +1164,9 @@ namespace
 		// 25: the flowers' atlas (roadmap M6), read with textureLoad.
 		entries[25] = entries[18];
 		entries[25].binding = 25;
+		// 26: the far shadow map before its last redraw (farBeforeTexture).
+		entries[26] = entries[11];
+		entries[26].binding = 26;
 
 		BindGroupLayoutDescriptor layoutDesc = Default;
 		layoutDesc.label = StringView("world bind group layout");
@@ -3507,15 +3526,26 @@ namespace
 	{
 		if (!w.shadowSampler)
 		{
-			// GL's GL_NEAREST, compared in hardware: LessEqual returns 1
-			// where the reference is no deeper than the stored depth.
+			// Compared in hardware: LessEqual returns 1 where the reference
+			// is no deeper than the stored depth. Linear: each tap blends the
+			// tests of the four texels around it (GL used GL_NEAREST, one
+			// texel, in or out). With nearest, a shadow edge moved in whole
+			// texels, and in the far map, most of a block a texel at view
+			// 50, house and tree shadows stepped as the sun or the map's
+			// grid moved a little; blended, the edge moves with them.
+			// OURCRAFT_SHADOW_FILTER=0 for nearest, for test runs.
+			static const bool linearShadows = []()
+			{
+				const char *env = std::getenv("OURCRAFT_SHADOW_FILTER");
+				return !env || std::atoi(env) != 0;
+			}();
 			SamplerDescriptor samplerDesc = Default;
 			samplerDesc.label = StringView("world shadow sampler");
 			samplerDesc.addressModeU = AddressMode::ClampToEdge;
 			samplerDesc.addressModeV = AddressMode::ClampToEdge;
 			samplerDesc.addressModeW = AddressMode::ClampToEdge;
-			samplerDesc.magFilter = FilterMode::Nearest;
-			samplerDesc.minFilter = FilterMode::Nearest;
+			samplerDesc.magFilter = linearShadows ? FilterMode::Linear : FilterMode::Nearest;
+			samplerDesc.minFilter = linearShadows ? FilterMode::Linear : FilterMode::Nearest;
 			samplerDesc.mipmapFilter = MipmapFilterMode::Nearest;
 			samplerDesc.lodMinClamp = 0.0f;
 			samplerDesc.lodMaxClamp = 32.0f;
@@ -3539,7 +3569,9 @@ namespace
 				{ "world sun shadow map 0", "world sun shadow map 1", "world sun shadow map 2" };
 			for (int i = 0; i < shadowCascades; i++)
 			{
-				const TextureUsage usage = TextureUsage::RenderAttachment | TextureUsage::TextureBinding;
+				// The far map is copied too, before each redraw (farBeforeTexture).
+				const TextureUsage usage = TextureUsage::RenderAttachment | TextureUsage::TextureBinding
+					| (i == shadowCascades - 1 ? TextureUsage::CopySrc : TextureUsage::None);
 				w.shadowTextures[i] = createTarget(labels[i], depthFormat, usage,
 					(int)shadowMapSizes[i], (int)shadowMapSizes[i]);
 				if (!w.shadowTextures[i]) { return false; }
@@ -3547,7 +3579,18 @@ namespace
 					TextureAspect::DepthOnly, usage);
 				if (!w.shadowViews[i]) { return false; }
 			}
+			{
+				const int last = shadowCascades - 1;
+				const TextureUsage beforeUsage = TextureUsage::TextureBinding | TextureUsage::CopyDst;
+				w.farBeforeTexture = createTarget("world far shadow map before", depthFormat, beforeUsage,
+					(int)shadowMapSizes[last], (int)shadowMapSizes[last]);
+				if (!w.farBeforeTexture) { return false; }
+				w.farBeforeView = createTargetView(w.farBeforeTexture, "world far shadow map before", depthFormat,
+					TextureAspect::DepthOnly, beforeUsage);
+				if (!w.farBeforeView) { return false; }
+			}
 			w.farShadowValid = false;
+			w.farFading = false;
 		}
 		return true;
 	}
@@ -3649,6 +3692,8 @@ namespace
 		{
 			if (shadowBindView(i) != w.boundShadowViews[i]) { changed = true; }
 		}
+		const TextureView farBeforeBind = w.farBeforeView ? w.farBeforeView : w.blankDepthView;
+		if (farBeforeBind != w.boundFarBeforeView) { changed = true; }
 
 		if (!changed && w.bindGroup && w.shadowPassBindGroup) { return true; }
 		if (!w.blockGeometryBuffer || !w.textureArrayView) { return false; }
@@ -3657,7 +3702,7 @@ namespace
 		if (w.bindGroup) { w.bindGroup.release(); w.bindGroup = nullptr; }
 		if (w.shadowPassBindGroup) { w.shadowPassBindGroup.release(); w.shadowPassBindGroup = nullptr; }
 
-		constexpr uint32_t worldBindings = 26;
+		constexpr uint32_t worldBindings = 27;
 		BindGroupEntry entries[worldBindings];
 		for (uint32_t i = 0; i < worldBindings; i++) { entries[i] = Default; entries[i].binding = i; }
 		entries[0].buffer = w.uniformBuffer;
@@ -3698,6 +3743,8 @@ namespace
 		entries[23].textureView = w.cardNormalView;
 		entries[24].textureView = w.cardMaterialView;
 		entries[25].textureView = w.flowerAtlasView;
+		entries[26].textureView = farBeforeBind;
+		w.boundFarBeforeView = farBeforeBind;
 
 		BindGroupDescriptor groupDesc = Default;
 		groupDesc.label = StringView("world bind group");
@@ -3708,6 +3755,7 @@ namespace
 
 		// The same with the stand-in for the maps, for the shadow passes.
 		for (int i = 0; i < shadowCascades; i++) { entries[9 + i].textureView = w.blankDepthView; }
+		entries[26].textureView = w.blankDepthView;
 		groupDesc.label = StringView("world shadow pass bind group");
 		w.shadowPassBindGroup = wgpuDevice().createBindGroup(groupDesc);
 		return w.bindGroup && w.shadowPassBindGroup && !scope.failed();
@@ -6355,6 +6403,42 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	{
 		uniforms.shadowMatrices[i] = glm::mat4(depthToZeroOne * lighting.shadowCascades[i] * fromCamera);
 	}
+	// The far map's fade (w.farBeforeTexture): when it is drawn again, the
+	// map it held is copied first, and the far shadows go from that to the
+	// new one over farShadowFadeSeconds. OURCRAFT_FAR_SHADOW_FADE=<seconds>
+	// for test runs (0: they snap, as before).
+	{
+		static const float farShadowFadeSeconds = []()
+		{
+			const char *env = std::getenv("OURCRAFT_FAR_SHADOW_FADE");
+			return env ? std::max((float)std::atof(env), 0.f) : 0.5f;
+		}();
+		// On the animation's clock (wall seconds, or the frames' own time in
+		// a fixed-step test run).
+		const float now = lighting.animationTime;
+		const bool redrawFar = drawShadows && (lighting.farShadowRedraw || !w.farShadowValid);
+		w.farBeforeCopy = false;
+		if (redrawFar)
+		{
+			w.farBeforeCopy = farShadowFadeSeconds > 0.f && w.farShadowValid && w.farBeforeTexture;
+			w.farFading = w.farBeforeCopy;
+			if (w.farBeforeCopy)
+			{
+				w.farBeforeMatrix = w.farDrawnMatrix;
+				w.farFadeStart = now;
+			}
+			w.farDrawnMatrix = lighting.shadowCascades[shadowCascades - 1];
+		}
+		if (!drawShadows) { w.farFading = false; }
+		float fade = 1.f;
+		if (w.farFading)
+		{
+			fade = (now - w.farFadeStart) / farShadowFadeSeconds;
+			if (fade >= 1.f) { fade = 1.f; w.farFading = false; }
+		}
+		uniforms.farShadowBefore = glm::mat4(depthToZeroOne * w.farBeforeMatrix * fromCamera);
+		uniforms.farShadow = glm::vec4(fade, lighting.shadowMiddleEnd, lighting.shadowMiddleBlend, 0.f);
+	}
 	uniforms.fogParams = glm::vec4(lighting.fogDistance, lighting.fogGradient, lighting.underWater ? 1.f : 0.f,
 		glm::clamp(lighting.rain, 0.f, 1.f));
 	{
@@ -6601,6 +6685,18 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			if (i == shadowCascades - 1)
 			{
 				if (!drawFarShadow) { continue; }
+				if (w.farBeforeCopy)
+				{
+					TexelCopyTextureInfo from = Default;
+					from.texture = w.shadowTextures[i];
+					from.mipLevel = 0;
+					from.origin = { 0, 0, 0 };
+					from.aspect = TextureAspect::All;
+					TexelCopyTextureInfo to = from;
+					to.texture = w.farBeforeTexture;
+					const Extent3D size = { shadowMapSizes[i], shadowMapSizes[i], 1 };
+					encoder.copyTextureToTexture(from, to, size);
+				}
 				w.farShadowValid = true;
 				w.farShadowDraws++;
 			}
@@ -8102,6 +8198,10 @@ void shutdown()
 		if (w.shadowTextures[i]) { w.shadowTextures[i].destroy(); w.shadowTextures[i].release(); w.shadowTextures[i] = nullptr; }
 		w.boundShadowViews[i] = nullptr;
 	}
+	if (w.farBeforeView) { w.farBeforeView.release(); w.farBeforeView = nullptr; }
+	if (w.farBeforeTexture) { w.farBeforeTexture.destroy(); w.farBeforeTexture.release(); w.farBeforeTexture = nullptr; }
+	w.boundFarBeforeView = nullptr;
+	w.farFading = false;
 	if (w.blankDepthView) { w.blankDepthView.release(); w.blankDepthView = nullptr; }
 	if (w.blankDepthTexture) { w.blankDepthTexture.destroy(); w.blankDepthTexture.release(); w.blankDepthTexture = nullptr; }
 	if (w.shadowSampler) { w.shadowSampler.release(); w.shadowSampler = nullptr; }

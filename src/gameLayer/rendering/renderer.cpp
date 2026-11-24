@@ -1830,7 +1830,7 @@ void Renderer::reloadShaders()
 // texel at a time. A box that slid with the camera moved every shadow's
 // edge across the texels as the player walked, so thin shadows (the grass
 // blades') crawled and flickered.
-static glm::dmat4 sunCascadeMatrix(Camera &c, glm::vec3 sunPos, double zEnd, double mapSize)
+static glm::dmat4 sunCascadeMatrix(Camera &c, glm::vec3 sunPos, double zEnd, double mapSize, glm::dvec3 pivot)
 {
 	const double zStart = -1;
 	const double depthMargin = 500; // GL's farPlane
@@ -1852,8 +1852,9 @@ static glm::dmat4 sunCascadeMatrix(Camera &c, glm::vec3 sunPos, double zEnd, dou
 	// Rounded up to a whole block, so the size holds still.
 	radius = std::ceil(radius);
 
-	// The middle, in the light's space, snapped to the map's texels.
-	glm::dvec3 center = lightRotation * middle;
+	// The middle, in the light's space about `pivot`, snapped to the map's
+	// texels.
+	glm::dvec3 center = lightRotation * (middle - pivot);
 	const double texel = 2.0 * radius / mapSize;
 	center.x = std::floor(center.x / texel) * texel;
 	center.y = std::floor(center.y / texel) * texel;
@@ -1862,18 +1863,18 @@ static glm::dmat4 sunCascadeMatrix(Camera &c, glm::vec3 sunPos, double zEnd, dou
 
 	const glm::dmat4 lightProjection = glm::ortho(boxMin.x, boxMax.x, boxMin.y, boxMax.y,
 		-(boxMax.z + depthMargin), -(boxMin.z - depthMargin));
-	return lightProjection * glm::mat4_cast(lightRotation);
+	return lightProjection * glm::mat4_cast(lightRotation) * glm::translate(glm::dmat4(1.0), -pivot);
 }
 
 // The far cascade: a box around a sphere about the player (not the view's
 // slice), so it holds whichever way the camera turns and can be kept from
 // frame to frame; snapped to its map's texels as the others are.
-static glm::dmat4 sunSphereMatrix(glm::dvec3 middle, double radius, glm::vec3 sunPos, double mapSize)
+static glm::dmat4 sunSphereMatrix(glm::dvec3 middle, double radius, glm::vec3 sunPos, double mapSize, glm::dvec3 pivot)
 {
 	const double depthMargin = 500; // GL's farPlane: casters above the box
 	const glm::dquat lightRotation = glm::conjugate(glm::dquat(glm::rotation(glm::vec3(0, 0, 1), sunPos)));
 	radius = std::ceil(radius);
-	glm::dvec3 center = lightRotation * middle;
+	glm::dvec3 center = lightRotation * (middle - pivot);
 	const double texel = 2.0 * radius / mapSize;
 	center.x = std::floor(center.x / texel) * texel;
 	center.y = std::floor(center.y / texel) * texel;
@@ -1881,7 +1882,7 @@ static glm::dmat4 sunSphereMatrix(glm::dvec3 middle, double radius, glm::vec3 su
 	const glm::dvec3 boxMax = center + radius;
 	const glm::dmat4 lightProjection = glm::ortho(boxMin.x, boxMax.x, boxMin.y, boxMax.y,
 		-(boxMax.z + depthMargin), -(boxMin.z - depthMargin));
-	return lightProjection * glm::mat4_cast(lightRotation);
+	return lightProjection * glm::mat4_cast(lightRotation) * glm::translate(glm::dmat4(1.0), -pivot);
 }
 
 // Milestone 14: SkyBoxLoaderAndDrawer::drawBefore's choice of two skies and
@@ -2472,11 +2473,78 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	if (const char *env = std::getenv("OURCRAFT_SHADOWS")) { lighting.shadows = glm::clamp(std::atoi(env), 0, 2); }
 	if (lighting.shadows)
 	{
-		const float cascadeEnds[2] = { 0.9985f, 0.9995f };
+		// The middle cascade reaches middleEnd blocks ahead. It was 44, and
+		// past that the far map's 0.7-block texels (view 50) shaded the house
+		// and the trees in the user's meadow: their shadows stepped as the
+		// sun moved, while the near ones, in the finer maps, held still. At
+		// 96 its 2048 texels are about a seventh of a block.
+		// OURCRAFT_SHADOW_MIDDLE_END=<blocks> for test runs (44 as before).
+		static const double middleEnd = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SHADOW_MIDDLE_END");
+			return env ? std::clamp(std::atof(env), 20.0, 400.0) : 96.0;
+		}();
+		// GL's depth (-1..1) at middleEnd blocks ahead: where its slice of
+		// the view ends.
+		const glm::dvec4 endClip = c.getViewProjectionWithPositionMatrixDouble()
+			* glm::dvec4(c.position + glm::dvec3(glm::normalize(c.viewDirection)) * middleEnd, 1.0);
+		const float cascadeEnds[2] = { 0.9985f, (float)(endClip.z / endClip.w) };
+		lighting.shadowMiddleEnd = (float)middleEnd;
+		lighting.shadowMiddleBlend = (float)std::max(8.0, middleEnd * 0.15);
 		const double mapSizes[3] = { 2048, 2048, 1024 }; // wgpuWorld's shadowMapSizes
+
+		// Each map's grid of texels faces the sun, so as the sun moves the
+		// grid turns, about the point the maps' light space is built around.
+		// That was the world's origin: turning about a point a hundred blocks
+		// off slid the grid near the player across the world, and every
+		// thin shadow (a swaying blade's, a leaf's, a fence's) landed on
+		// other texels. Followed every frame, they crawled; held and moved on
+		// in steps (as tried 2026-11-23), every one near the player reshuffled
+		// at once each step, a jitter of the whole meadow's shading about
+		// once a second. Now the light space turns about `shadowPivot`, a
+		// point near the player moved only once they are 24 blocks from it,
+		// so near the player the grid moves about as little as the shadows
+		// themselves do, and the near and middle maps follow the sun every
+		// frame. OURCRAFT_SHADOW_PIVOT=0 for the world's origin (as before).
+		static const bool pivotNearPlayer = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SHADOW_PIVOT");
+			return !env || std::atoi(env) != 0;
+		}();
+		static glm::dvec3 shadowPivot(0.0);
+		static bool shadowPivotSet = false;
+		if (pivotNearPlayer)
+		{
+			const glm::dvec3 off = glm::abs(c.position - shadowPivot);
+			if (!shadowPivotSet || std::max({off.x, off.y, off.z}) > 24.0)
+			{
+				shadowPivot = glm::round(c.position / 16.0) * 16.0;
+				shadowPivotSet = true;
+			}
+		}
+		const glm::vec3 sunNow = glm::normalize(mainLightPosition);
+
+		// The far map's sun: held still, and moved on to the real sun in steps
+		// of shadowSunStep degrees (about 0.8 s of a 20-minute day), since
+		// the far map is kept between frames and drawn again at a step
+		// (wgpuWorld fades from the map before to the new one).
+		// OURCRAFT_SHADOW_SUN_STEP=<degrees> for test runs (0: drawn again
+		// once the sun has moved 0.2 degrees, as before).
+		static const float shadowSunStep = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SHADOW_SUN_STEP");
+			return env ? std::max((float)std::atof(env), 0.f) : 0.25f;
+		}();
+		static glm::vec3 shadowSun(0.f);
+		if (shadowSunStep <= 0.f || glm::dot(shadowSun, shadowSun) == 0.f
+			|| glm::dot(sunNow, shadowSun) < std::cos(glm::radians(shadowSunStep)))
+		{
+			shadowSun = sunNow;
+		}
+
 		for (int i = 0; i < 2; i++)
 		{
-			lighting.shadowCascades[i] = sunCascadeMatrix(c, mainLightPosition, cascadeEnds[i], mapSizes[i]);
+			lighting.shadowCascades[i] = sunCascadeMatrix(c, sunNow, cascadeEnds[i], mapSizes[i], shadowPivot);
 		}
 
 		// The far cascade, around the player out to where its shadows go
@@ -2497,12 +2565,13 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 			static int age = 0;
 			const bool redraw = drawnRadius != radius || age >= 60
 				|| glm::distance(c.position, drawnAt) > 8.0
-				|| glm::dot(glm::normalize(mainLightPosition), drawnSun) < std::cos(glm::radians(0.2f));
+				|| (shadowSunStep > 0.f ? shadowSun != drawnSun
+					: glm::dot(shadowSun, drawnSun) < std::cos(glm::radians(0.2f)));
 			if (redraw)
 			{
-				matrix = sunSphereMatrix(c.position, radius, mainLightPosition, mapSizes[2]);
+				matrix = sunSphereMatrix(c.position, radius, shadowSun, mapSizes[2], shadowPivot);
 				drawnAt = c.position;
-				drawnSun = glm::normalize(mainLightPosition);
+				drawnSun = shadowSun;
 				drawnRadius = radius;
 				age = 0;
 			}
@@ -2715,6 +2784,11 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	{
 		static const auto animationStart = std::chrono::steady_clock::now();
 		lighting.animationTime = std::chrono::duration<float>(std::chrono::steady_clock::now() - animationStart).count();
+		// OURCRAFT_FIXED_STEP (glfwMain): the frames' own time instead.
+		static const bool fixedStep = std::getenv("OURCRAFT_FIXED_STEP") != nullptr;
+		static float frameClock = 0.f;
+		frameClock += deltaTime;
+		if (fixedStep) { lighting.animationTime = frameClock; }
 		if (animationTimeOverride >= 0.f) { lighting.animationTime = animationTimeOverride; }
 	}
 	lighting.waveTime = waveTime;

@@ -1042,7 +1042,14 @@ void update(Renderer &renderer)
 			// The player's settings (roadmap F3, F4); the bench's preset
 			// holds them while it is on.
 			t.grassShadows = getShadingSettings().grassShadows != 0;
-			t.sway = getShadingSettings().grassSway != 0;
+			// OURCRAFT_GRASS_SWAY=0|1 holds the Grass sway setting for test
+			// runs.
+			static const int swayFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_SWAY");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.sway = (swayFromEnvironment >= 0 ? swayFromEnvironment : getShadingSettings().grassSway) != 0;
 			// Roadmap M6: the Grass flowers setting; OURCRAFT_GRASS_FLOWERS=0|1
 			// holds it for test runs.
 			static const int flowersFromEnvironment = []()
@@ -1061,6 +1068,15 @@ void update(Renderer &renderer)
 			}();
 			t.bladeCards = (bladeCardsFromEnvironment >= 0 ? bladeCardsFromEnvironment
 				: getShadingSettings().grassFarCards) != 0;
+			// Roadmap M3: the Grass sun glow setting; OURCRAFT_GRASS_SUN_GLOW=0|1
+			// holds it for test runs.
+			static const int sunGlowFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_SUN_GLOW");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.bladeLight = (sunGlowFromEnvironment >= 0 ? sunGlowFromEnvironment
+				: getShadingSettings().grassSunGlow) != 0;
 			// The Grass style setting: 0 the low-poly mesh clump through the
 			// bush's path (roadmap M0), 1 curved blades in place of the bush
 			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2

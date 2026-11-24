@@ -1935,13 +1935,24 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 	float dayTime = overrideDayTime ? overriddenDayTime : worldClock.dayTime();
 	// OURCRAFT_DAY_TIME=0..1 holds the time of day, for scripted screenshots.
+	// With a + after it (0.29+) it starts there and runs on at the world
+	// clock's speed, for watching what the moving sun does from a fixed spot.
 	{
-		static const float environmentDayTime = []()
+		static const char *environmentDayTimeText = std::getenv("OURCRAFT_DAY_TIME");
+		static const float environmentDayTime = environmentDayTimeText ? (float)std::atof(environmentDayTimeText) : -1.f;
+		static const bool environmentDayTimeRuns = environmentDayTimeText
+			&& std::string(environmentDayTimeText).find('+') != std::string::npos;
+		static double environmentDaySeconds = 0;
+		if (environmentDayTime >= 0)
 		{
-			const char *env = std::getenv("OURCRAFT_DAY_TIME");
-			return env ? (float)std::atof(env) : -1.f;
-		}();
-		if (environmentDayTime >= 0) { dayTime = environmentDayTime; }
+			dayTime = environmentDayTime;
+			if (environmentDayTimeRuns)
+			{
+				environmentDaySeconds += deltaTime;
+				dayTime = std::fmod(environmentDayTime
+					+ (float)(environmentDaySeconds / std::max(worldClock.dayLengthSeconds, 1.f)), 1.f);
+			}
+		}
 	}
 	// The grass bench (roadmap G0): its presets, bookmarks and contact
 	// sheet, and the day time it holds. The sheet's tiles are the world
@@ -3283,6 +3294,10 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 					viewDistanceInEffect(), g.shadows, g.tonemapper, g.PBR, g.useLights, g.maxLights, g.bloom, g.SSR,
 					(int)g.FXAA, g.waterType, lodStrengthInEffect(), g.crt, g.crtIntensity, g.screenEffects, g.psxLook,
 					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius, g.grassShadows, g.grassSway, g.grassStyle);
+				// The Meadow work's settings (roadmap M3, M6, M7), on a line of
+				// their own: the line above is near format's 256 characters.
+				info << format("Grass: flowers %d  far cards %d  sun glow %d\n",
+					g.grassFlowers, g.grassFarCards, g.grassSunGlow);
 				info.close();
 
 				wgpuWindow::requestScreenshot((folder / "frame.png").string());

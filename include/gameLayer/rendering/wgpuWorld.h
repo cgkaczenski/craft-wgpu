@@ -326,6 +326,11 @@ namespace wgpuWorld
 		// keeps it between (its shadows hardly change from frame to frame),
 		// and shadowCascades[2] is then the matrix it was drawn with.
 		bool farShadowRedraw = true;
+		// Where the middle cascade gives way to the far one, in blocks ahead
+		// of the camera (lighting.wgsl's sunShadowMaps), and over how many
+		// blocks before that the two are mixed.
+		float shadowMiddleEnd = 44.f;
+		float shadowMiddleBlend = 8.f;
 
 		// Milestone 14: the sky. How much of each of GL's three baked skies
 		// (day, twilight, night) the time of day shows (drawBefore's two

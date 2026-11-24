@@ -44,6 +44,9 @@ const PI = 3.14159265359;
 @group(0) @binding(9) var shadowMap0: texture_depth_2d;
 @group(0) @binding(10) var shadowMap1: texture_depth_2d;
 @group(0) @binding(11) var shadowMap2: texture_depth_2d;
+// The far map before its last redraw (wgpuWorld's farBeforeTexture), as
+// cascade 3 below: farShadow fades from it to the new one.
+@group(0) @binding(26) var shadowMapFarBefore: texture_depth_2d;
 // Nearest, LessEqual: a tap is 1 where the reference is no deeper than the
 // depth stored there, 0 where something nearer the sun covers it.
 @group(0) @binding(12) var shadowSampler: sampler_comparison;
@@ -71,7 +74,8 @@ fn shadowTap(cascade: u32, uv: vec2f, reference: f32) -> f32 {
     switch cascade {
         case 0u: { return textureSampleCompareLevel(shadowMap0, shadowSampler, uv, reference); }
         case 1u: { return textureSampleCompareLevel(shadowMap1, shadowSampler, uv, reference); }
-        default: { return textureSampleCompareLevel(shadowMap2, shadowSampler, uv, reference); }
+        case 2u: { return textureSampleCompareLevel(shadowMap2, shadowSampler, uv, reference); }
+        default: { return textureSampleCompareLevel(shadowMapFarBefore, shadowSampler, uv, reference); }
     }
 }
 
@@ -79,7 +83,8 @@ fn shadowMapSize(cascade: u32) -> vec2f {
     switch cascade {
         case 0u: { return vec2f(textureDimensions(shadowMap0)); }
         case 1u: { return vec2f(textureDimensions(shadowMap1)); }
-        default: { return vec2f(textureDimensions(shadowMap2)); }
+        case 2u: { return vec2f(textureDimensions(shadowMap2)); }
+        default: { return vec2f(textureDimensions(shadowMapFarBefore)); }
     }
 }
 
@@ -106,7 +111,9 @@ fn cascadeShadow(cascade: u32, relative: vec3f, dotLightNormal: f32, fragCoord: 
     // To the map's texels: x right, y down (render targets are top-first).
     // The depth is already 0..1, the same number as GL's z * 0.5 + 0.5, so
     // GL's biases carry over.
-    let clip = u.shadowMatrices[cascade] * vec4f(relative, 1.0);
+    var matrix = u.farShadowBefore;
+    if (cascade < 3u) { matrix = u.shadowMatrices[cascade]; }
+    let clip = matrix * vec4f(relative, 1.0);
     let uv = vec2f(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
     let z = min(clip.z, 1.0);
     let reference = z - shadowBias(dotLightNormal, cascade);
@@ -148,10 +155,30 @@ fn farShadowFade(distance: f32) -> f32 {
     return smoothstep(start, max(end, start + 1.0), distance);
 }
 
-// Where each cascade gives way to the next, in blocks ahead of the camera
-// (GL's 16 and 44), and over how many blocks before that the two are mixed.
+// The far cascade's shadows. Its map is kept and drawn again about once a
+// second, its grid of texels turned a little with the sun each time, and at
+// most of a block a texel (view 50) every far shadow's edge snapped at once:
+// the house and tree shadows jumped. So for a moment after a redraw they go
+// from the map before it (cascade 3) to the new one. Points the old map
+// didn't cover (a teleport) take the new one.
+fn farShadow(relative: vec3f, dotLightNormal: f32, fragCoord: vec2f, mode: i32) -> f32 {
+    let now = cascadeShadow(2u, relative, dotLightNormal, fragCoord, mode);
+    let fade = u.farShadow.x;
+    if (fade >= 1.0) { return now; }
+    let before = u.farShadowBefore * vec4f(relative, 1.0);
+    if (any(abs(before.xy) > vec2f(1.0))) { return now; }
+    return mix(cascadeShadow(3u, relative, dotLightNormal, fragCoord, mode), now, smoothstep(0.0, 1.0, fade));
+}
+
+// Where the near cascade gives way to the middle one, in blocks ahead of the
+// camera (GL's 16), and over how many blocks before that the two are mixed.
+// The middle one's end and blend are u.farShadow.yz (GL's 44 and 8; now
+// farther, so the house and trees nearby are out of the far map's coarse
+// texels).
 const shadowCascadeEnds = vec2f(16.0, 44.0);
 const shadowCascadeBlend = vec2f(3.0, 8.0);
+fn middleCascadeEnd() -> f32 { return select(shadowCascadeEnds.y, u.farShadow.y, u.farShadow.y > 0.0); }
+fn middleCascadeBlend() -> f32 { return select(shadowCascadeBlend.y, u.farShadow.z, u.farShadow.z > 0.0); }
 
 // How much of the sun reaches a point, 0-1. `viewDepth` is its distance
 // ahead of the camera, which picks the cascade. Over the last blocks of a
@@ -161,13 +188,13 @@ const shadowCascadeBlend = vec2f(3.0, 8.0);
 // appearing behind it, as the camera moves.
 fn sunShadowMaps(relative: vec3f, viewDepth: f32, dotLightNormal: f32, fragCoord: vec2f, mode: i32) -> f32 {
 
-    if (viewDepth >= shadowCascadeEnds.y) {
-        let far = cascadeShadow(2u, relative, dotLightNormal, fragCoord, mode);
+    if (viewDepth >= middleCascadeEnd()) {
+        let far = farShadow(relative, dotLightNormal, fragCoord, mode);
         return mix(far, 1.0, farShadowFade(length(relative)));
     }
     var cascade = 1u;
-    var end = shadowCascadeEnds.y;
-    var blend = shadowCascadeBlend.y;
+    var end = middleCascadeEnd();
+    var blend = middleCascadeBlend();
     if (viewDepth < shadowCascadeEnds.x) {
         cascade = 0u;
         end = shadowCascadeEnds.x;
@@ -176,7 +203,10 @@ fn sunShadowMaps(relative: vec3f, viewDepth: f32, dotLightNormal: f32, fragCoord
     let shadow = cascadeShadow(cascade, relative, dotLightNormal, fragCoord, mode);
     let next = smoothstep(end - blend, end, viewDepth);
     if (next <= 0.0) { return shadow; }
-    return mix(shadow, cascadeShadow(cascade + 1u, relative, dotLightNormal, fragCoord, mode), next);
+    var after = 0.0;
+    if (cascade == 1u) { after = farShadow(relative, dotLightNormal, fragCoord, mode); }
+    else { after = cascadeShadow(cascade + 1u, relative, dotLightNormal, fragCoord, mode); }
+    return mix(shadow, after, next);
 }
 
 // ---- The BRDF (defaultShader.frag, same names) ---------------------------

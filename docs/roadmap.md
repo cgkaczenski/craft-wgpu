@@ -1802,6 +1802,11 @@ by default (`GrassTechniques::bladeLight`, switch bit 2048, preset key
 `bladeLight`, the bench panel's "Sun through the blades, sheen (M3)");
 the bench preset "Curved no light" (`bladeLight = 0`) is M2's look, to
 compare with "Curved blades".
+Since 2026-11-23 also a menu setting, "Grass sun glow" (Settings,
+Rendering, Grass; `grassSunGlow`), and `OURCRAFT_GRASS_SUN_GLOW=0|1` for
+test runs, added to test whether M3 is behind the distant blinking (M8's
+notes). Bug snapshots now record flowers, far cards and sun glow on a
+"Grass:" line.
 - **The sun's light** is its own function now, `sunColourAt` in
   `lighting.wgsl` (the colour `sunLight` used: less with little sky
   light, weaker with the sun low), so the glow takes the same light as
@@ -2191,6 +2196,211 @@ less than the card bush alone did (7.0-8.2 ms); one timed check at the
 player's full-screen size, asked for first. This is also where the mesh
 clump's place as the default (M0: about four times the curved blades'
 grass pass) is settled against curved blades.
+
+**Built, then rolled back (2026-11-23).** The bands were built (on by
+default in the curved style, a "Grass bands" setting, bench presets) and
+timed, then taken out over the problem below. The whole change is kept
+as a patch outside the repo, at
+`~/Library/Application Support/Claude/side-session-notes/local_fdb2ad3f-e458-45a5-9c1a-bb63c45f06fb/m8-rolled-back.patch`
+(that folder can be cleared, so it may not last). It applies to the M7
+commit and also holds the timed test's table and recommendation.
+
+**Open problem: distant blinking.** Seen at bug snapshot
+`bugSnapshots/2026-11-23_13-55-53` (test2Tmp, `OURCRAFT_SPAWN=60,79,0
+OURCRAFT_LOOK=209.7,-16.1`, 12:57, clear). It shows only once the game
+has run a few seconds, standing still:
+- The far grass cards blink, as if drawn and then gone.
+- In the distance, the shadows of the house and the trees flick between
+  two positions, back and forth.
+- Close by, nothing blinks.
+- **Turning grass sway off stops the far grass blinking.** With sway on it
+  comes back. The house and tree shadows still blink with sway off.
+- The snapshot's build (Nov 22 22:34) has no bands setting, so the
+  problem is likely in M7 as committed, not only in M8.
+
+Tried, none of which fixed it:
+1. **Two far shadow maps with a fade.** The far cascade is drawn again
+   only now and then (the sun moving 0.2°, every 60 frames, or the player
+   moving 8 blocks). It got a second map, and the shadows faded from the
+   older map to the newer over 36 frames. Watching a test run, the user saw
+   the grass look fixed (that run had sway off) but the house and tree
+   shadows still blinked. With sway on in the user's own game, the grass
+   blinked again.
+2. **The far cards' detail level picked by distance.** The guess was that
+   sway shears a far card (its top moves, its foot doesn't). That changes
+   which mip level the texture derivatives pick, flipping a card between
+   its sharp blades and the next level's filled-in blob. Picking the level
+   from distance alone made no measurable difference with sway on.
+3. **The shadow grid turned about a point near the player.** The shadow
+   maps' light space turned about the world origin, so as the sun moved,
+   the texel grid slid across the world by the angle times the player's
+   distance from the origin. That is about 0.35 blocks a far redraw at the
+   snapshot, roughly half a far-map texel. Pivoting on a 16-block grid near
+   the player made no measurable difference either.
+
+What was measured: frames in a row at the snapshot spot, with the sun
+moving at the world clock's speed. A test-only `OURCRAFT_DAY_SPEED` let
+`OURCRAFT_DAY_TIME` run on from 0.29; it was rolled back too.
+- With sway off, the ground at the house's foot gets lighter and darker
+  by turns every 3 frames or so, as the sun moves one way. In mean
+  brightness over that patch: 100 102 100 101 97 99 98 99 95 94 95 92 90 91
+  92 94 90.
+- The tree canopies' edges and the ground under the trees change too.
+- None of the three changes moved the counts of changing pixels.
+- The far map was redrawn 34 times in about 700 frames (about every 20
+  frames at the test's frame rate).
+- The house is about 25-35 blocks away: cascade 1 or its blend into the
+  far cascade (36-44 blocks), not only the far map. So the far map alone is
+  likely not the cause.
+
+Still to check:
+- Whether the blink keeps time with the far map's redraws or with each
+  frame's cascade 1 matrix (`sunCascadeMatrix`, refit every frame as the
+  sun turns).
+- What sway changes for the far cards besides their shape. They are
+  chunk faces, so perhaps their shadow-pass casting or their normals
+  (`animatedCorner`, `sunFacing`).
+- Whether holding the time (`OURCRAFT_DAY_TIME`) stops it all, which would
+  pin it on the sun's movement.
+
+**2026-11-23, rolling back M8 didn't stop it; M3's switch didn't either.**
+Two more fixes for the house and tree shadows:
+- Another agent's: each cascade's box held on a world point and re-snapped
+  only when the camera moved a texel. It didn't work for the user, and was
+  taken out (kept as `other-agent-shadow-grid.patch` in this session's
+  scratchpad).
+- Then the sun the shadow maps are drawn from was held still and moved on
+  in steps of 0.25° (`renderer.cpp`, `shadowSun`;
+  `OURCRAFT_SHADOW_SUN_STEP=0` for the old every-frame sun). The idea: a
+  map's grid of texels turns with the sun, so while it followed the sun
+  every frame the grid slid across the world and a shadow's edge rode
+  with it and snapped back a texel.
+
+Checked with frames, not timing. `OURCRAFT_DAY_TIME=0.29+` now starts the
+clock there and lets the sun move. At the snapshot spot, 121 frames (every
+second frame) were saved and each pixel counted when it changed and came
+back two frames later. At view 24 (frames 500-740) and view 50 (frames
+1500-1740, about 20 s in), with the old sun and the stepped one, **the
+house and the ground under the trees didn't flick.** What flicks is:
+- the swaying grass
+- the undersides of the tree canopies (the leaves wander on sines,
+  `animatedCorner`, so their shadow on themselves moves)
+- the cobwebs on the roof
+
+The two suns gave the same counts. So the problem wasn't reproduced. Next:
+a short screen recording from the user, to see what moves.
+
+**The recording found it: the far shadow map's redraws.** The user's 10 s
+recording (`bugSnapshots/2026-11-23_13-55-53/`, view 50, 1724x1080 at 60
+fps) was cut into frames with Blender. The house, the trees and the sand
+under them changed together on 6 frames, 51 apart (0.85 s; 110, 161, 212,
+263, 315, 366), and were still between. A difference picture of one such
+frame showed every shadow edge on the house and under the trees moved
+one step. That is the far cascade being drawn again: past 44 blocks ahead
+(and blended in from 36), every shadow comes from that map. At view 50 it
+is about 714 blocks across on 1024 texels, 0.7 blocks a texel, and each
+redraw (a sun step, or every 60 frames) turns its grid with the sun, so
+every far edge snaps by up to a texel at once. At view 24 the texels are
+half that and the house in the test was nearer, which is why the runs
+above missed it.
+
+The fix: before each far redraw, the map is copied
+(`wgpuWorld.cpp`, `farBeforeTexture`, binding 26, one more 1024 depth
+map), and the far shadows fade from the copy to the new map over 0.5 s
+(`lighting.wgsl`, `farShadow`; the uniforms `farShadowBefore` and
+`farShadowFade`). They slide over instead of jumping. Far pixels sample
+both maps only during a fade. `OURCRAFT_FAR_SHADOW_FADE=<seconds>` for
+test runs; 0 snaps as before. The stepped shadow sun stays: it keeps
+cascades 0 and 1 still between steps.
+
+Checked by frames at the snapshot spot (view 50, 1920x1080, the sun
+running, frames 1500-1650; saving every frame slows the game to 6 fps,
+but the sun and the fade both run on the clock). Under the trees, the
+change at a redraw's 99.5th percentile pixel:
+- **Fade off:** about 30 levels in one frame (43 at most).
+- **Fade on:** split over two frames, about 20-24 each (25 at most).
+
+At 6 fps the half-second fade is only 3 frames; at 75 fps it is about 37,
+so each frame moves by roughly 1/37 of the old jump. The shadows still
+shift up to most of a block each redraw, now eased in place of snapped.
+If that still shows as a slow wobble, a longer fade (up to the 0.85 s
+between redraws) or a 2048 far map would halve it.
+
+**The user still saw it, so it was rolled back.** A `shadow-rollback`
+branch in a separate worktree (`../ourCraft-rollback`) was built at 1 day
+back (552cd17) and at 11-13 (6cc9edc, before the kept far map). On 11-13
+the far shadows of the trees and the house were still jumping against the
+swaying grass. Up close, where the blades draw and the near maps shade
+them, it didn't happen. So it isn't the grass work or the kept far map:
+it's how the far map is read.
+
+**Blended shadow texels.** The shadow sampler compared each tap against
+one texel (nearest, as GL's `GL_NEAREST`), so a shadow edge could only
+move in whole texels, about 0.7 blocks in the far map at view 50. It is
+now linear (`wgpuWorld.cpp`, `ensureShadowResources`): each tap blends
+the test of the four texels around it, and an edge moves smoothly as the
+sun or the map's grid shifts. `OURCRAFT_SHADOW_FILTER=0` for nearest.
+Same runs as above, the 99.5th percentile change under the trees at each
+redraw (about 10 between redraws, from the swaying grass):
+
+| | Fade off | Fade on |
+|---|---|---|
+| Nearest (before) | about 30 in one frame (43 at most) | 20-24 over two frames |
+| Blended | about 19 in one frame (23 at most) | 12-14 over two frames (15 at most) |
+
+At the small house the largest change went from 88 to 43. The user still
+saw it. So the middle cascade now reaches 96 blocks ahead, not 44
+(`renderer.cpp`, `middleEnd`; the shader reads it from `u.farShadow.y`,
+its blend, 15% of it, from `.z`; `OURCRAFT_SHADOW_MIDDLE_END=44` for the old
+reach). The house and the trees nearby are then in a 2048 map at about a
+seventh of a block a texel, as the blades' shadows always were. Not yet
+checked by a run: the user's game was open.
+
+**It looked better, but near shadows jittered too** (second recording,
+`bugSnapshots/2026-11-23_13-55-53/2026-11-23 19-12-23.mov`, a close view of
+yellow grass under a tree). Every 51 frames (0.85 s, the 0.25 degree sun
+step) the whole patch of sunlit grass 5-15 blocks out changed at once,
+twice the usual change; between steps it hardly changed. The user's
+reading: each sun step recalculates the shadows, and with the grass
+swaying they land somewhere quite different, so they snap instead of
+moving smoothly. The cause: the maps' light space turned about the
+world's origin, about a hundred blocks off, so a quarter-degree step slid
+the near map's grid about 0.4 blocks near the player, many of its texels;
+every thin blade shadow landed on other texels at once.
+
+The fix (`renderer.cpp`): the light space turns about `shadowPivot`, a
+point near the player (on a 16-block grid, moved once they are 24 blocks
+from it), and the near and middle maps follow the sun every frame again;
+only the far map keeps the steps and the fade. Near the player the grid
+then slides about as little as the shadows themselves move.
+`OURCRAFT_SHADOW_PIVOT=0` for the world's origin. Checked at 61,78,-1
+(the recording's spot was cut off), the same kind of 150-frame run: the
+change per frame in the near grass, the middle grass and the stones stayed
+flat (medians 1.0, 0.7, 0.4), with no repeating jump. One frame changed
+more, and evenly over the whole picture: the exposure, not a shadow.
+
+**Buildings and trees fixed (the user, 2026-11-23); the far cards not.**
+"With sway on, a very noticeable rapid lighting change on the far cards;
+sway off reduces it, but it is still there." Tried: the tall-grass sprites
+and far cards reading their shadow from the top of their block, as the
+blades do (so swaying cards don't shade each other in the middle map).
+No measurable difference, so taken out again.
+
+A test clock for this: `OURCRAFT_FIXED_STEP=<seconds>` (`glfwMain.cpp`)
+moves the game, the sway (`Lighting::animationTime`) and the far map's
+fade on by exactly that much each frame, so frames saved while the game
+crawls play like the real frame rate. `OURCRAFT_GRASS_SWAY=0|1` holds the
+sway setting for test runs. At the first snapshot spot with a 1/75 s step,
+sway on, 150 frames: in the far meadow 0.5% of pixels change by more than
+20 levels a frame, 0.04% blink out and back, and the meadow's mean
+brightness moves under 0.1 a frame. Not reproduced there. (The bug
+snapshot's Time line is the world's clock, not `OURCRAFT_DAY_TIME`.)
+Next: a recording and a bug snapshot (Command+F2) of the far cards from
+the user, for the spot and settings. The rest of this note was the
+plan before that change:
+moving the house and trees out of the far map:
+the middle map (refit every frame, 2048 texels) ends 44 blocks ahead and
+could reach farther, or the far map could be 2048.
 
 #### M9. Grass that parts where the player walks
 

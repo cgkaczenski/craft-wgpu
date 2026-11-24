@@ -687,6 +687,16 @@ int main()
 
 		float augmentedDeltaTime = deltaTime;
 		if (augmentedDeltaTime > 1.f / 6) { augmentedDeltaTime = 1.f / 6; }
+		// OURCRAFT_FIXED_STEP=<seconds> for test runs: every frame moves the
+		// game on by exactly that much, however long it took, so frames
+		// saved while the game crawls (WGPU_SCREENSHOT_FRAME) show what it
+		// looks like at 1/step frames a second.
+		static const float fixedStep = []()
+		{
+			const char *env = std::getenv("OURCRAFT_FIXED_STEP");
+			return env ? std::max((float)std::atof(env), 0.f) : 0.f;
+		}();
+		if (fixedStep > 0.f) { deltaTime = fixedStep; augmentedDeltaTime = fixedStep; }
 	
 	#pragma endregion
 

@@ -130,6 +130,10 @@ struct ShadingSettings
 	// pictured from the curved blades, 0 the old tall-grass sprite cards.
 	// On by default, as the newest grass work. Only with curved blades.
 	int grassFarCards = 1;
+	// Roadmap M3: the sun through the curved blades and their sheen
+	// (GrassTechniques::bladeLight): 0 off, 1 on. On by default, as the
+	// grass work it came with. Only with curved blades.
+	int grassSunGlow = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.
