@@ -2528,6 +2528,23 @@ onto the shadow fixes as described just above: the "Grass bands" setting
 `OURCRAFT_GRASS_BANDS`, `OURCRAFT_GRASS_BAND_SPLIT` and
 `OURCRAFT_GRASS_REACH` overrides are all in again. Grass shadows stay off.
 
+**Steady blade count (2026-11-24).** The user saw grass growing right in
+front of them as they walked. Not M8: G3's curved blades thinned with
+distance (`curvedCount`, 64 to 48 to 32 to 20 a tuft, 80 to 12 a bare top,
+falling steadily from the camera out), so every cell within about 23
+blocks (reach 32) gained blades as the player walked toward it, each
+growing up from the ground (`partial`). The straight blades and the
+flowers had already been made to keep one count at every distance for
+this reason (M6's "the user saw them grow"); the curved blades never were.
+Now a cell keeps the nearest band's count at every distance
+(`GrassTechniques::steadyBlades`, `grassSwitchSteadyBlades`; the bands
+still drop segments). On by default; the "Grass blade count" setting
+(STEADY | THIN FAR) switches back, the bench has a "Steady blade count"
+flag and a `steady` preset key, and `OURCRAFT_GRASS_STEADY=0|1` holds it
+for test runs. It draws more blades in the middle and far bands (the
+tufts only out to the M8 hand-over, the bare tops to 0.95 of the reach);
+what that costs is not timed yet.
+
 #### M9. Grass that parts where the player walks
 
 S4's trampled grass with curved blades: a small buffer of the player's

@@ -1562,7 +1562,10 @@ namespace
 		if (!w.techniques.curvedBlades) { return {group.bladesPerCell, group.segments}; }
 		const int band = g / 2;
 		const bool tuft = g % 2;
-		const float most = tuft ? grassCurvedTuftBlades[band] : grassCurvedClumpBlades[band] * w.grassClumpsNow;
+		// Steady blades: every band draws the nearest band's count (the
+		// shader's curvedCount keeps them all); the segments still fall.
+		const int countBand = w.techniques.steadyBlades ? 0 : band;
+		const float most = tuft ? grassCurvedTuftBlades[countBand] : grassCurvedClumpBlades[countBand] * w.grassClumpsNow;
 		return {(uint32_t)std::ceil(most * w.grassDensityNow),
 			tuft ? grassCurvedTuftSegments[band] : grassCurvedClumpSegments[band]};
 	}
@@ -6336,7 +6339,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u)
 			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u)
 			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u) | (t.flowers ? 8192u : 0u)
-			| (t.bladeCards ? 16384u : 0u);
+			| (t.bladeCards ? 16384u : 0u) | (t.steadyBlades ? 32768u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.

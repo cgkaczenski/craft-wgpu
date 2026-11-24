@@ -221,6 +221,12 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		&getShadingSettings().grassBands, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
 		"Blades near is faster. All blades: the tall grass is blades out to near the reach's end. Only with curved blades.");
 
+	programData.ui.menuRenderer.Text("Grass blade count: as many blades far off as near, or fewer...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass blade count: ", "THIN FAR|STEADY",
+		&getShadingSettings().grassSteadyBlades, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Steady: no grass grows in as you walk up to it. Thin far is faster, but blades grow in front of you. Only with curved blades.");
+
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
 
@@ -980,6 +986,7 @@ void saveShadingSettings()
 	SET_INT(grassFarCards);
 	SET_INT(grassSunGlow);
 	SET_INT(grassBands);
+	SET_INT(grassSteadyBlades);
 	// Saved as grassStyleV2 (2026-11-22): the newest grass work is the
 	// default, so a value saved before curved blades became it is left
 	// behind and everyone opens on the default once.
@@ -1049,6 +1056,7 @@ void loadShadingSettings()
 		GET_INT(grassFarCards);
 		GET_INT(grassSunGlow);
 		GET_INT(grassBands);
+		GET_INT(grassSteadyBlades);
 		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
@@ -1802,6 +1810,7 @@ void ShadingSettings::normalize()
 	grassFarCards = glm::clamp(grassFarCards, 0, 1);
 	grassSunGlow = glm::clamp(grassSunGlow, 0, 1);
 	grassBands = glm::clamp(grassBands, 0, 1);
+	grassSteadyBlades = glm::clamp(grassSteadyBlades, 0, 1);
 	grassStyle = glm::clamp(grassStyle, 0, 2);
 	vsync = glm::clamp(vsync, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);

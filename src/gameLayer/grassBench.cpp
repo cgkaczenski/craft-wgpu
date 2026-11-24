@@ -61,6 +61,7 @@ namespace
 		int bands = 1;         // roadmap M8: a tuft's curved blades give way to the far cards from bandFrom to bandTo blocks (0: all blades, to 0.62-0.95 of the reach)
 		float bandFrom = 24.f;
 		float bandTo = 29.5f;
+		int steady = 1;        // a cell's curved blades the same at every distance (0: fewer far, seen growing in)
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -98,6 +99,7 @@ namespace
 			{"bladeLight", nullptr, &p.bladeLight}, {"clumpShade", nullptr, &p.clumpShade},
 			{"flowers", nullptr, &p.flowers}, {"bladeCards", nullptr, &p.bladeCards},
 			{"bands", nullptr, &p.bands}, {"bandFrom", &p.bandFrom, nullptr}, {"bandTo", &p.bandTo, nullptr},
+			{"steady", nullptr, &p.steady},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -1059,6 +1061,7 @@ void update(Renderer &renderer)
 			t.bands = p.bands != 0;
 			t.bandFrom = std::max(p.bandFrom, 0.f);
 			t.bandTo = std::max(p.bandTo, 0.f);
+			t.steadyBlades = p.steady != 0;
 		}
 		else
 		{
@@ -1117,6 +1120,15 @@ void update(Renderer &renderer)
 				return v;
 			}();
 			if (splitFromEnvironment.y > 0.f) { t.bandFrom = splitFromEnvironment.x; t.bandTo = splitFromEnvironment.y; }
+			// The Grass blade count setting (1 steady, 0 fewer far);
+			// OURCRAFT_GRASS_STEADY=0|1 holds it for test runs.
+			static const int steadyFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_STEADY");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.steadyBlades = (steadyFromEnvironment >= 0 ? steadyFromEnvironment
+				: getShadingSettings().grassSteadyBlades) != 0;
 			// The Grass style setting: 0 the low-poly mesh clump through the
 			// bush's path (roadmap M0), 1 curved blades in place of the bush
 			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2
@@ -1313,6 +1325,7 @@ void panel(Renderer &renderer)
 	flag("Flowers and seed heads (M6)", b.current.flowers);
 	flag("Far cards from the blades (M7)", b.current.bladeCards);
 	flag("Bands: blades near, cards beyond (M8)", b.current.bands);
+	flag("Steady blade count (none grow in)", b.current.steady);
 	if (b.current.bands)
 	{
 		ImGui::SliderFloat("Tufts' hand-over from", &b.current.bandFrom, 0.f, 48.f, "%.1f blocks");

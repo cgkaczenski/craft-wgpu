@@ -656,6 +656,12 @@ namespace wgpuWorld
 		bool bands = true;
 		float bandFrom = 24.f;
 		float bandTo = 29.5f;
+		// A cell's curved blades: the nearest band's count at every distance
+		// (grass.wgsl's curvedCount, grassSwitchSteadyBlades), so none grows
+		// in as the camera comes closer. Off: fewer with distance, the
+		// bands' grassCurved* counts, faster but seen as grass growing in
+		// front of the player. Only with curvedBlades.
+		bool steadyBlades = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

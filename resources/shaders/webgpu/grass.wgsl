@@ -72,6 +72,7 @@ const grassSwitchBladeLight = 2048u; // roadmap M3: the sun through the curved b
 const grassSwitchClumpShade = 4096u; // roadmap M5: the ground's shade follows the clumps, not a dither (bladeGroundShadeOf)
 const grassSwitchFlowers = 8192u;   // roadmap M6: flowers and seed heads among the blades (flowerVertex, flowerColour)
 const grassSwitchBladeCards = 16384u; // roadmap M7: the far cards pictured from the curved blades (bladeCardFace, bladeColour, sunFacing)
+const grassSwitchSteadyBlades = 32768u; // a cell's curved blades the same at every distance (curvedCount)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // Roadmap M2: the blade kinds' table (bladeShapeTable and the rest),
@@ -96,13 +97,20 @@ const curvedClumpCount = vec4f(80.0, 48.0, 24.0, 12.0);
 const curvedTuftSegments = array<u32, 4>(5u, 4u, 3u, 2u);
 const curvedClumpSegments = array<u32, 4>(4u, 3u, 2u, 2u);
 
-// How many curved blades a cell keeps `away` blocks from the camera: each
-// band's count at its start, falling to the next band's at the next start
-// (wgpuWorld's grassBandStart: 0, 0.38, 0.62, 0.72 of the reach), so a
-// cell loses its blades one at a time as the camera leaves it, never a
-// band's worth at once.
+// How many curved blades a cell keeps `away` blocks from the camera.
+//   Steady (the default since 2026-11-24, grassSwitchSteadyBlades): the
+// nearest band's count at every distance, as the straight blades and the
+// flowers keep theirs. A cell never gains a blade as the camera comes
+// closer: thinned, the blades it gained grew up out of the ground in front
+// of the player, which the user saw as the grass growing.
+//   Thinned (the Grass blade count setting's THIN FAR): each band's count
+// at its start, falling to the next band's at the next start (wgpuWorld's
+// grassBandStart: 0, 0.38, 0.62, 0.72 of the reach), so a cell loses its
+// blades one at a time as the camera leaves it, never a band's worth at
+// once; the last one shrinks away.
 fn curvedCount(away: f32, tuft: bool) -> f32 {
     let c = select(curvedClumpCount, curvedTuftCount, tuft);
+    if (grassSwitch(grassSwitchSteadyBlades)) { return c.x; }
     let s = away / max(u.grass.x, 0.001);
     if (s < 0.38) { return mix(c.x, c.y, s / 0.38); }
     if (s < 0.62) { return mix(c.y, c.z, (s - 0.38) / 0.24); }

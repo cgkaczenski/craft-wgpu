@@ -142,6 +142,11 @@ struct ShadingSettings
 	// reach's end. On by default, as the newest grass work. Only with
 	// curved blades.
 	int grassBands = 1;
+	// The curved blades' count (GrassTechniques::steadyBlades): 1 steady,
+	// a cell's blades the same at every distance, so none grows in as the
+	// player walks up; 0 fewer with distance (faster). On by default, as the
+	// newest grass work (2026-11-24). Only with curved blades.
+	int grassSteadyBlades = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.
