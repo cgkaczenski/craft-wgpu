@@ -889,7 +889,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 			//gameData.entityManager.localPlayer.lookDirection = 
 
 			bool rotate = !gameData.escapePressed;
-			gameData.c.rotateFPS(platform::getRelMousePosition(), 0.22f * 0.02f, rotate);
+			gameData.c.rotateFPS(platform::getRelMousePositionExact(), 0.22f * 0.02f, rotate);
 
 			if (rotate) //controller
 			{

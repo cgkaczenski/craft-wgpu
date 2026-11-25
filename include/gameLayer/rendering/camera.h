@@ -49,9 +49,15 @@ struct Camera
 	float pitch = 0.f;
 
 	void moveFPS(glm::vec3 direction);
-	void rotateFPS(glm::ivec2 mousePos, float speed, bool shouldMove);
+	// The mouse position unrounded: rounded to whole pixels, a drift of
+	// under a pixel up or left (959.9 read as 959) turned the camera a whole
+	// pixel's worth while one down or right (960.4) was lost, so a mouse
+	// resting under the hand could nudge the view in quarter-degree steps
+	// (2026-11-25; found while chasing a leaf flicker it turned out not to
+	// cause).
+	void rotateFPS(glm::dvec2 mousePos, float speed, bool shouldMove);
 	void rotateFPSController(glm::vec2 vector, float speed);
-	glm::ivec2 lastMousePos = {};
+	glm::dvec2 lastMousePos = {};
 
 	glm::mat4x4 lastFrameViewProjMatrix = getProjectionMatrix() * getViewMatrix();
 

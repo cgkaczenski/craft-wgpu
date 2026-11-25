@@ -418,6 +418,14 @@ namespace platform
 		fullScreen = f;
 	}
 
+	glm::dvec2 getRelMousePositionExact()
+	{
+		if (scriptedMouseActive) { return scriptedMouse; }
+		double x = 0, y = 0;
+		glfwGetCursorPos(wind, &x, &y);
+		return { x, y };
+	}
+
 	glm::ivec2 getRelMousePosition()
 	{
 		if (scriptedMouseActive) { return scriptedMouse; }

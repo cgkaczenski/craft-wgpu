@@ -140,14 +140,14 @@ void Camera::moveFPS(glm::vec3 direction)
 	this->position += move;
 }
 
-void Camera::rotateFPS(glm::ivec2 mousePos, float speed, bool shouldMove)
+void Camera::rotateFPS(glm::dvec2 mousePos, float speed, bool shouldMove)
 {
 	if (shouldMove)
 	{
-		glm::ivec2 currentMousePos = mousePos;
+		glm::dvec2 currentMousePos = mousePos;
 
 
-		glm::vec2 delta = lastMousePos - currentMousePos;
+		glm::vec2 delta = glm::vec2(lastMousePos - currentMousePos);
 		delta *= speed;
 
 		rotateCamera(delta);

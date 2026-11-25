@@ -30,6 +30,9 @@ namespace platform
 
 ///gets the mouse pos relative to the window's drawing area
 	glm::ivec2 getRelMousePosition();
+	// The same, unrounded: macOS moves the cursor by fractions of a pixel,
+	// and the camera turns by them (Camera::rotateFPS).
+	glm::dvec2 getRelMousePositionExact();
 
 	void showMouse(bool show);
 	bool isFocused();
