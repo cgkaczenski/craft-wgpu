@@ -3152,6 +3152,33 @@ on water (P3), so all of this was judged by eye, at two and three times.
 water, so nothing to see) and half-detail water in the depth peel (tried
 before, no difference).
 
+**Far trees popping at the detail switch (2026-11-25, snapshots
+`2026-11-25_15-11-12` and `15-11-18`).** Walking back and forth between
+54.34,78.50,-3.89 and 59.60,78.50,0.59 (crossing from chunk 3,-1 to 3,0)
+swapped the red trees about 8 chunks out between full and half detail on
+every crossing. Their caps went from see-through to solid, some floated
+over stumps, and hay bales came and went. Two causes, two changes:
+
+- **No give in the switch.** A chunk went to half detail as soon as it was
+  more than 8 chunks away (LOD strength 5) and came back as soon as it was
+  not. Now a full-detail chunk goes only past 9, and a half-detail one
+  comes back only within 8 (`determineLodLevel`, which now takes the
+  chunk's current detail). Crossing one chunk edge moves every chunk's
+  distance by at most one, so a walk back and forth over it flips nothing.
+- **Trees lost at half detail.** Each 2x2x2 cell took its commonest block, so
+  a trunk a block wide lost to the leaves round it and to the ground, and a
+  bale on the grass lost to the grass. Now a log anywhere in the cell wins,
+  then a hay bale (`chunk.cpp`, the "update lod" block). The half-detail
+  trees keep their trunks up to the caps.
+
+Judged by eye at 1920x1080 with `OURCRAFT_WALK` between the two spots: the
+tree row shows the same detail at both ends, against LOD off. A chunk still
+changes detail once when it passes 9 chunks walking away (or 8 walking
+back); the half-detail grove is still one merged red mass on trunks.
+`OURCRAFT_WALK="x0,y0,z0,x1,y1,z1,frame,frames"` puts the player on the line
+between two points from play frame `frame`, `frames` frames a leg, back and
+forth, hovering: a walk that repeats frame for frame.
+
 #### P2. Far tufts out of the vertex stage
 
 The far cards now fade out and collapse to a point in `faceVertex`, which

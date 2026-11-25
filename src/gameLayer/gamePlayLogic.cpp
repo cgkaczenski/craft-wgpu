@@ -1176,7 +1176,32 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				gameData.entityManager.localPlayer.entity.updatePositions();
 			}
 		}
-		
+
+		// OURCRAFT_WALK="x0,y0,z0,x1,y1,z1,frame,frames" (2026-11-25): from
+		// play frame <frame> the player's feet go from the first point to
+		// the second in <frames> frames, back again in as many, and so on,
+		// hovering (no gravity, no collisions): a walk that repeats exactly,
+		// frame by frame. Play frames count as OURCRAFT_LOOK_FROM's do.
+		{
+			static double walk[8] = {};
+			static const bool walks = []()
+			{
+				const char *env = std::getenv("OURCRAFT_WALK");
+				return env && std::sscanf(env, "%lf,%lf,%lf,%lf,%lf,%lf,%lf,%lf", &walk[0], &walk[1], &walk[2],
+					&walk[3], &walk[4], &walk[5], &walk[6], &walk[7]) == 8;
+			}();
+			static int walkFrames = 0;
+			if (walks && walkFrames++ >= (int)walk[6])
+			{
+				const double legs = (double)(walkFrames - 1 - (int)walk[6]) / std::max(walk[7], 1.0);
+				const double along = std::fmod(legs, 2.0);
+				const double t = along < 1.0 ? along : 2.0 - along;
+				auto &entity = gameData.entityManager.localPlayer.entity;
+				entity.position = glm::mix(glm::dvec3(walk[0], walk[1], walk[2]), glm::dvec3(walk[3], walk[4], walk[5]), t);
+				entity.lastPosition = entity.position;
+				entity.forces = {};
+			}
+		}
 
 		// The grass bench's bookmark: the player put there and the camera
 		// turned that way every frame while it holds.

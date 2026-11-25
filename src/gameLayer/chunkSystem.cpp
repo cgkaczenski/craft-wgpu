@@ -147,19 +147,24 @@ int lodFullDetailChunks()
 	return std::min(firstLod, (int)distMax[lodStrength]);
 }
 
-int determineLodLevel(glm::ivec2 playerChunkPosition, glm::ivec2 chunkPosition)
+// Half detail past firstLod chunks, with a chunk's width of give
+// (2026-11-25): a chunk at full detail goes to half only past firstLod + 1,
+// and one at half detail comes back only within firstLod. Walking back and
+// forth across one chunk edge moves every chunk's distance by at most one,
+// so no chunk flips with it. Before, the ring at firstLod swapped meshes on
+// every crossing, and its far trees and hay bales came and went (snapshots
+// 2026-11-25_15-11-12 and 15-11-18).
+int determineLodLevel(glm::ivec2 playerChunkPosition, glm::ivec2 chunkPosition, int currentLod)
 {
 	const int firstLod = lodFullDetailChunks();
 	if (firstLod < 0) { return 0; }
 
-	glm::vec2 diff = playerChunkPosition - chunkPosition;
-	float distSquared = glm::dot(diff, diff);
+	const glm::ivec2 diff = playerChunkPosition - chunkPosition;
+	const int distSquared = diff.x * diff.x + diff.y * diff.y;
 
-	if (distSquared > firstLod * firstLod)
-	{
-		return 1;
-	}
-	else return 0;
+	if (distSquared > (firstLod + 1) * (firstLod + 1)) { return 1; }
+	if (distSquared <= firstLod * firstLod) { return 0; }
+	return currentLod;
 }
 
 void bakeLogicForOneThread(ThreadPool &threadPool,
@@ -211,7 +216,7 @@ void bakeLogicForOneThread(ThreadPool &threadPool,
 							front, back, frontLeft, frontRight, backLeft, backRight,
 							playerBlockPositionGlobal,
 							transparentCandidates, opaqueGeometry, transparentGeometry, lights
-							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}), *mainRenderer);
+							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}, chunk->currentLod), *mainRenderer);
 						if (b) { currentBakedTransparency++; baked = true; }
 					}
 					else
@@ -223,7 +228,7 @@ void bakeLogicForOneThread(ThreadPool &threadPool,
 							playerBlockPositionGlobal,
 							transparentCandidates, opaqueGeometry, transparentGeometry, lights,
 							*updateGeometry, *updateTransparency
-							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}), *mainRenderer);
+							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}, chunk->currentLod), *mainRenderer);
 
 						//only one chunk for worker threads!
 						if (b)
@@ -249,7 +254,7 @@ void bakeLogicForOneThread(ThreadPool &threadPool,
 						auto b = chunk->bake(left, right, front, back, frontLeft, frontRight, backLeft, backRight,
 							playerBlockPositionGlobal,
 							transparentCandidates, opaqueGeometry, transparentGeometry, lights
-							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}), *mainRenderer);
+							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}, chunk->currentLod), *mainRenderer);
 						if (b) { currentBaked++; baked = true; }
 					}
 					else
@@ -260,7 +265,7 @@ void bakeLogicForOneThread(ThreadPool &threadPool,
 							playerBlockPositionGlobal,
 							transparentCandidates, opaqueGeometry, transparentGeometry, lights,
 							*updateGeometry, *updateTransparency
-							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}), *mainRenderer);
+							, determineLodLevel(playerChunkPos, {chunk->data.x, chunk->data.z}, chunk->currentLod), *mainRenderer);
 
 						//only one chunk for worker threads!
 						if (b)
@@ -626,7 +631,7 @@ void ChunkSystem::update(glm::ivec3 playerBlockPosition, float deltaTime, UndoQu
 	{
 		if (c)
 		{
-			int lod = determineLodLevel(playerChunkPos, {c->data.x, c->data.z});
+			int lod = determineLodLevel(playerChunkPos, {c->data.x, c->data.z}, c->currentLod);
 			totalChunks++;
 			if (c->isDontDrawYet() == true) { c->setDontDrawYet(false); continue; }
 

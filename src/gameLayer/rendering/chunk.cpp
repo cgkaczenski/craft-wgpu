@@ -2557,6 +2557,25 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 							finalResult.setType(results[biggestIndex].getType());
 						}
 
+						// A log anywhere in the eight wins, then a hay bale
+						// (2026-11-25). By count, a trunk a block wide lost its
+						// cells to the leaves round it and the ground under it:
+						// caps floated over stumps, and a bale on the grass was
+						// gone, so far trees and bales changed whenever their
+						// chunk changed detail.
+						{
+							BlockType keep = 0;
+							for (int i = 0; i < 8 && !keep; i++)
+							{
+								if (isAnyWoddenLOG(b[i].getType())) { keep = b[i].getType(); }
+							}
+							for (int i = 0; i < 8 && !keep; i++)
+							{
+								if (b[i].getType() == BlockTypes::hayBalde) { keep = b[i].getType(); }
+							}
+							if (keep) { finalResult.setType(fromAnyShapeToNormalBlockType(keep)); }
+						}
+
 						// Roadmap P1: water at the surface wins in at least two
 						// of the four columns (water with air over it: not ice,
 						// which floats on test2's lakes), or a stream a block
