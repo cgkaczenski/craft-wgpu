@@ -521,6 +521,21 @@ fn grassSways(away: f32) -> bool {
     return grassSwitch(grassSwitchSway) && grassSwayShare(away) > 0.0;
 }
 
+// The same for the leaves (2026-11-25): all of the sway out to 19 blocks,
+// none past 29 (the grass's distances at its default reach of 48, fixed,
+// as the leaves don't go with the grass's reach). Swaying far off, they
+// moved under a pixel a frame and the TAA, told they moved, dropped its
+// history: their see-through holes came and went with the jitter, and
+// their swaying shadows flickered over them (the user's snapshot
+// 2026-11-25_17-25-37, the trees at the crosshair, 30-60 blocks off).
+fn leafSwayShare(away: f32) -> f32 {
+    return 1.0 - smoothstep(19.0, 29.0, away);
+}
+
+fn leavesSway(away: f32) -> bool {
+    return grassSwitch(grassSwitchSway) && leafSwayShare(away) > 0.0;
+}
+
 // The flat distance from the camera of a block at `facePosition` (its
 // whole-number position, as floats): integers first, so it is exact far
 // from the origin.
@@ -570,6 +585,10 @@ fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u
     }
     if (orientation >= 10 && orientation < 16) {
         // Leaves: the cube faces' rows, every corner wandering on sines.
+        // Still with the grass (the Grass sway setting off) and far off
+        // (leafSwayShare), 2026-11-25.
+        let leafKeep = leafSwayShare(awayOfBlock(facePosition));
+        if (grassStill || leafKeep <= 0.0) { return cornerShape(orientation - 10, corner); }
         var shape = cornerShape(orientation - 10, corner);
         var offset = vec3f(0.0);
         offset.y = 0.01 * sin((t / 0.2) + shape.x + facePosition.x);
@@ -580,7 +599,7 @@ fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u
         offset.y += 0.02 * cos((t / 2.0) + shape.z + facePosition.z);
         offset.x = xz.x;
         offset.z = xz.y;
-        return shape + offset;
+        return shape + offset * leafKeep;
     }
     if (orientation >= 6 && orientation < 10) {
         if (grassStill) { return cornerShape(orientation, corner); }
@@ -742,7 +761,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         | select(0u, plantSpriteFlag, tuft || (orientation >= 6 && orientation < 10))
         | select(0u, halfDetailFlag, orientation >= halfDetailFirst && orientation < halfDetailFirst + 6)
         | select(0u, grassDecalFlag, orientation >= grassDecalFirst && orientation < grassDecalFirst + 4)
-        | select(0u, movesFlag, water || (orientation >= 10 && orientation < 16)
+        | select(0u, movesFlag, water || (orientation >= 10 && orientation < 16 && leavesSway(awayOfBlock(facePosition)))
             || ((tuft || (orientation >= 6 && orientation < 10)) && grassSways(awayOfBlock(facePosition))))
         | select(0u, ((u32(face.position.y) >> 26u) & 3u) << halfDetailExcessShift, water && orientation == halfDetailTop);
     out.blockPos = blockPosition;

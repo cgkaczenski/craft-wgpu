@@ -195,10 +195,10 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 			"Leave off: on, the swaying grass makes the far grass flicker. Off is also faster. Only with shadows on.");
 	}
 
-	programData.ui.menuRenderer.Text("Grass sway: the wind moving the grass, or the grass standing still...", Colors_White);
+	programData.ui.menuRenderer.Text("Grass sway: the wind moving the grass and leaves, or both standing still...", Colors_White);
 	programData.ui.menuRenderer.toggleOptions("Grass sway: ", "OFF|ON",
 		&getShadingSettings().grassSway, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
-		"Off stands the grass still.");
+		"Off stands the grass and leaves still.");
 
 	programData.ui.menuRenderer.Text("Grass flowers: daisies, buttercups, bellflowers and seed heads in the grass...",
 		Colors_White);
