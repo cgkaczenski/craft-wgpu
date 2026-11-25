@@ -686,6 +686,11 @@ namespace wgpuWorld
 		// motion and clipped to the colours around it. Skipped with the
 		// PSX look (psxAverage does its job there).
 		bool taa = true;
+		// Also here for the bench: depth of field (dof.wgsl), focused on
+		// the crosshair's depth (at most 32 blocks), the far field only,
+		// gathered at half size and blended over the HDR color after the
+		// TAA; the hand and held item (nearer than 1.5 blocks) never blurred.
+		bool dof = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

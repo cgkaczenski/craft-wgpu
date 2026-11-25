@@ -7,7 +7,7 @@ its lessons:
 
 - [WebGPU-distribution](https://github.com/eliemichel/WebGPU-distribution) (CMake, fetches wgpu-native)
 - [glfw3webgpu](https://github.com/eliemichel/glfw3webgpu) for surface creation
-- [WebGPU-Cpp](https://github.com/eliemichel/WebGPU-Cpp) for the C++ wrapper
+  - [WebGPU-Cpp](https://github.com/eliemichel/WebGPU-Cpp) for the C++ wrapper
 - `wgpu2d` from space-game-wgpu for the 2D menu and HUD layer
 - [LearnWebGPU](https://eliemichel.github.io/LearnWebGPU/index.html) for the 3D concepts space-game never needed
 
@@ -17,13 +17,13 @@ Line numbers refer to the tree at commit `503d5b3`. Drafted 2026-11-03.
 
 macOS stops at OpenGL 4.1. The world renderer needs:
 
-| Feature | Requires | Where |
-|---|---|---|
-| Bindless textures (`glGetTextureHandleARB`, `sampler2D(handle)` in GLSL) | `GL_ARB_bindless_texture`, never on Apple | 22 call sites, 7 files; `defaultShader.frag` line 2 |
-| Shader storage buffers | GL 4.3 | 53 uses; chunk vertex data, lights, texture handles |
-| `glMultiDrawElementsIndirect` | GL 4.3 | Opaque chunk draw, `renderer.cpp:3303` |
-| DSA and immutable storage (`glCreateBuffers`, `glNamedBuffer*`, `glBufferStorage`) | GL 4.4–4.5 | About 20 uses |
-| `#version 430` shaders | GL 4.3 | 27 of 43 shader files |
+| Feature                                                                            | Requires                                  | Where                                               |
+| ---------------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------------- |
+| Bindless textures (`glGetTextureHandleARB`, `sampler2D(handle)` in GLSL)           | `GL_ARB_bindless_texture`, never on Apple | 22 call sites, 7 files; `defaultShader.frag` line 2 |
+| Shader storage buffers                                                             | GL 4.3                                    | 53 uses; chunk vertex data, lights, texture handles |
+| `glMultiDrawElementsIndirect`                                                      | GL 4.3                                    | Opaque chunk draw, `renderer.cpp:3303`              |
+| DSA and immutable storage (`glCreateBuffers`, `glNamedBuffer*`, `glBufferStorage`) | GL 4.4–4.5                                | About 20 uses                                       |
+| `#version 430` shaders                                                             | GL 4.3                                    | 27 of 43 shader files                               |
 
 `installAppleGLFallbacks()` (`glfwMain.cpp:405`) stubs these out so the
 program runs without crashing. The menus draw; the world compiles to nothing.
@@ -52,22 +52,22 @@ Carried over from space-game-wgpu; they worked.
 
 GL calls per file (`gl[A-Z]…(` matches):
 
-| File | Lines | GL calls | What it does |
-|---|---|---|---|
-| `src/gameLayer/rendering/renderer.cpp` | 6659 | 676 | Everything 3D: chunk passes, entities, shadows, post-processing, FBOs |
-| `src/gameLayer/rendering/skyBoxRenderer.cpp` | 914 | 130 | Atmosphere, HDR→cubemap, IBL convolution and prefilter, sun |
-| `src/gameLayer/blocksLoader.cpp` | 2482 | 103 | Loads every block texture and makes it bindless |
-| `src/gameLayer/rendering/shader.cpp` | 350 | 51 | GLSL compile, uniform and SSBO lookups |
-| `src/gameLayer/rendering/model.cpp` | 1115 | 39 | assimp models, bindless model textures |
-| `src/gameLayer/rendering/chunk.cpp` | 2677 | 34 | Per-chunk transparent buffers |
-| `src/gameLayer/rendering/bigGpuBuffer.cpp` | 185 | 29 | One arena buffer holding every opaque chunk face |
-| `src/gameLayer/rendering/sunShadow.cpp` | 73 | 19 | Cascaded shadow map textures, bindless |
-| `src/gameLayer/gameLayer.cpp` | 760 | 15 | Texture params at load (93–134), `glClear` and state at frame start (488–492) |
-| `src/platform/glfwMain.cpp` | 739 | 12 | Context hints (471–479), glad, Apple fallbacks, ImGui GL3 backend |
-| `src/gameLayer/gamePlayLogic.cpp` | 3318 | 8 | Player skin upload and bindless handle (171–181), `glViewport` (347) |
-| `src/gameLayer/multyPlayer/createConnection.cpp` | 1346 | 7 | Other players' skins, bindless (755–764) |
-| `src/gameLayer/profiler.cpp` | 407 | 7 | GPU timer queries, debug groups |
-| `src/platform/errorReporting.cpp` | 64 | 6 | GL debug callback |
+| File                                             | Lines | GL calls | What it does                                                                  |
+| ------------------------------------------------ | ----- | -------- | ----------------------------------------------------------------------------- |
+| `src/gameLayer/rendering/renderer.cpp`           | 6659  | 676      | Everything 3D: chunk passes, entities, shadows, post-processing, FBOs         |
+| `src/gameLayer/rendering/skyBoxRenderer.cpp`     | 914   | 130      | Atmosphere, HDR→cubemap, IBL convolution and prefilter, sun                   |
+| `src/gameLayer/blocksLoader.cpp`                 | 2482  | 103      | Loads every block texture and makes it bindless                               |
+| `src/gameLayer/rendering/shader.cpp`             | 350   | 51       | GLSL compile, uniform and SSBO lookups                                        |
+| `src/gameLayer/rendering/model.cpp`              | 1115  | 39       | assimp models, bindless model textures                                        |
+| `src/gameLayer/rendering/chunk.cpp`              | 2677  | 34       | Per-chunk transparent buffers                                                 |
+| `src/gameLayer/rendering/bigGpuBuffer.cpp`       | 185   | 29       | One arena buffer holding every opaque chunk face                              |
+| `src/gameLayer/rendering/sunShadow.cpp`          | 73    | 19       | Cascaded shadow map textures, bindless                                        |
+| `src/gameLayer/gameLayer.cpp`                    | 760   | 15       | Texture params at load (93–134), `glClear` and state at frame start (488–492) |
+| `src/platform/glfwMain.cpp`                      | 739   | 12       | Context hints (471–479), glad, Apple fallbacks, ImGui GL3 backend             |
+| `src/gameLayer/gamePlayLogic.cpp`                | 3318  | 8        | Player skin upload and bindless handle (171–181), `glViewport` (347)          |
+| `src/gameLayer/multyPlayer/createConnection.cpp` | 1346  | 7        | Other players' skins, bindless (755–764)                                      |
+| `src/gameLayer/profiler.cpp`                     | 407   | 7        | GPU timer queries, debug groups                                               |
+| `src/platform/errorReporting.cpp`                | 64    | 6        | GL debug callback                                                             |
 
 Out of scope: `PBRTool/` and `noiseTool/` are separate GL apps. Turn them off
 in CMake on the WebGPU path.
@@ -101,19 +101,27 @@ game code stay as it is.
 1. Frustum culling and chunk sort (CPU, 2846).
 2. Sky box into `fboMain` (2912).
 3. **Depth prepass** with `zpassShader`, then the **solid pass** with
+
    `glDepthFunc(GL_EQUAL)` (3371–3394). Opaque chunks are one
    `glMultiDrawElementsIndirect` (3303).
+
 4. Sun drawn alone, then mask and radial blur for **god rays** (3475–3532).
 5. Entities (3561).
 6. **Water and transparency** with depth peeling: water-only depth into
+
    `fboCoppy`, first transparent layer, copy color and depth, last transparent
    layer (3586–3659). Transparent chunks are one `glDrawElementsInstanced` each.
+
 7. **SSR** (3698).
 8. **Automatic exposure**: mipmap the HDR color down to 1×1, then
+
    `glReadPixels` into a PBO and read it a frame later (3755–3790).
+
 9. **Bloom**: filter, downsample chain, Gaussian blur ping-pong, add mips (3843–3999).
 10. **Post**: HBAO and apply, apply bloom, underwater warp, tone map, FXAA to
+
     the default framebuffer (4019–4248).
+
 11. **Lens flare**, gated by sun occlusion queries (`sunFlareQueries[3]`, 3462) (4257).
 
 `renderShadow` (5466) renders three cascades plus a sun shadow separately.
@@ -122,13 +130,13 @@ game code stay as it is.
 
 `fboMain` (`renderer.cpp:1737`) has five color attachments plus depth:
 
-| Slot | GL format | Contents | WebGPU format |
-|---|---|---|---|
-| 0 | `R11F_G11F_B10F` | HDR color | `rg11b10ufloat`, renderable only with feature `RG11B10UfloatRenderable`; else `rgba16float` |
-| 1 | `RGB16F` | View-space positions | `rgba16float` (no 3-channel targets in WebGPU) |
-| 2 | `RGB16UI` | Normals | `rgba16uint` |
-| 3 | `R11F_G11F_B10F` | Bloom input | as slot 0 |
-| 4 | `GL_RED` | Material (roughness) | the alpha of slot 1 |
+| Slot | GL format        | Contents             | WebGPU format                                                                               |
+| ---- | ---------------- | -------------------- | ------------------------------------------------------------------------------------------- |
+| 0    | `R11F_G11F_B10F` | HDR color            | `rg11b10ufloat`, renderable only with feature `RG11B10UfloatRenderable`; else `rgba16float` |
+| 1    | `RGB16F`         | View-space positions | `rgba16float` (no 3-channel targets in WebGPU)                                              |
+| 2    | `RGB16UI`        | Normals              | `rgba16uint`                                                                                |
+| 3    | `R11F_G11F_B10F` | Bloom input          | as slot 0                                                                                   |
+| 4    | `GL_RED`         | Material (roughness) | the alpha of slot 1                                                                         |
 
 Milestone 11 checked this against `maxColorAttachmentBytesPerSample` (32 by
 default; wgpu-native v24 does not report the adapter's own): as a render
@@ -162,19 +170,19 @@ fallback texture use bindless the same way.
 
 Things WebGPU does not have, each with what replaces it:
 
-| OpenGL | WebGPU |
-|---|---|
-| Bindless handles | `texture_2d_array` per size bucket plus an index table, or `binding_array<texture_2d<f32>>` (wgpu-native feature `TextureBindingArray`) |
-| `GL_TRIANGLE_FAN`, `GL_UNSIGNED_BYTE` indices | Triangle strip (4 vertices, reordered) with no index buffer; corner from `vertex_index` |
-| `glMultiDrawElementsIndirect` | wgpu-native `MultiDrawIndirect` feature, or a loop of `drawIndirect`; `firstInstance` in indirect args needs `IndirectFirstInstance` |
-| `glGenerateMipmap` | CPU mips at load, or a render-pass mip chain |
-| `glReadPixels` into a PBO | `copyTextureToBuffer`, then `mapAsync` a frame or two later |
-| `glBlitFramebuffer`, FBO copy helpers | `copyTextureToTexture` (same format; depth copies whole subresources only) or a fullscreen pass |
-| `glDepthFunc` and blend toggles mid-pass | Baked into each render pipeline; one pipeline per state combination |
-| Loose `uniform` variables (dozens per shader) | Uniform buffer structs with WGSL alignment rules (`vec3` pads to 16) |
-| GL timer queries, occlusion queries | Query sets (timestamp needs feature `TimestampQuery`) |
-| GLSL 430 | WGSL, written by hand; wgpu-native also accepts GLSL through `WGPUShaderModuleGLSLDescriptor`, but not with bindless |
-| Clip-space depth −1..1, bottom-left texture origin | Depth 0..1, top-left origin |
+| OpenGL                                             | WebGPU                                                                                                                                  |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Bindless handles                                   | `texture_2d_array` per size bucket plus an index table, or `binding_array<texture_2d<f32>>` (wgpu-native feature `TextureBindingArray`) |
+| `GL_TRIANGLE_FAN`, `GL_UNSIGNED_BYTE` indices      | Triangle strip (4 vertices, reordered) with no index buffer; corner from `vertex_index`                                                 |
+| `glMultiDrawElementsIndirect`                      | wgpu-native `MultiDrawIndirect` feature, or a loop of `drawIndirect`; `firstInstance` in indirect args needs `IndirectFirstInstance`    |
+| `glGenerateMipmap`                                 | CPU mips at load, or a render-pass mip chain                                                                                            |
+| `glReadPixels` into a PBO                          | `copyTextureToBuffer`, then `mapAsync` a frame or two later                                                                             |
+| `glBlitFramebuffer`, FBO copy helpers              | `copyTextureToTexture` (same format; depth copies whole subresources only) or a fullscreen pass                                         |
+| `glDepthFunc` and blend toggles mid-pass           | Baked into each render pipeline; one pipeline per state combination                                                                     |
+| Loose `uniform` variables (dozens per shader)      | Uniform buffer structs with WGSL alignment rules (`vec3` pads to 16)                                                                    |
+| GL timer queries, occlusion queries                | Query sets (timestamp needs feature `TimestampQuery`)                                                                                   |
+| GLSL 430                                           | WGSL, written by hand; wgpu-native also accepts GLSL through `WGPUShaderModuleGLSLDescriptor`, but not with bindless                    |
+| Clip-space depth −1..1, bottom-left texture origin | Depth 0..1, top-left origin                                                                                                             |
 
 The last row needs the most care. Projection matrices need
 `GLM_FORCE_DEPTH_ZERO_TO_ONE` (or the `_ZO` glm functions), and every
@@ -219,53 +227,53 @@ ourCraft. Phases B–D are where the new 3D concepts are.
 
 ### Phase A: a WebGPU app that reaches the world
 
-| # | Milestone | Ends with | Type |
-|---|---|---|---|
-| 1a | Deps and adapter | `RENDERER_WEBGPU` CMake option (default OFF) with WebGPU-distribution, glfw3webgpu and WebGPU-Cpp, wired as in space-game. GL-only tools (`PBRTool`, `noiseTool`) off on that path. Adapter and supported features printed, including the ones in the table above. | Mixed |
-| 1b | Clear color | Device, surface, resize, sRGB `CAMetalLayer` pin, all lifted from space-game. Window shows a solid color. | Game-specific |
-| 2 | Null GL scaffold | On the WebGPU path, glad's function pointers are filled with generated do-nothing stubs (`tools/genNullGL.py` → `src/platform/nullGLStubs.inl`, overrides in `nullGL.cpp`), so all existing GL code runs as a no-op. ImGui runs input-only. `OURCRAFT_WORLD=<world>` boots straight into a world. Game boots, hosts its server, generates and meshes chunks, and runs its loop with a cleared screen. GL path unchanged. | Game-specific |
-| 3a | Menus on wgpu2d | `wgpu2d` vendored in `thirdparty/wgpu2d` (space-game `71d8666`) and owning the device and frame. A shim `gl2d/gl2d.h` makes `gl2d` an alias for `wgpu2d` for the game and glui; gl2d compatibility in `wgpu2d.h` (gl2d text and fonts, 9-patch, `Camera::follow`, `createFromFileData`, `bind`, zero-filled `readTextureData`). `WGPU_SCREENSHOT_FRAME=N` saves a frame. Title menu and in-world HUD draw. | Game-specific |
-| 3b | 2D parity | Real `readTextureData` (GPU readback, `CopySrc` on sprite textures) so block colours and skins sent over the network are right. Both builds save screenshots (`WGPU_SCREENSHOT_FRAME`; the GL one is taken before ImGui) and `OURCRAFT_INPUT` scripts clicks and keys to reach menus. Compared against GL: title, settings and rendering settings match pixel for pixel except the background photo's mip edges (odd-sized image; Apple's `glGenerateMipmap` filters differently); the in-world HUD matches. Fixed on the way: `createFromBuffer`/`readTextureData` take and return rows bottom-first as gl2d did (item icons were upside down), and quads mirrored by a negative size are culled as under the game's `GL_CULL_FACE` (slider knobs covered the bar's border). The inventory has no GL reference on the Mac (see open question 1); on WebGPU its block icons draw white until milestone 10. | Game-specific |
-| 4 | ImGui on WebGPU | A renderer backend ported from space-game-wgpu (`src/platform/wgpuImgui.cpp`, `resources/shaders/webgpu/imgui.wgsl`) instead of upgrading ImGui: its bundled `imgui_impl_wgpu` targets an older `webgpu.h`, and 1.85 already has every API the backend uses, so the OpenGL path and the game's ImGui code stay as they are. Index buffer with `VtxOffset` as base vertex, scissors in framebuffer pixels, packed `Unorm8x4` color, font atlas as a wgpu2d texture. Debug windows draw and match the GL build pixel for pixel. Multi-viewport stays off on WebGPU (each OS window would need its own surface), and `ImGui::Image` of the renderer's GL framebuffers shows nothing until those are ported. | Game-specific |
+| #   | Milestone        | Ends with                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Type          |
+| --- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| 1a  | Deps and adapter | `RENDERER_WEBGPU` CMake option (default OFF) with WebGPU-distribution, glfw3webgpu and WebGPU-Cpp, wired as in space-game. GL-only tools (`PBRTool`, `noiseTool`) off on that path. Adapter and supported features printed, including the ones in the table above.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Mixed         |
+| 1b  | Clear color      | Device, surface, resize, sRGB `CAMetalLayer` pin, all lifted from space-game. Window shows a solid color.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Game-specific |
+| 2   | Null GL scaffold | On the WebGPU path, glad's function pointers are filled with generated do-nothing stubs (`tools/genNullGL.py` → `src/platform/nullGLStubs.inl`, overrides in `nullGL.cpp`), so all existing GL code runs as a no-op. ImGui runs input-only. `OURCRAFT_WORLD=<world>` boots straight into a world. Game boots, hosts its server, generates and meshes chunks, and runs its loop with a cleared screen. GL path unchanged.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Game-specific |
+| 3a  | Menus on wgpu2d  | `wgpu2d` vendored in `thirdparty/wgpu2d` (space-game `71d8666`) and owning the device and frame. A shim `gl2d/gl2d.h` makes `gl2d` an alias for `wgpu2d` for the game and glui; gl2d compatibility in `wgpu2d.h` (gl2d text and fonts, 9-patch, `Camera::follow`, `createFromFileData`, `bind`, zero-filled `readTextureData`). `WGPU_SCREENSHOT_FRAME=N` saves a frame. Title menu and in-world HUD draw.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Game-specific |
+| 3b  | 2D parity        | Real `readTextureData` (GPU readback, `CopySrc` on sprite textures) so block colours and skins sent over the network are right. Both builds save screenshots (`WGPU_SCREENSHOT_FRAME`; the GL one is taken before ImGui) and `OURCRAFT_INPUT` scripts clicks and keys to reach menus. Compared against GL: title, settings and rendering settings match pixel for pixel except the background photo's mip edges (odd-sized image; Apple's `glGenerateMipmap` filters differently); the in-world HUD matches. Fixed on the way: `createFromBuffer`/`readTextureData` take and return rows bottom-first as gl2d did (item icons were upside down), and quads mirrored by a negative size are culled as under the game's `GL_CULL_FACE` (slider knobs covered the bar's border). The inventory has no GL reference on the Mac (see open question 1); on WebGPU its block icons draw white until milestone 10. | Game-specific |
+| 4   | ImGui on WebGPU  | A renderer backend ported from space-game-wgpu (`src/platform/wgpuImgui.cpp`, `resources/shaders/webgpu/imgui.wgsl`) instead of upgrading ImGui: its bundled `imgui_impl_wgpu` targets an older `webgpu.h`, and 1.85 already has every API the backend uses, so the OpenGL path and the game's ImGui code stay as they are. Index buffer with `VtxOffset` as base vertex, scissors in framebuffer pixels, packed `Unorm8x4` color, font atlas as a wgpu2d texture. Debug windows draw and match the GL build pixel for pixel. Multi-viewport stays off on WebGPU (each OS window would need its own surface), and `ImGui::Image` of the renderer's GL framebuffers shows nothing until those are ported.                                                                                                                                                                                                   | Game-specific |
 
 ### Phase B: an unlit world you can play
 
-| # | Milestone | Ends with | Type |
-|---|---|---|---|
-| 5 | First 3D: depth and a camera | `wgpuWorld` (`src/gameLayer/rendering/wgpuWorld.cpp`, `resources/shaders/webgpu/testCubes.wgsl`), called from `Renderer::renderFromBakedData`: a `Depth32Float` texture sized to the surface, `perspectiveRH_ZO` times the camera's view in a uniform buffer, `CullMode::Back`, and two interpenetrating test cubes near the player built from `vertex_index`. wgpu2d gained `wgpuBeginSurfacePassWithDepth`, a world pass before the 2D one. Checked: face colors show only outside faces; the nearer cube stays in front though drawn first; cube bounds in screenshots match a CPU projection to a pixel, before and after a scripted camera turn (`OURCRAFT_INPUT` gained `move@x,y` and `key@F9`). Conventions are written down above. | Learning |
-| 6 | Chunk faces | Opaque faces in one growable `wgpu::Buffer` arena (first-fit allocator in faces, doubling with a GPU copy), read with instance step mode; the corner table from `recreateBlockGeometryData` in a read-only storage buffer; a 4-vertex triangle strip per face (corners 0,1,3,2, the fan's winding); one `draw(4, faces, 0, firstFace)` per frustum-visible chunk, near to far. `Chunk::sendDataToOpenGL` and `clearGpuData` feed and free the arena (GL's own `BigGpuBuffer` is switched off, so this is the first arena that runs). Faces shaded by the `vertexColor` table times a flat color hashed from the texture index (`resources/shaders/webgpu/chunkFaces.wgsl`). World shape visible: about 160-260 draws and 250k-440k faces a frame at the start of `test`; culled and unculled renders differ by 11 pixels; shutdown frees every range back to one. No animation, no alpha test (tall grass draws as solid quads), no transparent faces yet. `OURCRAFT_INPUT` gained `quit`. | Learning |
-| 7 | Block textures without bindless | One 128×128 `texture_2d_array`, not a binding array: a binding array is capped at `maxSampledTexturesPerShaderStage` (128 here), while the array holds up to `maxTextureArrayLayers` (2048 on the adapter; the device now asks for it, since the default is 256). About 1,600 PNGs on disk, mostly 128×128, some 64×64 and 16×16, and tall 128×256 to 128×1280 strips; the GL shader samples the strips whole, so there is no animation to handle. The loader keeps making wgpu2d textures; nullGL's `getTextureHandle` now carries each texture's id in the handle's low 32 bits, so `BlocksLoader::gpuIds` (4 slots per block) still says which texture each slot shows. `wgpuWorld::setBlockTextures` gives every distinct texture a layer (448 layers for 588 slots in `test`; unloadable slots fall back to slot 0's default) and builds the array on the GPU (`resources/shaders/webgpu/blockTextures.wgsl`): `fill` copies each texture into its layer with a row flip (nearest enlargement, box-averaged reduction), and `downsample` makes mips 1-4 for all layers at once, in about 27 ms. A slot → layer storage buffer replaces `u_textureSamplerers`; the UV table joins the corner table. Sampler nearest, nearest mip, repeat, max LOD 4, as GL; GL's 4× anisotropy is dropped (WebGPU allows it only with linear filters). Alpha-tested cut-outs for grass, flowers and leaves. About 39 MB of GPU memory duplicates the wgpu2d copies, which the UI still uses. GL can't draw the world on this Mac to compare against, so the check is the frame itself: grass sides upright, cut-outs clean, no validation errors. Textured, unlit world. | Learning |
-| 8 | Indirect draws | As GL's `glMultiDrawElementsIndirect`: the frustum-culled list becomes one 16-byte argument record per chunk (4 vertices, its faces, `firstInstance` = its arena range), written to an `Indirect` buffer each frame (one buffer, doubled when outgrown; queue order makes reuse safe), then one `multiDrawIndirect`. wgpu2d now asks the device for `IndirectFirstInstance` and wgpu-native's `MultiDrawIndirect` when the adapter has them; without `IndirectFirstInstance` the world falls back to direct draws. `OURCRAFT_WORLD_DRAWS=direct|indirect|multi` picks the path, and shutdown prints the average CPU time spent recording the chunk draws. All three give pixel-identical frames. On this Mac the difference is in the noise: ~150 chunks record in 25-30 µs with vsync, and in two uncapped runs each multi took 124-149 µs, direct 145-156 and a loop of `drawIndirect` 161-168, against a 13.3 ms frame. Metal has no native multi-draw, so wgpu loops `drawIndirect` underneath; the GPU work is the same. Frame time stayed 13.3 ms (the display's 75 Hz) even with `PresentMode::Immediate`: macOS composites windowed apps at the display rate, so `nextDrawable` waits regardless. (`slow-frames.log` is space-game's log, not a baseline here.) The indirect buffer is the place a later GPU-culling pass would write its arguments. | Learning |
-| 9 | Transparency and water | Transparent faces (water, ice, glass, decals) get a second arena range per chunk (`Chunk::sendDataToOpenGL` → `wgpuWorld::setChunkTransparentFaces`), drawn after the opaque pass far to near (chunks in list order, faces as the baker sorted them). GL's water depth peel, step for step: copy depth → peel depth; a depth-only pass draws LOD-0 water into it (the nearest water surface); the peel pass draws LOD-0 transparent faces beyond that surface onto the frame; color and depth are copied (`copyTextureToTexture`, between passes); the final pass draws every transparent face blended, water reading the copies. Four pipelines replace GL's state toggles: water depth (Less, no color), peel (alpha blend, Less, back culling), final (alpha blend, LessEqual, no culling) and final without peel (`waterType` 0); a WGSL `override` picks the fragment mode. The copies are read with `textureLoad` at the fragment's pixel. Unlit adaptation: water is `u_waterColor` converted to sRGB, mixed with what is under it by a view-angle Fresnel term and darkened with depth; glass alpha rises at grazing angles as in GL. Water's surface sits 0.08 below the block top; the waves and the dudv refraction wait for animation. Leaves were already alpha-tested (milestone 7). wgpu2d gained `wgpuFrameEncoder`/`wgpuFrameTexture` and a load-depth option. Checked in a copy of `test2` (a creative world, reached by flying): pond bed visible through the water, clean edges, no validation errors. Not yet checked in a scene: glass, and the no-peel path. `OURCRAFT_INPUT` gained `hold@W,N`, `key@Space`/`key@LShift` and negative `move@` coordinates; `WGPU_SCREENSHOT_FRAME` takes a list. | Mixed |
-| 10a | Block cubes, decals, debug lines | Done: the world-data half of row 10. Dropped block items are instanced 0.4-scale cubes in the opaque pass (`entities.wgsl`): a 64-byte record each (position, brightness, six face slots into the milestone 7 layer table), the 36 vertices from GL's `vertexDataOriginal`, back faces culled as GL does. GL's `pow(x, 2.2)` ambient on a linear color is just `x` on this world's sRGB output. The block-breaking crack reuses `chunkFaces.wgsl`'s vertex stage with a `zBias` override (half GL's bias, for 0..1 depth) and `fs_decal` (one of crack.png's 10 frames, v flipped: wgpu2d stores images top row first, gl2d bottom first), in a pass of its own after the world, as GL draws it. GyzmosRenderer's cubes (the block-selection outline) and lines become camera-relative line segments: WebGPU has no polygon mode, so each cube triangle's three edges are emitted, which is what GL's `glPolygonMode(GL_LINE)` shows (face diagonals included); lines are 1 px. Checked in copies of `test`: outline, crack frames growing while a block breaks, dropped cubes textured per face. `OURCRAFT_INPUT` gained `hold@Mouse,N` and digit keys. | Game-specific |
-| 10b | Models and items | Done: players and creatures, the right hand, item entities and the held item. `model.cpp` and `BlocksLoader` now also hand their CPU vertex data to `wgpuWorld::setMesh`, keyed by the GL VAO name (`removeMesh` on cleanup), so the renderer's existing draw lists find their WebGPU meshes. Skinned models read the frame's bones from a storage buffer (`vs_model`, a base bone per instance); each entity's four textures (GL's bindless handles, wgpu2d ids here) form a group-2 bind group, cached per combination; one indexed draw per entity, `firstInstance` picking its record. Items (`vs_item`) carry their model matrix and brightness in a record each. Entity and item UVs are v-flipped like the crack decal. Brightness is GL's linear `v_color` taken to sRGB (`pow(c, 1/2.2)`). The world's `render()` now stops after the opaque pass so entities draw before the transparency passes (`renderTransparent()`), GL's order. Models are drawn without culling, because the hand is mirrored by a negative scale. Checked in copies of `test` and `test2`: the hand in the mage skin, the held sword and apple, a dropped apple the right way up, and a training dummy moved in front of the camera (a debug-only placement, since none stood in view): burlap head, straw arms and post, which only map like that with the right v orientation (the texture's lower half is empty). Not checked: other creatures (none in these worlds), items held in third person, multiplayer skins (`model.cpp` decodes them with stbi's global flip state). The inventory's block icons (`renderAllBlocksUiTextures`) were white: GL draws each block once into a 64x64 texture, and on WebGPU those calls were stubs that left GL names wgpu2d did not know. Each icon is now a `wgpu2d::FrameBuffer` that `wgpuWorld::renderBlockIcons` draws into (`blockIcons.wgsl`), on a command buffer of its own at load time: GL's cameras (ortho, depth remapped to 0..1), the whole entity geometry (cube, stairs, slab, wall, furniture ranges), the per-face texture slots and GL's normal lighting, alpha kept. `wgpuMarkTargetDrawn` (wgpu2d) tells wgpu2d a target drawn by an outside pass needs no first clear, which otherwise also made it read back empty. Checked: blocks, stairs, slabs and walls in the creative tab, and furniture icons read back to a PNG. | Game-specific |
-| 10-parity | Playable on Mac | Walk, mine, place, open the inventory, join a local server. Screenshots against the reference (open question 1). Phase B is not done until this passes. | Game-specific |
+| #         | Milestone                        | Ends with                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Type          |
+| --------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 5         | First 3D: depth and a camera     | `wgpuWorld` (`src/gameLayer/rendering/wgpuWorld.cpp`, `resources/shaders/webgpu/testCubes.wgsl`), called from `Renderer::renderFromBakedData`: a `Depth32Float` texture sized to the surface, `perspectiveRH_ZO` times the camera's view in a uniform buffer, `CullMode::Back`, and two interpenetrating test cubes near the player built from `vertex_index`. wgpu2d gained `wgpuBeginSurfacePassWithDepth`, a world pass before the 2D one. Checked: face colors show only outside faces; the nearer cube stays in front though drawn first; cube bounds in screenshots match a CPU projection to a pixel, before and after a scripted camera turn (`OURCRAFT_INPUT` gained `move@x,y` and `key@F9`). Conventions are written down above.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Learning      |
+| 6         | Chunk faces                      | Opaque faces in one growable `wgpu::Buffer` arena (first-fit allocator in faces, doubling with a GPU copy), read with instance step mode; the corner table from `recreateBlockGeometryData` in a read-only storage buffer; a 4-vertex triangle strip per face (corners 0,1,3,2, the fan's winding); one `draw(4, faces, 0, firstFace)` per frustum-visible chunk, near to far. `Chunk::sendDataToOpenGL` and `clearGpuData` feed and free the arena (GL's own `BigGpuBuffer` is switched off, so this is the first arena that runs). Faces shaded by the `vertexColor` table times a flat color hashed from the texture index (`resources/shaders/webgpu/chunkFaces.wgsl`). World shape visible: about 160-260 draws and 250k-440k faces a frame at the start of `test`; culled and unculled renders differ by 11 pixels; shutdown frees every range back to one. No animation, no alpha test (tall grass draws as solid quads), no transparent faces yet. `OURCRAFT_INPUT` gained `quit`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Learning      |
+| 7         | Block textures without bindless  | One 128×128 `texture_2d_array`, not a binding array: a binding array is capped at `maxSampledTexturesPerShaderStage` (128 here), while the array holds up to `maxTextureArrayLayers` (2048 on the adapter; the device now asks for it, since the default is 256). About 1,600 PNGs on disk, mostly 128×128, some 64×64 and 16×16, and tall 128×256 to 128×1280 strips; the GL shader samples the strips whole, so there is no animation to handle. The loader keeps making wgpu2d textures; nullGL's `getTextureHandle` now carries each texture's id in the handle's low 32 bits, so `BlocksLoader::gpuIds` (4 slots per block) still says which texture each slot shows. `wgpuWorld::setBlockTextures` gives every distinct texture a layer (448 layers for 588 slots in `test`; unloadable slots fall back to slot 0's default) and builds the array on the GPU (`resources/shaders/webgpu/blockTextures.wgsl`): `fill` copies each texture into its layer with a row flip (nearest enlargement, box-averaged reduction), and `downsample` makes mips 1-4 for all layers at once, in about 27 ms. A slot → layer storage buffer replaces `u_textureSamplerers`; the UV table joins the corner table. Sampler nearest, nearest mip, repeat, max LOD 4, as GL; GL's 4× anisotropy is dropped (WebGPU allows it only with linear filters). Alpha-tested cut-outs for grass, flowers and leaves. About 39 MB of GPU memory duplicates the wgpu2d copies, which the UI still uses. GL can't draw the world on this Mac to compare against, so the check is the frame itself: grass sides upright, cut-outs clean, no validation errors. Textured, unlit world.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Learning      |
+| 8         | Indirect draws                   | As GL's `glMultiDrawElementsIndirect`: the frustum-culled list becomes one 16-byte argument record per chunk (4 vertices, its faces, `firstInstance` = its arena range), written to an `Indirect` buffer each frame (one buffer, doubled when outgrown; queue order makes reuse safe), then one `multiDrawIndirect`. wgpu2d now asks the device for `IndirectFirstInstance` and wgpu-native's `MultiDrawIndirect` when the adapter has them; without `IndirectFirstInstance` the world falls back to direct draws. `OURCRAFT_WORLD_DRAWS=direct                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | indirect      | multi`picks the path, and shutdown prints the average CPU time spent recording the chunk draws. All three give pixel-identical frames. On this Mac the difference is in the noise: ~150 chunks record in 25-30 µs with vsync, and in two uncapped runs each multi took 124-149 µs, direct 145-156 and a loop of`drawIndirect`161-168, against a 13.3 ms frame. Metal has no native multi-draw, so wgpu loops`drawIndirect`underneath; the GPU work is the same. Frame time stayed 13.3 ms (the display's 75 Hz) even with`PresentMode::Immediate`: macOS composites windowed apps at the display rate, so `nextDrawable` waits regardless. (`slow-frames.log` is space-game's log, not a baseline here.) The indirect buffer is the place a later GPU-culling pass would write its arguments. | Learning |
+| 9         | Transparency and water           | Transparent faces (water, ice, glass, decals) get a second arena range per chunk (`Chunk::sendDataToOpenGL` → `wgpuWorld::setChunkTransparentFaces`), drawn after the opaque pass far to near (chunks in list order, faces as the baker sorted them). GL's water depth peel, step for step: copy depth → peel depth; a depth-only pass draws LOD-0 water into it (the nearest water surface); the peel pass draws LOD-0 transparent faces beyond that surface onto the frame; color and depth are copied (`copyTextureToTexture`, between passes); the final pass draws every transparent face blended, water reading the copies. Four pipelines replace GL's state toggles: water depth (Less, no color), peel (alpha blend, Less, back culling), final (alpha blend, LessEqual, no culling) and final without peel (`waterType` 0); a WGSL `override` picks the fragment mode. The copies are read with `textureLoad` at the fragment's pixel. Unlit adaptation: water is `u_waterColor` converted to sRGB, mixed with what is under it by a view-angle Fresnel term and darkened with depth; glass alpha rises at grazing angles as in GL. Water's surface sits 0.08 below the block top; the waves and the dudv refraction wait for animation. Leaves were already alpha-tested (milestone 7). wgpu2d gained `wgpuFrameEncoder`/`wgpuFrameTexture` and a load-depth option. Checked in a copy of `test2` (a creative world, reached by flying): pond bed visible through the water, clean edges, no validation errors. Not yet checked in a scene: glass, and the no-peel path. `OURCRAFT_INPUT` gained `hold@W,N`, `key@Space`/`key@LShift` and negative `move@` coordinates; `WGPU_SCREENSHOT_FRAME` takes a list.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Mixed         |
+| 10a       | Block cubes, decals, debug lines | Done: the world-data half of row 10. Dropped block items are instanced 0.4-scale cubes in the opaque pass (`entities.wgsl`): a 64-byte record each (position, brightness, six face slots into the milestone 7 layer table), the 36 vertices from GL's `vertexDataOriginal`, back faces culled as GL does. GL's `pow(x, 2.2)` ambient on a linear color is just `x` on this world's sRGB output. The block-breaking crack reuses `chunkFaces.wgsl`'s vertex stage with a `zBias` override (half GL's bias, for 0..1 depth) and `fs_decal` (one of crack.png's 10 frames, v flipped: wgpu2d stores images top row first, gl2d bottom first), in a pass of its own after the world, as GL draws it. GyzmosRenderer's cubes (the block-selection outline) and lines become camera-relative line segments: WebGPU has no polygon mode, so each cube triangle's three edges are emitted, which is what GL's `glPolygonMode(GL_LINE)` shows (face diagonals included); lines are 1 px. Checked in copies of `test`: outline, crack frames growing while a block breaks, dropped cubes textured per face. `OURCRAFT_INPUT` gained `hold@Mouse,N` and digit keys.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Game-specific |
+| 10b       | Models and items                 | Done: players and creatures, the right hand, item entities and the held item. `model.cpp` and `BlocksLoader` now also hand their CPU vertex data to `wgpuWorld::setMesh`, keyed by the GL VAO name (`removeMesh` on cleanup), so the renderer's existing draw lists find their WebGPU meshes. Skinned models read the frame's bones from a storage buffer (`vs_model`, a base bone per instance); each entity's four textures (GL's bindless handles, wgpu2d ids here) form a group-2 bind group, cached per combination; one indexed draw per entity, `firstInstance` picking its record. Items (`vs_item`) carry their model matrix and brightness in a record each. Entity and item UVs are v-flipped like the crack decal. Brightness is GL's linear `v_color` taken to sRGB (`pow(c, 1/2.2)`). The world's `render()` now stops after the opaque pass so entities draw before the transparency passes (`renderTransparent()`), GL's order. Models are drawn without culling, because the hand is mirrored by a negative scale. Checked in copies of `test` and `test2`: the hand in the mage skin, the held sword and apple, a dropped apple the right way up, and a training dummy moved in front of the camera (a debug-only placement, since none stood in view): burlap head, straw arms and post, which only map like that with the right v orientation (the texture's lower half is empty). Not checked: other creatures (none in these worlds), items held in third person, multiplayer skins (`model.cpp` decodes them with stbi's global flip state). The inventory's block icons (`renderAllBlocksUiTextures`) were white: GL draws each block once into a 64x64 texture, and on WebGPU those calls were stubs that left GL names wgpu2d did not know. Each icon is now a `wgpu2d::FrameBuffer` that `wgpuWorld::renderBlockIcons` draws into (`blockIcons.wgsl`), on a command buffer of its own at load time: GL's cameras (ortho, depth remapped to 0..1), the whole entity geometry (cube, stairs, slab, wall, furniture ranges), the per-face texture slots and GL's normal lighting, alpha kept. `wgpuMarkTargetDrawn` (wgpu2d) tells wgpu2d a target drawn by an outside pass needs no first clear, which otherwise also made it read back empty. Checked: blocks, stairs, slabs and walls in the creative tab, and furniture icons read back to a PNG. | Game-specific |
+| 10-parity | Playable on Mac                  | Walk, mine, place, open the inventory, join a local server. Screenshots against the reference (open question 1). Phase B is not done until this passes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | Game-specific |
 
 ### Phase C: lighting
 
-| # | Milestone | Ends with | Type |
-|---|---|---|---|
-| 11 | G-buffer | Done. The 3D world draws into off-screen targets instead of the surface: the G-buffer (`rg11b10ufloat` HDR color, `rgba16float` view-space positions with the roughness in their alpha, `rgba16uint` packed normals, `rg11b10ufloat` bloom) and the depth. Four targets, not GL's five: see "Render targets" for the 32-byte budget. wgpu2d requests `RG11B10UfloatRenderable`. Opaque chunks: the depth prepass (`fs_depth`, alpha test, every color target `writeMask` None, GL's `glColorMask(0)`) and the solid pass (`Equal`, no depth writes) in one render pass, the shared vertex output `@invariant`; the renderer's `zprepass` off gives one `Less` pass. Cubes and entities write the G-buffer too (GL's entity shaders write all of fboMain); glass and water blend into the HDR color alone, and the peel copies it rather than the surface. The HDR color holds linear light like GL's: each world shader keeps its unlit math and converts its result with GL's sRGB curve, and the composite (`gbufferView.wgsl`, a fullscreen triangle into wgpu2d's 2D pass) converts back; the crack decal and gizmo lines still draw on the surface after it, as GL draws them after its post. The same shader draws each attachment, the roughness and the depth into small wgpu2d targets for the ImGui "G-buffer" header (client controll window), only while it is open; `WGPU_GBUFFER_VIEW=0-5` puts one on the screen instead. Normals are the face's (GL's cross product for non-cube shapes; entities by the inverse transpose, via cofactors, sign kept for the mirrored hand); normal and material maps are not loaded yet, so the roughness is GL's 0.9 and bloom is 0. Checked against a build of milestone 10b on the same frames: within 2 levels everywhere (`rg11b10` rounding) but for a gizmo line lying in a block face (a depth tie) and a few edge pixels, water and its peel included; prepass off differs by 4 pixels. Transparent faces write no positions or normals yet (SSR, milestone 17). | Learning |
-| 12 | Sun, ambient, block light | Done. `defaultShader.frag`'s lit path, split three ways: `world.wgsl` (the shared uniforms, now 256 bytes, and the sRGB helpers), `lighting.wgsl` (GL's BRDF: GGX, Smith, Schlick, Oren-Nayar; point lights; the AO shapes from `ao.png`; normal-map rotation; paint) and `chunkFaces.wgsl`, which reads every texture up front (`textureSample` must stay in uniform control flow) and then shades. WGSL has no includes, so wgpu2d's shader loader now expands lines `#include "name.wgsl"`, relative to the including file, each file once. Light levels come from the face data (sky and block nibbles), with GL's ambient formula and `u_baseAmbientExtra`; the sun is GL's `mainLightPosition` with its color. Normal and material maps are the texture array's slots +1 and +2: the roughness now comes from the material map, and emissive texels feed the bloom target. Point lights: each chunk's list goes to `wgpuWorld::setChunkLights` with its faces, and each frame the visible chunks' lights, nearest first up to `maxLights`, fill a storage buffer (`lightParams.y` counts them; the `useLights` setting gives 0). Glass and water are lit the same way in `fs_blend`. The composite applies the exposure, `ACESFitted` and the sRGB curve, as `toneMap.frag` does by default. Entities keep GL's per-entity light factor. No BRDF LUT: GL samples it only under `physicallyAccurateReflections`, a false constant. Auto-exposure is held at GL's starting 1.6 and 0 bonus ambient: GL's luminance readback is a stub on this path, so updating it drifted the exposure to 2.0 (milestone 16 ports the readback and turns the update back on). Deferred: shadows (`shadows` defaults to 0, so shadow = 1; milestone 13), fog (14), SSR (17), underwater, caustics and the animated water normals (18), `showLightLevels`, dither and vignette (15). Pitfall: naga does not rename MSL reserved words, so a struct member called `fragment` fails Metal's compile ("'user' attribute cannot be applied to types"). Checked by eye on `test`, `test2` and `appletest` (sunlit tops brighter than sides, AO in corners, snow not clipped, 9-41 point lights a frame) and in the normal and roughness views; GL's capture on this Mac shows the UI over a black world, so there is no GL frame to diff against. | Learning |
-| 13 | Shadows | Done. GL's three sun cascades (2048, 2048 and 1024 texels, `Depth32Float`), drawn before the opaque pass when the `shadows` setting is on (GL's default is off; `OURCRAFT_SHADOWS=0|1|2` overrides it for test runs). The matrices are renderShadow's: the camera frustum from GL depth -1 to 0.9985, 0.9995 and 0.99994, turned so the sun is +z, made a cube as long as its diagonal, then an orthographic box 500 blocks deeper both ways. `renderer.cpp`'s `sunCascadeMatrix` builds them in double from world coordinates, and `wgpuWorld` folds in the camera position (so the shader keeps camera-relative positions) and remaps depth by z/2 + 1/2, which gives exactly the numbers GL's shader compares, so its biases carry over. One deliberate difference: GL starts its box's running maximum at `-numeric_limits<double>::min()` (about -2e-308, not the most negative double), so its box always reaches back to the world origin on each axis, which spreads the first cascade over hundreds of blocks a few hundred blocks from spawn; here it starts at `lowest()`. Each cascade is a depth-only render pass (no color attachment) with its own pipeline: `vs_shadow` (the face placed by `u.shadowMatrices[shadowCascade]`, an override) and the prepass's `fs_depth`, so leaves and grass cast their cut-outs; back faces culled as GL leaves `GL_CULL_FACE`. Every loaded chunk's opaque faces are culled against each cascade's box, as GL loops over `loadedChunks`, and the records join the frame's indirect buffer. Sampling (`lighting.wgsl`'s `sunShadow`, GL's `shadowCalc2`): the cascade by view depth (16 and 44 blocks), GL's biases, and a comparison sampler (nearest, `LessEqual`, reference z - bias) through `textureSampleCompareLevel`, which needs no derivatives and so is allowed in branches and loops; off the map counts as lit (GL's border of 1; WebGPU has no border color). Hard is one tap; soft is GL's nine Vogel-disk taps turned by interleaved gradient noise, the outer five first, to the power 2.2. The shadow scales the sun term and the sky part of the ambient (up to 5 levels on sun-facing faces), on glass and water as well. A pass may not draw into a texture its bind groups also bind, so the shadow passes bind a copy of the world group with a 1x1 depth in the three map slots, and that stand-in fills them in the main group until shadows are first switched on (36 MB of maps, made then). Pitfall: naga's override pass rejected GL's noise written as a `vec3` constant with swizzles (`ExpressionAlreadyInScope`, failing every face pipeline), so it is written with literals. Checked with a temporary 0.15 day time, rendering the shadow factor alone: the stone pile's far side, houses, trees and grass blades cast where they should, no acne on lit faces, no seam between cascades; `appletest` with soft shadows and water has no validation errors. Frame time stays at the 13.3 ms vsync; recording the draws goes from 40 µs to 144 µs (hard) and 178 µs (soft), mostly the CPU culling of all loaded chunks three times. Not done: GL's shadow preview (`renderShadowIntoTexture`) and the caustics' use of the shadow (milestone 18); GL's own `renderShadow` still runs harmlessly against the null GL when the setting is on. Testing note: in a scripted run the player is sometimes still in the air at the capture frame, and the frame shows only the black sky; check the hand's pose (lower while falling) before blaming the shader. | Learning |
-| 14 | Sky | Done (`sky.wgsl`). The bake: GL's three skies (day, twilight, night; `createSkyTextures`' settings, the day sky's from `skyConfig`, re-baked when they change) into three 128x128 cubemaps in the HDR format. A cubemap is a 2D texture of six layers, sampled through a `Cube` view and drawn into through a 2D view of each layer: 18 small passes, each a fullscreen triangle whose instance names the sky and face (a direct draw may start at any instance). The bake shader finds each texel's direction by running the cube-face table (shared by OpenGL, Vulkan, Metal and WebGPU) backward, not through GL's `lookAt` capture matrices, whose up vectors make up for OpenGL's bottom-up framebuffers and would turn the side faces over on WebGPU's top-down ones. The scattering is GL's modified O'Neil shader, in which `fCosSun` is forced to 0, so each sky depends only on how high the direction points. Every frame, before the world: `drawBefore`'s two skies and mix (as three weights) times 1.2, drawn by one fullscreen triangle into two targets at once, the HDR color and a screen-sized sky copy (GL's `fboSkyBox`, which GL fills by copying); the opaque pass then loads the color instead of clearing it. GL's turning of each sky about the vertical by `clock()` is left out: a sky that only changes with height looks the same turned. Not made: GL's diffuse convolution and specular prefilter of each sky (and the BRDF LUT, milestone 12): only `physicallyAccurateReflections`, a false constant, would read them. Fog (`chunkFaces.wgsl`'s `computeFog`, GL's): the lit color mixed toward the sky copy at the pixel, by a near haze thinning with height and a hard far edge at the view distance less a chunk; above water only; on opaque faces, glass and water. The sky copy rides in the frame group (group 1, with the peel's copies), which the opaque lit pipelines now bind too. GL divides by the near-fog density, so its setting of 0 ("disables it", by the menu) gives a NaN; here 0 skips the near fog. The sun and moon (`renderSun`, `sun.frag`): quads 4 units out along `sunPos` and opposite it, scaled as GL scales two matrix entries, at the far plane (LessEqual, no depth writes) so terrain hides them, the color added by alpha, the bloom written over, positions and normals masked; drawn at the start of `renderTransparent`, after the entities and before glass and water, as GL does, with the twilight hue shift. Checked with temporary day times of 0.10 and 0.60 (morning sun with its halo cut by a hill's silhouette; night sky with the moon and a purple horizon from the twilight blend) and at noon in `test` and `appletest` (blue sky lightening toward the horizon, distant hills and water fading into it), with no validation errors; frame time unchanged at the 13.3 ms vsync. GL's own sky draw still runs harmlessly against the null GL. Not done: the sun for the god rays and the lens flare (milestone 18). | Learning |
+| #   | Milestone                 | Ends with                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Type     |
+| --- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| 11  | G-buffer                  | Done. The 3D world draws into off-screen targets instead of the surface: the G-buffer (`rg11b10ufloat` HDR color, `rgba16float` view-space positions with the roughness in their alpha, `rgba16uint` packed normals, `rg11b10ufloat` bloom) and the depth. Four targets, not GL's five: see "Render targets" for the 32-byte budget. wgpu2d requests `RG11B10UfloatRenderable`. Opaque chunks: the depth prepass (`fs_depth`, alpha test, every color target `writeMask` None, GL's `glColorMask(0)`) and the solid pass (`Equal`, no depth writes) in one render pass, the shared vertex output `@invariant`; the renderer's `zprepass` off gives one `Less` pass. Cubes and entities write the G-buffer too (GL's entity shaders write all of fboMain); glass and water blend into the HDR color alone, and the peel copies it rather than the surface. The HDR color holds linear light like GL's: each world shader keeps its unlit math and converts its result with GL's sRGB curve, and the composite (`gbufferView.wgsl`, a fullscreen triangle into wgpu2d's 2D pass) converts back; the crack decal and gizmo lines still draw on the surface after it, as GL draws them after its post. The same shader draws each attachment, the roughness and the depth into small wgpu2d targets for the ImGui "G-buffer" header (client controll window), only while it is open; `WGPU_GBUFFER_VIEW=0-5` puts one on the screen instead. Normals are the face's (GL's cross product for non-cube shapes; entities by the inverse transpose, via cofactors, sign kept for the mirrored hand); normal and material maps are not loaded yet, so the roughness is GL's 0.9 and bloom is 0. Checked against a build of milestone 10b on the same frames: within 2 levels everywhere (`rg11b10` rounding) but for a gizmo line lying in a block face (a depth tie) and a few edge pixels, water and its peel included; prepass off differs by 4 pixels. Transparent faces write no positions or normals yet (SSR, milestone 17).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Learning |
+| 12  | Sun, ambient, block light | Done. `defaultShader.frag`'s lit path, split three ways: `world.wgsl` (the shared uniforms, now 256 bytes, and the sRGB helpers), `lighting.wgsl` (GL's BRDF: GGX, Smith, Schlick, Oren-Nayar; point lights; the AO shapes from `ao.png`; normal-map rotation; paint) and `chunkFaces.wgsl`, which reads every texture up front (`textureSample` must stay in uniform control flow) and then shades. WGSL has no includes, so wgpu2d's shader loader now expands lines `#include "name.wgsl"`, relative to the including file, each file once. Light levels come from the face data (sky and block nibbles), with GL's ambient formula and `u_baseAmbientExtra`; the sun is GL's `mainLightPosition` with its color. Normal and material maps are the texture array's slots +1 and +2: the roughness now comes from the material map, and emissive texels feed the bloom target. Point lights: each chunk's list goes to `wgpuWorld::setChunkLights` with its faces, and each frame the visible chunks' lights, nearest first up to `maxLights`, fill a storage buffer (`lightParams.y` counts them; the `useLights` setting gives 0). Glass and water are lit the same way in `fs_blend`. The composite applies the exposure, `ACESFitted` and the sRGB curve, as `toneMap.frag` does by default. Entities keep GL's per-entity light factor. No BRDF LUT: GL samples it only under `physicallyAccurateReflections`, a false constant. Auto-exposure is held at GL's starting 1.6 and 0 bonus ambient: GL's luminance readback is a stub on this path, so updating it drifted the exposure to 2.0 (milestone 16 ports the readback and turns the update back on). Deferred: shadows (`shadows` defaults to 0, so shadow = 1; milestone 13), fog (14), SSR (17), underwater, caustics and the animated water normals (18), `showLightLevels`, dither and vignette (15). Pitfall: naga does not rename MSL reserved words, so a struct member called `fragment` fails Metal's compile ("'user' attribute cannot be applied to types"). Checked by eye on `test`, `test2` and `appletest` (sunlit tops brighter than sides, AO in corners, snow not clipped, 9-41 point lights a frame) and in the normal and roughness views; GL's capture on this Mac shows the UI over a black world, so there is no GL frame to diff against.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | Learning |
+| 13  | Shadows                   | Done. GL's three sun cascades (2048, 2048 and 1024 texels, `Depth32Float`), drawn before the opaque pass when the `shadows` setting is on (GL's default is off; `OURCRAFT_SHADOWS=0                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 1        | 2`overrides it for test runs). The matrices are renderShadow's: the camera frustum from GL depth -1 to 0.9985, 0.9995 and 0.99994, turned so the sun is +z, made a cube as long as its diagonal, then an orthographic box 500 blocks deeper both ways.`renderer.cpp`'s `sunCascadeMatrix`builds them in double from world coordinates, and`wgpuWorld`folds in the camera position (so the shader keeps camera-relative positions) and remaps depth by z/2 + 1/2, which gives exactly the numbers GL's shader compares, so its biases carry over. One deliberate difference: GL starts its box's running maximum at`-numeric_limits<double>::min()`(about -2e-308, not the most negative double), so its box always reaches back to the world origin on each axis, which spreads the first cascade over hundreds of blocks a few hundred blocks from spawn; here it starts at`lowest()`. Each cascade is a depth-only render pass (no color attachment) with its own pipeline: `vs_shadow`(the face placed by`u.shadowMatrices[shadowCascade]`, an override) and the prepass's `fs_depth`, so leaves and grass cast their cut-outs; back faces culled as GL leaves `GL_CULL_FACE`. Every loaded chunk's opaque faces are culled against each cascade's box, as GL loops over `loadedChunks`, and the records join the frame's indirect buffer. Sampling (`lighting.wgsl`'s `sunShadow`, GL's `shadowCalc2`): the cascade by view depth (16 and 44 blocks), GL's biases, and a comparison sampler (nearest, `LessEqual`, reference z - bias) through `textureSampleCompareLevel`, which needs no derivatives and so is allowed in branches and loops; off the map counts as lit (GL's border of 1; WebGPU has no border color). Hard is one tap; soft is GL's nine Vogel-disk taps turned by interleaved gradient noise, the outer five first, to the power 2.2. The shadow scales the sun term and the sky part of the ambient (up to 5 levels on sun-facing faces), on glass and water as well. A pass may not draw into a texture its bind groups also bind, so the shadow passes bind a copy of the world group with a 1x1 depth in the three map slots, and that stand-in fills them in the main group until shadows are first switched on (36 MB of maps, made then). Pitfall: naga's override pass rejected GL's noise written as a `vec3` constant with swizzles (`ExpressionAlreadyInScope`, failing every face pipeline), so it is written with literals. Checked with a temporary 0.15 day time, rendering the shadow factor alone: the stone pile's far side, houses, trees and grass blades cast where they should, no acne on lit faces, no seam between cascades; `appletest` with soft shadows and water has no validation errors. Frame time stays at the 13.3 ms vsync; recording the draws goes from 40 µs to 144 µs (hard) and 178 µs (soft), mostly the CPU culling of all loaded chunks three times. Not done: GL's shadow preview (`renderShadowIntoTexture`) and the caustics' use of the shadow (milestone 18); GL's own `renderShadow` still runs harmlessly against the null GL when the setting is on. Testing note: in a scripted run the player is sometimes still in the air at the capture frame, and the frame shows only the black sky; check the hand's pose (lower while falling) before blaming the shader. | Learning |
+| 14  | Sky                       | Done (`sky.wgsl`). The bake: GL's three skies (day, twilight, night; `createSkyTextures`' settings, the day sky's from `skyConfig`, re-baked when they change) into three 128x128 cubemaps in the HDR format. A cubemap is a 2D texture of six layers, sampled through a `Cube` view and drawn into through a 2D view of each layer: 18 small passes, each a fullscreen triangle whose instance names the sky and face (a direct draw may start at any instance). The bake shader finds each texel's direction by running the cube-face table (shared by OpenGL, Vulkan, Metal and WebGPU) backward, not through GL's `lookAt` capture matrices, whose up vectors make up for OpenGL's bottom-up framebuffers and would turn the side faces over on WebGPU's top-down ones. The scattering is GL's modified O'Neil shader, in which `fCosSun` is forced to 0, so each sky depends only on how high the direction points. Every frame, before the world: `drawBefore`'s two skies and mix (as three weights) times 1.2, drawn by one fullscreen triangle into two targets at once, the HDR color and a screen-sized sky copy (GL's `fboSkyBox`, which GL fills by copying); the opaque pass then loads the color instead of clearing it. GL's turning of each sky about the vertical by `clock()` is left out: a sky that only changes with height looks the same turned. Not made: GL's diffuse convolution and specular prefilter of each sky (and the BRDF LUT, milestone 12): only `physicallyAccurateReflections`, a false constant, would read them. Fog (`chunkFaces.wgsl`'s `computeFog`, GL's): the lit color mixed toward the sky copy at the pixel, by a near haze thinning with height and a hard far edge at the view distance less a chunk; above water only; on opaque faces, glass and water. The sky copy rides in the frame group (group 1, with the peel's copies), which the opaque lit pipelines now bind too. GL divides by the near-fog density, so its setting of 0 ("disables it", by the menu) gives a NaN; here 0 skips the near fog. The sun and moon (`renderSun`, `sun.frag`): quads 4 units out along `sunPos` and opposite it, scaled as GL scales two matrix entries, at the far plane (LessEqual, no depth writes) so terrain hides them, the color added by alpha, the bloom written over, positions and normals masked; drawn at the start of `renderTransparent`, after the entities and before glass and water, as GL does, with the twilight hue shift. Checked with temporary day times of 0.10 and 0.60 (morning sun with its halo cut by a hill's silhouette; night sky with the moon and a purple horizon from the twilight blend) and at noon in `test` and `appletest` (blue sky lightening toward the horizon, distant hills and water fading into it), with no validation errors; frame time unchanged at the 13.3 ms vsync. GL's own sky draw still runs harmlessly against the null GL. Not done: the sun for the god rays and the lens flare (milestone 18). | Learning |
 
 ### Phase D: post-processing
 
-| # | Milestone | Ends with | Type |
-|---|---|---|---|
-| 15 | Post chain skeleton | Done (`post.wgsl`). The end of GL's frame: the tone mapper (`toneMap.frag`: exposure; `adjustColor`'s saturation, vibrance, shadow and highlight boost, lift and gain, gamma; the five tone mappers, ACES, AgX "punchy", ZCAM with its gamut search, Uncharted 2, PBR Neutral; the sRGB curve but for AgX; the 1/255 gradient-noise dither; the vignette), then FXAA (`fxaa.frag`, 12 search steps). With FXAA on, as by default, the tone mapper writes an intermediate target that FXAA reads onto the surface in wgpu2d's 2D pass; with it off, the tone mapper writes the surface. Each pass is a fullscreen triangle with one bind group (uniforms, source, a linear clamped sampler) and one pipeline per target format. Every read is `textureSampleLevel` (GL's `textureOffset` is its offset argument): FXAA branches and loops on what it reads, where `textureSample`, which takes derivatives, is not allowed. The intermediate target is `rg11b10ufloat` as GL's `fboCoppy` is, so FXAA sees GL's 5-6 mantissa-bit quantization of the tone mapped image (about 1-2 levels in the sky); `rgba8unorm` would be a free improvement after parity. No ping-pong pair yet: this chain's steps all change format, bloom (16) adds into the HDR color by blending, and the first pass that must read and write HDR color is the underwater warp (18), which will add the second texture. The renderer passes the shading settings as GL sets the uniforms (lift * 0.2 - 0.1, gain * 0.4 + 0.8). `WGPU_GBUFFER_VIEW=1-5` still replaces the chain with a debug view; `gbufferView.wgsl`'s view 0 remains the simple preview. Checked from one camera by switching the composite per frame (a temporary hack, removed): against milestone 14's composite the center is identical and the corners darken by the vignette GL's formula predicts (109 to 94 at a corner, 133 to 119 at the top center), nothing differs by more than 32; FXAA changes 0.6% of pixels by more than 8 levels, smoothing the hand's stair-stepped edges; the five tone mappers each render a plausible frame. The dither's noise pattern is mirrored vertically against GL's (WebGPU's pixel rows run down). Frame time stays at the 13.3 ms vsync. | Learning |
-| 16 | Bloom and auto exposure | Done (`bloom.wgsl`). Both run in the composite, on the frame encoder, before the debug views and the tone mapper. **Auto exposure:** GL's `glGenerateMipmap` of the HDR color becomes an `rgba16float` mip chain from half the surface down to 1x1, one render pass per level into a single-mip view (a linear read at a target texel's center averages the 2x2 under it). The 1x1 texel is copied into a 256-byte `MapRead` buffer (a copy row is padded to 256 bytes). A mapped buffer, or one waiting to map, may not be used by a submit, so the copy is recorded in one frame and `wgpuBufferMapAsync` is called at the start of the next `render`, after that frame's submit. `wgpuDevicePoll` (non-blocking) then fires the callback, which only sets a state, and the halves are read and the buffer unmapped. No new copy is recorded while a reading is in flight. On this Mac a reading arrives every frame (398 in 400 frames); GL's pixel buffer gives one every other frame. `wgpuWorld::takeExposureColor` hands each reading to the renderer once, and GL's arithmetic follows: the 1/2.2 power, the luminance and `adaptiveExposure.update`, which runs again (milestone 12 had skipped it). A bright snow scene averages about (1.09, 0.89, 0.72), so the exposure heads toward 1.05; a grass scene reads 0.39 and holds near 1.61. **Bloom:** GL's sequence pass for pass. The filter adds the HDR color's bright pixels into the G-buffer's bloom target (blend One, One). Two `rg11b10ufloat` blur chains follow (GL's `bluredColorBuffer`, mip 0 at half the surface, GL's level count: 5 at 500x500), with a view and a bind group per level. At each level come Call of Duty's 13-tap downsample, the tent copy (divided by 12, as GL's) and a Gaussian each way. The levels are added back up smallest first, and the result with its three lens dirt textures (lens, hit, water; nearest sampled, as gl2d loads them pixelated) is added onto the HDR color. `horizontal`, `firstTime` and `lastBloomChannel` run on the CPU as in GL, which picks each pass's group. Each pass reads one mip and writes another view, so a texture is never read and written in one pass. Differences: WebGPU has no border color, so the blur's reads outside 0..1 return black in the shader (GL also fades the outermost half texel). The SSGR term waits for milestone 18 (it adds 0 while god rays are off). The renderer computes the threshold and multiplier before `render`, from the last frame's luminosity, one frame earlier than GL. GL's apply binds `fboMain.color`, a texture name, as a framebuffer. It only lands on the HDR color because HBAO's pass left that bound (with SSAO off it would draw elsewhere); this port draws on the HDR color always. naga's override pass rejected the Gaussian's weight array (`ExpressionAlreadyInScope`, as milestone 13's noise), so its loop is written out. Checked by switching bloom per frame (a temporary hack, removed). At the default settings it lifts the mean by about 8 levels, a haze. GL's numbers predict the same order: a threshold near 0.005 lets almost everything through, and the tent copies and upsamples gain about 13x over 5 levels. At 100x the multiplier the frame washes out, with the lens dirt's blobs at the edges. | Learning |
-| 17 | HBAO and SSR | Done (`hbao.wgsl`, SSR in `chunkFaces.wgsl`). **A parity fix first:** GL's transparent passes draw into all of `fboMain`, with blending on the color target only, the positions, normals and materials written over and the bloom's draw buffer off. WebGPU's had written the HDR color alone, so AO over a lake would have read the lake bed. They now draw into the four G-buffer targets (`ColorTargets::GBufferTransparent`; bloom's write mask off) and `fs_blend` writes what `fs_main` does. **AO:** GL calls it HBAO, but its live code is SSAO (the horizon-based version is commented out). At half the surface's size into `r8unorm` (GL's `fboHBAO`, `GL_RED`) come 20 of 32 hemisphere samples 0.5 blocks around the view-space normal, each projected and counted when the G-buffer's position there is in front of it (bias 0.2, range-checked). The apply is a 4x4 box of that, faded out near the view distance, laid over the HDR color as black with alpha AO x 1.45 (SrcAlpha, OneMinusSrcAlpha). It runs where GL's does, after the bloom's blur and before the bloom is added; `compositeFrame` now records exposure, bloom blur, AO, bloom apply, last frame. Positions are read through the linear sampler, as GL's `GL_LINEAR` targets are (a half-size pixel's center falls between four). The integer normals are loaded at the texel: GL samples its `RGB16UI` normals with an `isampler2D` and `GL_LINEAR`, which the GL spec makes incomplete, and drivers that allow it return the texel. The pass and its apply each get their own bind group, since a pass may not bind the texture it draws into. The 4x4 box's y offsets are negated, as GL's run up the screen. **SSR:** GL's standalone SSR pass is `if(0)`; its reflections live in the lit shader (`c_SSR`, on by default), for faces smoother than 0.45. The port is GL's: reflect the view ray about the mapped normal, jitter it by `hash33` of the position (murmur hash on the float bits, `bitcast` here), step up to 50 times by a length set by how squarely the face is seen, compare against last frame's view-space positions, binary-search 20 steps, fade at the screen's edges, and take last frame's color. Water takes the reflection whole before its peel mix (no-peel water darkens 0.2 instead of 0.4 where it reflects); other faces mix by fresnel and roughness. The ray stays in GL's texture coordinates (v up, so its -1..1 bounds test reads the same) and v is flipped only to sample. Nothing is rebuilt from depth (positions are stored), and the x, y and w rows of the 0..1 projection, now in the world uniforms (528 bytes), equal GL's. **History:** after the bloom apply, the HDR color is drawn into an `rgba8unorm` copy (GL's `fboLastFrame` is RGBA8, so reflections are clamped to 0..1; a texture copy cannot convert formats) and the positions are copied as they are. Both join the frame group (bindings 4-6, with the linear sampler). GL takes the face's view position from last frame's positions at the pixel; this uses the face's own, the same while the camera is still. GL's `textureLod(..., 2)` on that one-mip, non-mipmap texture reads level 0. Checked by switching AO or SSR per frame (a temporary hack, removed). AO darkens 5% of `test`'s pixels by more than 8 levels, at grass bases, between plants and on the held hand. SSR changes a pond in `test` from flat cyan to the dark cobblestone wall behind it, with cyan left where rays miss; elsewhere little is smoother than 0.45. Neither `appletest` nor `test2` has water near its spawn. Frame time stays at the 13.3 ms vsync. | Learning |
-| 18 | God rays, lens flare, underwater, color grading | Done (`godRays.wgsl`, `underwater.wgsl`, `fs_sunRays` in `sky.wgsl`). **God rays** (GL's SSGR, in `renderSun`): right after the sun pass, against the depth as the opaque faces and entities left it, so water does not block them. The sun and moon are drawn again at half size into an `rg11b10ufloat` target (GL's `fboSunForGodRays`), with GL's settings for this copy (twilight at least 0.5, moon at 0.35), as instances 2 and 3 of the sun's draw. The geometry is masked to black from the depth, then a 200-tap radial blur runs toward the sun's screen position, with 20 rays from a sine of the angle. The blur runs in GL's coordinates (v up) so that sine is not mirrored. The bloom apply adds the result as GL's `applyBloomData` does: squared over the sky, linear over geometry. So, as in GL, the rays show only with bloom on. **Lens flare:** GL's flare is drawn by the 2D renderer, which already runs on WebGPU; what was missing is its occlusion query count (`GL_SAMPLES_PASSED` around the sun, its stub returned 0, so no flare). WebGPU's occlusion queries only promise zero or non-zero, so the god rays' sun counts instead. Each half-size fragment of the sun's quad checks the four full-size depth texels under it against the far plane, by hand (a shader that writes memory cannot rely on the depth test having run first), and adds those in front of the sky to a storage-buffer atomic. The atomic is cleared each frame and read back with milestone 16's `mapAsync` scheme, now a shared `serviceReadback`. `wgpuWorld::sunVisibleSamples` feeds GL's flare code its `queryDataForSunFlare`. **Underwater:** in the lit shader, the color darkens toward the underwater color with distance (`computeFogUnderWater`, strength 0.94) before the reflections, as GL. The warp pass follows the bloom apply: a sine wobble of the coordinates (in GL's, v up), a 10% tint, and the sky painted outright. It writes its own texture, which the tone mapper then reads (the ping-pong milestone 15 anticipated). The settings are used as GL uses them, unconverted (world uniforms 560 bytes). Positions and color are both sampled linearly, as GL's are, so a light fringe follows silhouettes against the sky. GL's code shows the same, though there is no GL frame to compare. GL with FXAA on and under water tone maps into `fboMain.color` before its last-frame copy, so its next frame's reflections read tone-mapped color; this keeps the HDR copy. **Color grading:** GL has no LUT. Its grading is `adjustColor` in the tone mapper, ported in milestone 15. Left for 18-parity: caustics and the water's animated normals and distortion (`u_waterMove`, the dudv maps; `caustics.png` is missing from this checkout's resources, but GL falls back to `caustics.jpg`, which is there), and the grass and leaves' sway. Checked with the sun pinned overhead (`dayTime` 0.22) and the camera pitched up, all temporary and removed. 376 counts arrived in 380 frames, the last 28148 pixels, and the flare draws. Dimming the god-ray copy every other frame shows a halo with the 20-spoke modulation around the sun, stronger over the held hand than over the sky. Forcing `underWater` paints the sky the underwater color, fades far terrain into it, and tints and wobbles the near grass. Frame time stays at the 13.3 ms vsync. | Mixed |
-| 18-parity | Full parity | Same seed, position, time of day and settings against the reference, pass by pass, using the ImGui debug views. **Porting half done:** what milestones 6-18 left out. **Animation:** `defaultShader.vert`'s `calculateVertexPos` is `animatedCorner` in `chunkFaces.wgsl`: water's two travelling waves on its surface corners (all 14 water orientations, GL's 56-entry mask), the leaves' sines on every corner and the grass's top corners pushed along one direction. Normals for every shape but the cube faces and still water come, as in GL, from three animated corners. Every vertex entry point goes through `faceVertex`, so the prepass, the solid and transparent passes and the shadow maps move alike (Equal depth holds; GL's `zpass.vert` animates the same way). The clock is wall seconds since start (`animation.x`; world uniforms now 576 bytes): GL's `std::clock() / 1000` is wall time only on Windows, and on macOS it would run on CPU milliseconds, about 1000 times fast. The underwater warp now uses it too. `animation.y` is GL's `u_waterMove` (the renderer's `waterTimer`). **Water textures:** `waterDUDV.png`, `normal.png` and `caustics.jpg` join group 0 at 13-15 with a linear, mipmapped, repeating sampler (16), as gl2d loads them. They tile by world position, so v is negated to read GL's texel (wgpu2d stores rows top first, gl2d bottom first). The `getDudvCoords` family is ported as is. The reads sit in branches, where `textureSample` is not allowed, so each coordinate carries the screen derivatives of its base (`-blockPos.zx + uv`, taken in `readTexels`) for `textureSampleGrad`, and terrain out of water pays nothing. The water's normal is two reads of `normal.png`, flattened to a fifth. In the final transparent pass, what is under the water is looked up 0.009 off along the dudv map (v's part reversed for v down), unless that lands on something in front of the water. The distorted read is linear, as GL's `fboCoppy` is. Caustics on faces in water (flag bit 1) tint the point lights and the sun, with GL's chromatic offset, and add to bloom where they are brightest. **Fixes:** milestone 16's lens dirt was upside down. It is screen space, where both libraries' row orders put the image's top at the top, so it now reads straight. **Checked:** frames 60 apart differ only along leaf and grass edges. At `test2`'s pond the surface ripples, and switching the caustics off every other frame (a temporary hack, removed) changes only the pond bed, in bands. No validation errors; frame time stays at the 13.3-13.6 ms vsync. The GL build compiles. **Still open:** the comparison half needs a GL frame, which this Mac cannot produce (open question 1). | Game-specific |
+| #         | Milestone                                       | Ends with                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Type          |
+| --------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| 15        | Post chain skeleton                             | Done (`post.wgsl`). The end of GL's frame: the tone mapper (`toneMap.frag`: exposure; `adjustColor`'s saturation, vibrance, shadow and highlight boost, lift and gain, gamma; the five tone mappers, ACES, AgX "punchy", ZCAM with its gamut search, Uncharted 2, PBR Neutral; the sRGB curve but for AgX; the 1/255 gradient-noise dither; the vignette), then FXAA (`fxaa.frag`, 12 search steps). With FXAA on, as by default, the tone mapper writes an intermediate target that FXAA reads onto the surface in wgpu2d's 2D pass; with it off, the tone mapper writes the surface. Each pass is a fullscreen triangle with one bind group (uniforms, source, a linear clamped sampler) and one pipeline per target format. Every read is `textureSampleLevel` (GL's `textureOffset` is its offset argument): FXAA branches and loops on what it reads, where `textureSample`, which takes derivatives, is not allowed. The intermediate target is `rg11b10ufloat` as GL's `fboCoppy` is, so FXAA sees GL's 5-6 mantissa-bit quantization of the tone mapped image (about 1-2 levels in the sky); `rgba8unorm` would be a free improvement after parity. No ping-pong pair yet: this chain's steps all change format, bloom (16) adds into the HDR color by blending, and the first pass that must read and write HDR color is the underwater warp (18), which will add the second texture. The renderer passes the shading settings as GL sets the uniforms (lift _ 0.2 - 0.1, gain _ 0.4 + 0.8). `WGPU_GBUFFER_VIEW=1-5` still replaces the chain with a debug view; `gbufferView.wgsl`'s view 0 remains the simple preview. Checked from one camera by switching the composite per frame (a temporary hack, removed): against milestone 14's composite the center is identical and the corners darken by the vignette GL's formula predicts (109 to 94 at a corner, 133 to 119 at the top center), nothing differs by more than 32; FXAA changes 0.6% of pixels by more than 8 levels, smoothing the hand's stair-stepped edges; the five tone mappers each render a plausible frame. The dither's noise pattern is mirrored vertically against GL's (WebGPU's pixel rows run down). Frame time stays at the 13.3 ms vsync.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Learning      |
+| 16        | Bloom and auto exposure                         | Done (`bloom.wgsl`). Both run in the composite, on the frame encoder, before the debug views and the tone mapper. **Auto exposure:** GL's `glGenerateMipmap` of the HDR color becomes an `rgba16float` mip chain from half the surface down to 1x1, one render pass per level into a single-mip view (a linear read at a target texel's center averages the 2x2 under it). The 1x1 texel is copied into a 256-byte `MapRead` buffer (a copy row is padded to 256 bytes). A mapped buffer, or one waiting to map, may not be used by a submit, so the copy is recorded in one frame and `wgpuBufferMapAsync` is called at the start of the next `render`, after that frame's submit. `wgpuDevicePoll` (non-blocking) then fires the callback, which only sets a state, and the halves are read and the buffer unmapped. No new copy is recorded while a reading is in flight. On this Mac a reading arrives every frame (398 in 400 frames); GL's pixel buffer gives one every other frame. `wgpuWorld::takeExposureColor` hands each reading to the renderer once, and GL's arithmetic follows: the 1/2.2 power, the luminance and `adaptiveExposure.update`, which runs again (milestone 12 had skipped it). A bright snow scene averages about (1.09, 0.89, 0.72), so the exposure heads toward 1.05; a grass scene reads 0.39 and holds near 1.61. **Bloom:** GL's sequence pass for pass. The filter adds the HDR color's bright pixels into the G-buffer's bloom target (blend One, One). Two `rg11b10ufloat` blur chains follow (GL's `bluredColorBuffer`, mip 0 at half the surface, GL's level count: 5 at 500x500), with a view and a bind group per level. At each level come Call of Duty's 13-tap downsample, the tent copy (divided by 12, as GL's) and a Gaussian each way. The levels are added back up smallest first, and the result with its three lens dirt textures (lens, hit, water; nearest sampled, as gl2d loads them pixelated) is added onto the HDR color. `horizontal`, `firstTime` and `lastBloomChannel` run on the CPU as in GL, which picks each pass's group. Each pass reads one mip and writes another view, so a texture is never read and written in one pass. Differences: WebGPU has no border color, so the blur's reads outside 0..1 return black in the shader (GL also fades the outermost half texel). The SSGR term waits for milestone 18 (it adds 0 while god rays are off). The renderer computes the threshold and multiplier before `render`, from the last frame's luminosity, one frame earlier than GL. GL's apply binds `fboMain.color`, a texture name, as a framebuffer. It only lands on the HDR color because HBAO's pass left that bound (with SSAO off it would draw elsewhere); this port draws on the HDR color always. naga's override pass rejected the Gaussian's weight array (`ExpressionAlreadyInScope`, as milestone 13's noise), so its loop is written out. Checked by switching bloom per frame (a temporary hack, removed). At the default settings it lifts the mean by about 8 levels, a haze. GL's numbers predict the same order: a threshold near 0.005 lets almost everything through, and the tent copies and upsamples gain about 13x over 5 levels. At 100x the multiplier the frame washes out, with the lens dirt's blobs at the edges.                                                                                                                                                                                                                                                                                                                          | Learning      |
+| 17        | HBAO and SSR                                    | Done (`hbao.wgsl`, SSR in `chunkFaces.wgsl`). **A parity fix first:** GL's transparent passes draw into all of `fboMain`, with blending on the color target only, the positions, normals and materials written over and the bloom's draw buffer off. WebGPU's had written the HDR color alone, so AO over a lake would have read the lake bed. They now draw into the four G-buffer targets (`ColorTargets::GBufferTransparent`; bloom's write mask off) and `fs_blend` writes what `fs_main` does. **AO:** GL calls it HBAO, but its live code is SSAO (the horizon-based version is commented out). At half the surface's size into `r8unorm` (GL's `fboHBAO`, `GL_RED`) come 20 of 32 hemisphere samples 0.5 blocks around the view-space normal, each projected and counted when the G-buffer's position there is in front of it (bias 0.2, range-checked). The apply is a 4x4 box of that, faded out near the view distance, laid over the HDR color as black with alpha AO x 1.45 (SrcAlpha, OneMinusSrcAlpha). It runs where GL's does, after the bloom's blur and before the bloom is added; `compositeFrame` now records exposure, bloom blur, AO, bloom apply, last frame. Positions are read through the linear sampler, as GL's `GL_LINEAR` targets are (a half-size pixel's center falls between four). The integer normals are loaded at the texel: GL samples its `RGB16UI` normals with an `isampler2D` and `GL_LINEAR`, which the GL spec makes incomplete, and drivers that allow it return the texel. The pass and its apply each get their own bind group, since a pass may not bind the texture it draws into. The 4x4 box's y offsets are negated, as GL's run up the screen. **SSR:** GL's standalone SSR pass is `if(0)`; its reflections live in the lit shader (`c_SSR`, on by default), for faces smoother than 0.45. The port is GL's: reflect the view ray about the mapped normal, jitter it by `hash33` of the position (murmur hash on the float bits, `bitcast` here), step up to 50 times by a length set by how squarely the face is seen, compare against last frame's view-space positions, binary-search 20 steps, fade at the screen's edges, and take last frame's color. Water takes the reflection whole before its peel mix (no-peel water darkens 0.2 instead of 0.4 where it reflects); other faces mix by fresnel and roughness. The ray stays in GL's texture coordinates (v up, so its -1..1 bounds test reads the same) and v is flipped only to sample. Nothing is rebuilt from depth (positions are stored), and the x, y and w rows of the 0..1 projection, now in the world uniforms (528 bytes), equal GL's. **History:** after the bloom apply, the HDR color is drawn into an `rgba8unorm` copy (GL's `fboLastFrame` is RGBA8, so reflections are clamped to 0..1; a texture copy cannot convert formats) and the positions are copied as they are. Both join the frame group (bindings 4-6, with the linear sampler). GL takes the face's view position from last frame's positions at the pixel; this uses the face's own, the same while the camera is still. GL's `textureLod(..., 2)` on that one-mip, non-mipmap texture reads level 0. Checked by switching AO or SSR per frame (a temporary hack, removed). AO darkens 5% of `test`'s pixels by more than 8 levels, at grass bases, between plants and on the held hand. SSR changes a pond in `test` from flat cyan to the dark cobblestone wall behind it, with cyan left where rays miss; elsewhere little is smoother than 0.45. Neither `appletest` nor `test2` has water near its spawn. Frame time stays at the 13.3 ms vsync. | Learning      |
+| 18        | God rays, lens flare, underwater, color grading | Done (`godRays.wgsl`, `underwater.wgsl`, `fs_sunRays` in `sky.wgsl`). **God rays** (GL's SSGR, in `renderSun`): right after the sun pass, against the depth as the opaque faces and entities left it, so water does not block them. The sun and moon are drawn again at half size into an `rg11b10ufloat` target (GL's `fboSunForGodRays`), with GL's settings for this copy (twilight at least 0.5, moon at 0.35), as instances 2 and 3 of the sun's draw. The geometry is masked to black from the depth, then a 200-tap radial blur runs toward the sun's screen position, with 20 rays from a sine of the angle. The blur runs in GL's coordinates (v up) so that sine is not mirrored. The bloom apply adds the result as GL's `applyBloomData` does: squared over the sky, linear over geometry. So, as in GL, the rays show only with bloom on. **Lens flare:** GL's flare is drawn by the 2D renderer, which already runs on WebGPU; what was missing is its occlusion query count (`GL_SAMPLES_PASSED` around the sun, its stub returned 0, so no flare). WebGPU's occlusion queries only promise zero or non-zero, so the god rays' sun counts instead. Each half-size fragment of the sun's quad checks the four full-size depth texels under it against the far plane, by hand (a shader that writes memory cannot rely on the depth test having run first), and adds those in front of the sky to a storage-buffer atomic. The atomic is cleared each frame and read back with milestone 16's `mapAsync` scheme, now a shared `serviceReadback`. `wgpuWorld::sunVisibleSamples` feeds GL's flare code its `queryDataForSunFlare`. **Underwater:** in the lit shader, the color darkens toward the underwater color with distance (`computeFogUnderWater`, strength 0.94) before the reflections, as GL. The warp pass follows the bloom apply: a sine wobble of the coordinates (in GL's, v up), a 10% tint, and the sky painted outright. It writes its own texture, which the tone mapper then reads (the ping-pong milestone 15 anticipated). The settings are used as GL uses them, unconverted (world uniforms 560 bytes). Positions and color are both sampled linearly, as GL's are, so a light fringe follows silhouettes against the sky. GL's code shows the same, though there is no GL frame to compare. GL with FXAA on and under water tone maps into `fboMain.color` before its last-frame copy, so its next frame's reflections read tone-mapped color; this keeps the HDR copy. **Color grading:** GL has no LUT. Its grading is `adjustColor` in the tone mapper, ported in milestone 15. Left for 18-parity: caustics and the water's animated normals and distortion (`u_waterMove`, the dudv maps; `caustics.png` is missing from this checkout's resources, but GL falls back to `caustics.jpg`, which is there), and the grass and leaves' sway. Checked with the sun pinned overhead (`dayTime` 0.22) and the camera pitched up, all temporary and removed. 376 counts arrived in 380 frames, the last 28148 pixels, and the flare draws. Dimming the god-ray copy every other frame shows a halo with the 20-spoke modulation around the sun, stronger over the held hand than over the sky. Forcing `underWater` paints the sky the underwater color, fades far terrain into it, and tints and wobbles the near grass. Frame time stays at the 13.3 ms vsync.                                                                                                                                                                                                                                                  | Mixed         |
+| 18-parity | Full parity                                     | Same seed, position, time of day and settings against the reference, pass by pass, using the ImGui debug views. **Porting half done:** what milestones 6-18 left out. **Animation:** `defaultShader.vert`'s `calculateVertexPos` is `animatedCorner` in `chunkFaces.wgsl`: water's two travelling waves on its surface corners (all 14 water orientations, GL's 56-entry mask), the leaves' sines on every corner and the grass's top corners pushed along one direction. Normals for every shape but the cube faces and still water come, as in GL, from three animated corners. Every vertex entry point goes through `faceVertex`, so the prepass, the solid and transparent passes and the shadow maps move alike (Equal depth holds; GL's `zpass.vert` animates the same way). The clock is wall seconds since start (`animation.x`; world uniforms now 576 bytes): GL's `std::clock() / 1000` is wall time only on Windows, and on macOS it would run on CPU milliseconds, about 1000 times fast. The underwater warp now uses it too. `animation.y` is GL's `u_waterMove` (the renderer's `waterTimer`). **Water textures:** `waterDUDV.png`, `normal.png` and `caustics.jpg` join group 0 at 13-15 with a linear, mipmapped, repeating sampler (16), as gl2d loads them. They tile by world position, so v is negated to read GL's texel (wgpu2d stores rows top first, gl2d bottom first). The `getDudvCoords` family is ported as is. The reads sit in branches, where `textureSample` is not allowed, so each coordinate carries the screen derivatives of its base (`-blockPos.zx + uv`, taken in `readTexels`) for `textureSampleGrad`, and terrain out of water pays nothing. The water's normal is two reads of `normal.png`, flattened to a fifth. In the final transparent pass, what is under the water is looked up 0.009 off along the dudv map (v's part reversed for v down), unless that lands on something in front of the water. The distorted read is linear, as GL's `fboCoppy` is. Caustics on faces in water (flag bit 1) tint the point lights and the sun, with GL's chromatic offset, and add to bloom where they are brightest. **Fixes:** milestone 16's lens dirt was upside down. It is screen space, where both libraries' row orders put the image's top at the top, so it now reads straight. **Checked:** frames 60 apart differ only along leaf and grass edges. At `test2`'s pond the surface ripples, and switching the caustics off every other frame (a temporary hack, removed) changes only the pond bed, in bands. No validation errors; frame time stays at the 13.3-13.6 ms vsync. The GL build compiles. **Still open:** the comparison half needs a GL frame, which this Mac cannot produce (open question 1).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Game-specific |
 
 ### After parity
 
-| # | Milestone | Notes |
-|---|---|---|
-| 19 | Delete OpenGL | Decided: the project becomes WebGPU only (wgpu-native: Direct3D 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS; the CMake fetch has prebuilt binaries for all three). The last commit that builds the OpenGL renderer is tagged `opengl-final` (`cmake -DRENDERER_WEBGPU=OFF` there), for comparisons on a machine whose GL draws, and for the GLSL that each WebGPU pass was ported from. In steps, each leaving the game buildable and drawing as before: **19a** the build is WebGPU only (no `RENDERER_WEBGPU` option or guards; the vendored GLFW 3.3, gl2d and the OpenGL tools go). **19b** GL leaves the smaller files, and what they took from GL names gets real identifiers: meshes keyed by GL vertex array names, block texture slots by fake bindless handles. **19c** `renderer.cpp`'s GL passes go, keeping what computes the frame's settings. **19d** the null GL scaffold (`nullGL.*`, `nullGLStubs.inl`, `tools/genNullGL.py`), glad, ImGui's OpenGL backend and the GLSL shaders are deleted. **19e** Windows and Linux: CMake and code kept portable, tested later on real machines (expect MSVC and gcc fixes, and naga's HLSL and SPIR-V output to differ from its Metal). **19a done:** the `RENDERER_WEBGPU` option and define are gone, and its guards resolved to the WebGPU side by `unifdef -DRENDERER_WEBGPU=1` (it cannot parse C++14 digit separators, so `gamePlayLogic.cpp`'s two guards were removed by hand). Deleted: `noiseTool/`, `PBRTool/`, `thirdparty/gl2d`, `thirdparty/glfw-3.3.7` and `glfw-3.3.2`. GLFW 3.4, wgpu-native and glfw3webgpu are always fetched. Checked: the title menu matches the earlier capture pixel for pixel, the world draws, and the shader reload works, with no validation errors. The world couldn't be diffed pixel for pixel: the spawn varied from run to run. The server corrected the spawn height only on a tick that found the spawn chunk loaded, and chunks load after a player joins, so it was a race. Fixed after 19a: `loadSpawnChunkAndPlaceSpawn` (`server.cpp`) runs at server startup, before connections are handled. It generates the spawn chunk and the chunks two each way, so neighbouring trees have landed, then runs the same ground-finding, now `correctSpawnHeight`. Four runs of `test` all spawn at (0, 67, 0) with the same view; the camera's starting pitch can still follow the real mouse. **19b done:** GL calls are gone from `blocksLoader.cpp`, `model.cpp`, `chunk.cpp`, `gameLayer.cpp`, `gamePlayLogic.cpp`, `createConnection.cpp`, `renderSettings.cpp`, `UiEngine.cpp` and `glfwMain.cpp` (which now defines `GLFW_INCLUDE_NONE`: the window is a WebGPU surface and needs no GL header). New identifiers: a block or item texture slot (`gpuIds`, `gpuIdsItems`, a model's or skin's texture) is the wgpu2d texture id itself, 0 for none, in place of a bindless handle; a model's or item's mesh comes from `wgpuWorld::newMeshId()`, still in a field named `vao` until 19c. Textures are now freed (`wgpu2d::cleanupTextureId`) where GL deleted them: `clearAllTextures`, `clearAllModels`. The profiler is CPU only (the GL timer queries and `initGPUProfiler` went), and `errorReporting.cpp` (GL debug output only) is deleted. Left for 19c, as renderer machinery: chunks' `vao`, `transparentVao` and `lightsBuffer` (always 0, named only by `renderer.cpp`'s GL passes), `programData.GPUProfiler`, `skyBoxRenderer`, `shader.cpp`, `bigGpuBuffer` and `sunShadow`. Checked: the title menu matches pixel for pixel; `test` draws as before 19b (the same 88 chunks and 193071 opaque faces, with pixels differing only on swaying leaves and grass); `test2` draws its items and models; the shader reload runs the same sequence as milestone 20; no validation errors. One `test` run looked lower, with 52 chunks: the starting pitch followed the real mouse, and the two runs after it matched. A texture-pack reload (`clearAllTexturePacks`, forced once mid-game by a temporary edit) frees and reloads them, and the blocks, the hand and the hotbar draw the same afterwards. **19c done:** `renderer.cpp` (7056 lines to 2846) keeps what a frame computes on the CPU and hands to wgpuWorld: the time-of-day lighting, the frustum culling and chunk sort, the dropped block cubes, the `Lighting` values, the water timer, the entities' bones and instances, the crack decal's faces, the exposure update from the WebGPU reading, the lens flare (wgpu2d), the block geometry tables and the inventory icons. Gone with GL's passes: the shader structs and their uniforms, `FBO`, `QueryObject`, `renderShadow` and its unused frustum helpers (wgpuWorld's cascades come from `sunCascadeMatrix`), the bloom mip setup, the GL light-buffer copy, and `PointDebugRenderer` (GL points only). `renderer.h` keeps `Renderer` (its `ShadingSettings`, which the menus edit, moved up from the default shader: `renderer.shadingSettings`), `AdaptiveExposure` and `GyzmosRenderer` (lines only). Deleted: `shader.*`, `sunShadow.*` (wgpuWorld has its own cascades), `bigGpuBuffer.*` (switched off; `ChunkSystem::gpuBuffer` and the `BigGpuBuffer *` parameters went with it), chunks' `vao`, `transparentVao` and `lightsBuffer`, `ProgramData::GPUProfiler` and `sunRenderer`. `skyBoxRenderer.*` keeps only the sky colors (wgpuWorld re-bakes its skies when they change, so the "Refresh" button went), the sun and moon textures and `calculateSunPosition`. Models' and items' `vao` is now `mesh`. The debug panels lost the GL texture previews (GL names mean nothing to ImGui's WebGPU backend; the G-buffer views stay), and the metallic, roughness, "Sort chunks" and "Render Transparent" controls, which only GL's passes read. One behavior the GL code carried by accident: the icon pass returned early until the GL icon shader existed, which skipped the first call (made while the texture packs load, before `create`). A `created` flag keeps that order; without it the world started up early and `create`'s shader reload ran for real, shifting the reload test by one. Checked: the title menu matches pixel for pixel; `test` draws as before 19b (88 chunks, 193071 opaque faces, at most 0.04% of pixels off by more than 32, on swaying leaves and grass; a first run that started with the mouse elsewhere matched 19b's run with the same view); `test2` matches 19b; the shader reload runs milestone 20's sequence and its frames match 19b's; a forced texture-pack reload redraws all 208 icons and the frame after matches 19b's; no validation errors. **19d done:** nothing calls OpenGL, so its scaffolding is deleted: `nullGL.cpp`, `nullGLStubs.inl`, `nullGL.h` and `tools/genNullGL.py`; `thirdparty/glad` (and its links from the game, glui and the gl2d shim, and the includes in the shim and `shared/blocks.h`); ImGui's OpenGL backend (`imgui_impl_opengl3.*`; ImGui draws through `wgpuImgui`, with `imgui_impl_glfw` for input); the 43 GLSL files under `resources/shaders/` (the WGSL under `webgpu/` is all that is loaded; the GLSL each pass was ported from is at the `opengl-final` tag); and `ShadingSettings::formatIntoGLSLcode`. `GLFW_INCLUDE_NONE` is now a compile definition of the game target, so no file gets the system GL header through GLFW (on Linux that header need not even be installed); the per-file defines went. Left on purpose: `thirdparty/imgui-docking/imgui/examples/` (vendored, never built, many backends' samples), comments that name the GL behavior a WebGPU pass matches, and the learning outlines' history (each section is tied to its commit). Checked: it builds with no glad on the include path; the title menu matches pixel for pixel; `test` draws 88 chunks and 193071 opaque faces as before (three earlier runs looked toward the horizon because the real mouse was moving; the two after matched); `test2` matches 19b; the shader reload runs milestone 20's sequence with its frames matching 19b's; a forced texture-pack reload redraws the icons, with differences only on swaying leaves and grass. |
-| 20 | Hot reload | Done. `wgpuWorld::reloadShaders`, called from `Renderer::reloadShaders`: GL's `R` key, or a shading setting GL recompiles for (that check also fires once on entering a world). WGSL is baked into pipelines, so a reload rebuilds the pipelines and their layouts and nothing else. The five create functions that mixed the two are split: `create*Resources` (bind group layouts, buffers, samplers, the sky cubes and the bake's group) runs once at startup, and `createPipelineSet` (the eight pipeline functions) runs at startup and on each reload. Bind groups, the arena and the targets are untouched. All or nothing: `forEachReloadable` lists the 42 pipelines and 17 layouts. A reload moves them aside, builds a new set, and keeps the new one only if every pipeline was made; otherwise it releases what it made and puts the old set back. A WGSL error prints with its line (naga's message) and the game keeps drawing. The skies re-bake after a reload, as GL's reload redoes its sky textures. The block icons' and block textures' pipelines run once at load and are not reloaded. A reload takes about 20 ms. Checked by script, editing `post.wgsl` between `R` presses: a red tint appears on reload, a syntax error is reported and the tint stays, and restoring the file brings the normal image back. No other validation errors; the GL build compiles. |
+| #   | Milestone     | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 19  | Delete OpenGL | Decided: the project becomes WebGPU only (wgpu-native: Direct3D 12 or Vulkan on Windows, Vulkan on Linux, Metal on macOS; the CMake fetch has prebuilt binaries for all three). The last commit that builds the OpenGL renderer is tagged `opengl-final` (`cmake -DRENDERER_WEBGPU=OFF` there), for comparisons on a machine whose GL draws, and for the GLSL that each WebGPU pass was ported from. In steps, each leaving the game buildable and drawing as before: **19a** the build is WebGPU only (no `RENDERER_WEBGPU` option or guards; the vendored GLFW 3.3, gl2d and the OpenGL tools go). **19b** GL leaves the smaller files, and what they took from GL names gets real identifiers: meshes keyed by GL vertex array names, block texture slots by fake bindless handles. **19c** `renderer.cpp`'s GL passes go, keeping what computes the frame's settings. **19d** the null GL scaffold (`nullGL.`_, `nullGLStubs.inl`, `tools/genNullGL.py`), glad, ImGui's OpenGL backend and the GLSL shaders are deleted. **19e** Windows and Linux: CMake and code kept portable, tested later on real machines (expect MSVC and gcc fixes, and naga's HLSL and SPIR-V output to differ from its Metal). **19a done:** the `RENDERER_WEBGPU` option and define are gone, and its guards resolved to the WebGPU side by `unifdef -DRENDERER_WEBGPU=1` (it cannot parse C++14 digit separators, so `gamePlayLogic.cpp`'s two guards were removed by hand). Deleted: `noiseTool/`, `PBRTool/`, `thirdparty/gl2d`, `thirdparty/glfw-3.3.7` and `glfw-3.3.2`. GLFW 3.4, wgpu-native and glfw3webgpu are always fetched. Checked: the title menu matches the earlier capture pixel for pixel, the world draws, and the shader reload works, with no validation errors. The world couldn't be diffed pixel for pixel: the spawn varied from run to run. The server corrected the spawn height only on a tick that found the spawn chunk loaded, and chunks load after a player joins, so it was a race. Fixed after 19a: `loadSpawnChunkAndPlaceSpawn` (`server.cpp`) runs at server startup, before connections are handled. It generates the spawn chunk and the chunks two each way, so neighbouring trees have landed, then runs the same ground-finding, now `correctSpawnHeight`. Four runs of `test` all spawn at (0, 67, 0) with the same view; the camera's starting pitch can still follow the real mouse. **19b done:** GL calls are gone from `blocksLoader.cpp`, `model.cpp`, `chunk.cpp`, `gameLayer.cpp`, `gamePlayLogic.cpp`, `createConnection.cpp`, `renderSettings.cpp`, `UiEngine.cpp` and `glfwMain.cpp` (which now defines `GLFW_INCLUDE_NONE`: the window is a WebGPU surface and needs no GL header). New identifiers: a block or item texture slot (`gpuIds`, `gpuIdsItems`, a model's or skin's texture) is the wgpu2d texture id itself, 0 for none, in place of a bindless handle; a model's or item's mesh comes from `wgpuWorld::newMeshId()`, still in a field named `vao` until 19c. Textures are now freed (`wgpu2d::cleanupTextureId`) where GL deleted them: `clearAllTextures`, `clearAllModels`. The profiler is CPU only (the GL timer queries and `initGPUProfiler` went), and `errorReporting.cpp` (GL debug output only) is deleted. Left for 19c, as renderer machinery: chunks' `vao`, `transparentVao` and `lightsBuffer` (always 0, named only by `renderer.cpp`'s GL passes), `programData.GPUProfiler`, `skyBoxRenderer`, `shader.cpp`, `bigGpuBuffer` and `sunShadow`. Checked: the title menu matches pixel for pixel; `test` draws as before 19b (the same 88 chunks and 193071 opaque faces, with pixels differing only on swaying leaves and grass); `test2` draws its items and models; the shader reload runs the same sequence as milestone 20; no validation errors. One `test` run looked lower, with 52 chunks: the starting pitch followed the real mouse, and the two runs after it matched. A texture-pack reload (`clearAllTexturePacks`, forced once mid-game by a temporary edit) frees and reloads them, and the blocks, the hand and the hotbar draw the same afterwards. **19c done:** `renderer.cpp` (7056 lines to 2846) keeps what a frame computes on the CPU and hands to wgpuWorld: the time-of-day lighting, the frustum culling and chunk sort, the dropped block cubes, the `Lighting` values, the water timer, the entities' bones and instances, the crack decal's faces, the exposure update from the WebGPU reading, the lens flare (wgpu2d), the block geometry tables and the inventory icons. Gone with GL's passes: the shader structs and their uniforms, `FBO`, `QueryObject`, `renderShadow` and its unused frustum helpers (wgpuWorld's cascades come from `sunCascadeMatrix`), the bloom mip setup, the GL light-buffer copy, and `PointDebugRenderer` (GL points only). `renderer.h` keeps `Renderer` (its `ShadingSettings`, which the menus edit, moved up from the default shader: `renderer.shadingSettings`), `AdaptiveExposure` and `GyzmosRenderer` (lines only). Deleted: `shader.`_, `sunShadow.*` (wgpuWorld has its own cascades), `bigGpuBuffer.*` (switched off; `ChunkSystem::gpuBuffer` and the `BigGpuBuffer *` parameters went with it), chunks' `vao`, `transparentVao` and `lightsBuffer`, `ProgramData::GPUProfiler` and `sunRenderer`. `skyBoxRenderer.*` keeps only the sky colors (wgpuWorld re-bakes its skies when they change, so the "Refresh" button went), the sun and moon textures and `calculateSunPosition`. Models' and items' `vao` is now `mesh`. The debug panels lost the GL texture previews (GL names mean nothing to ImGui's WebGPU backend; the G-buffer views stay), and the metallic, roughness, "Sort chunks" and "Render Transparent" controls, which only GL's passes read. One behavior the GL code carried by accident: the icon pass returned early until the GL icon shader existed, which skipped the first call (made while the texture packs load, before `create`). A `created` flag keeps that order; without it the world started up early and `create`'s shader reload ran for real, shifting the reload test by one. Checked: the title menu matches pixel for pixel; `test` draws as before 19b (88 chunks, 193071 opaque faces, at most 0.04% of pixels off by more than 32, on swaying leaves and grass; a first run that started with the mouse elsewhere matched 19b's run with the same view); `test2` matches 19b; the shader reload runs milestone 20's sequence and its frames match 19b's; a forced texture-pack reload redraws all 208 icons and the frame after matches 19b's; no validation errors. **19d done:** nothing calls OpenGL, so its scaffolding is deleted: `nullGL.cpp`, `nullGLStubs.inl`, `nullGL.h` and `tools/genNullGL.py`; `thirdparty/glad` (and its links from the game, glui and the gl2d shim, and the includes in the shim and `shared/blocks.h`); ImGui's OpenGL backend (`imgui_impl_opengl3.`\*; ImGui draws through `wgpuImgui`, with `imgui_impl_glfw` for input); the 43 GLSL files under `resources/shaders/` (the WGSL under `webgpu/` is all that is loaded; the GLSL each pass was ported from is at the `opengl-final` tag); and `ShadingSettings::formatIntoGLSLcode`. `GLFW_INCLUDE_NONE` is now a compile definition of the game target, so no file gets the system GL header through GLFW (on Linux that header need not even be installed); the per-file defines went. Left on purpose: `thirdparty/imgui-docking/imgui/examples/` (vendored, never built, many backends' samples), comments that name the GL behavior a WebGPU pass matches, and the learning outlines' history (each section is tied to its commit). Checked: it builds with no glad on the include path; the title menu matches pixel for pixel; `test` draws 88 chunks and 193071 opaque faces as before (three earlier runs looked toward the horizon because the real mouse was moving; the two after matched); `test2` matches 19b; the shader reload runs milestone 20's sequence with its frames matching 19b's; a forced texture-pack reload redraws the icons, with differences only on swaying leaves and grass. |
+| 20  | Hot reload    | Done. `wgpuWorld::reloadShaders`, called from `Renderer::reloadShaders`: GL's `R` key, or a shading setting GL recompiles for (that check also fires once on entering a world). WGSL is baked into pipelines, so a reload rebuilds the pipelines and their layouts and nothing else. The five create functions that mixed the two are split: `create*Resources` (bind group layouts, buffers, samplers, the sky cubes and the bake's group) runs once at startup, and `createPipelineSet` (the eight pipeline functions) runs at startup and on each reload. Bind groups, the arena and the targets are untouched. All or nothing: `forEachReloadable` lists the 42 pipelines and 17 layouts. A reload moves them aside, builds a new set, and keeps the new one only if every pipeline was made; otherwise it releases what it made and puts the old set back. A WGSL error prints with its line (naga's message) and the game keeps drawing. The skies re-bake after a reload, as GL's reload redoes its sky textures. The block icons' and block textures' pipelines run once at load and are not reloaded. A reload takes about 20 ms. Checked by script, editing `post.wgsl` between `R` presses: a red tint appears on reload, a syntax error is reported and the tint stays, and restoring the file brings the normal image back. No other validation errors; the GL build compiles.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ### Lighting: ideas from Disney's principled BRDF
 
@@ -306,16 +314,16 @@ roughness 0.5; L0's `tools/brdfEnergy` prints the table). Distant sunlit ground 
 because of this. The game's sun strength and exposure were tuned
 on top of it.
 
-| # | Milestone | Depends on | Type |
-|---|---|---|---|
-| L0 | Lobe views and an energy check (done) | | Learning |
-| L1 | Burley diffuse | L0 | Learning |
-| L2 | The sky in the ambient light | L0 | Learning |
-| L3 | A water film on wet ground (clearcoat) | L2 | Mixed |
-| L4 | A material table per texture | | Game-specific |
-| L5 | Sheen | L1, L4 | Mixed |
-| L6 | Snow's soft diffuse, and light through leaves | L1 | Mixed |
-| L7 | **Left for later, needs work:** the sun's direction on the grass, and the ambient's weight | L0 | Look, fix |
+| #   | Milestone                                                                                  | Depends on | Type          |
+| --- | ------------------------------------------------------------------------------------------ | ---------- | ------------- |
+| L0  | Lobe views and an energy check (done)                                                      |            | Learning      |
+| L1  | Burley diffuse                                                                             | L0         | Learning      |
+| L2  | The sky in the ambient light                                                               | L0         | Learning      |
+| L3  | A water film on wet ground (clearcoat)                                                     | L2         | Mixed         |
+| L4  | A material table per texture                                                               |            | Game-specific |
+| L5  | Sheen                                                                                      | L1, L4     | Mixed         |
+| L6  | Snow's soft diffuse, and light through leaves                                              | L1         | Mixed         |
+| L7  | **Left for later, needs work:** the sun's direction on the grass, and the ambient's weight | L0         | Look, fix     |
 
 #### L0. Lobe views and an energy check
 
@@ -546,7 +554,9 @@ Three causes, from reading the code (not yet measured):
   little; it is a balance for the whole world, not the grass alone.
 
 **What to do, in two parts:**
+
 1. **The grass's sides** (a grass change; it could also be done as a
+
    meadow milestone). Drop the flip and light each blade by its real side,
    with a soft wrap rather than a cut: the face seen on the sun's side
    takes the diffuse, the face seen from the far side only what M3 lets
@@ -554,7 +564,9 @@ Three causes, from reading the code (not yet measured):
    gradient across the view: brighter looking away from the sun, darker
    with glowing tips looking toward it, as a real field looks. M3 now gives
    the backlit side its look, which G3 didn't have when it chose the flip.
+
 2. **The ambient's weight** (the whole world). The sun against the baked
+
    ambient, after L1 (the diffuse) and L2 (the sky in the ambient), which
    change the same balance. Only if blocks, not only the grass, look too
    flat.
@@ -679,13 +691,13 @@ hashed height, darker toward the root in whole steps. The blades already
 take a texel of the sprite each, and the dithers and the PSX snap are at the
 same grain. The demo's round cones are for S0 only.
 
-| # | Milestone | Depends on | Type |
-|---|---|---|---|
-| S0 | The demo in WGSL, on the grass tops, with a layer view (done) | | Learning |
-| S1 | Turf: the game's own version | S0 | Mixed |
-| S2 | Moss, cloth and hay: shells off any face | S1, L4 helps | Mixed |
-| S3 | A coat for the cat: fur on creatures | S0 | Mixed |
-| S4 | Trampled grass | S1 | Game-specific |
+| #   | Milestone                                                     | Depends on   | Type          |
+| --- | ------------------------------------------------------------- | ------------ | ------------- |
+| S0  | The demo in WGSL, on the grass tops, with a layer view (done) |              | Learning      |
+| S1  | Turf: the game's own version                                  | S0           | Mixed         |
+| S2  | Moss, cloth and hay: shells off any face                      | S1, L4 helps | Mixed         |
+| S3  | A coat for the cat: fur on creatures                          | S0           | Mixed         |
+| S4  | Trampled grass                                                | S1           | Game-specific |
 
 #### S0. The demo in WGSL, with a layer view
 
@@ -753,27 +765,27 @@ no distance where it starts. Part of it is there from the first block: a
 strand only reaches the last layer under its height, so fewer layers make
 shorter strands.
 
-| Blocks away | 8 layers | 16 | 32 | 64 |
-|---|---|---|---|---|
-| 3-4 | 0.56 | 0.48 | 0.44 | 0.43 |
-| 5-6 | 0.43 | 0.31 | 0.27 | 0.25 |
-| 7-8 | 0.45 | 0.26 | 0.19 | 0.17 |
-| 10-12 | 0.46 | 0.21 | 0.13 | 0.11 |
-| 12-14 | 0.44 | 0.17 | 0.09 | 0.06 |
-| 17-21 | 0.22 | 0.08 | 0.02 | 0.01 |
+| Blocks away | 8 layers | 16   | 32   | 64   |
+| ----------- | -------- | ---- | ---- | ---- |
+| 3-4         | 0.56     | 0.48 | 0.44 | 0.43 |
+| 5-6         | 0.43     | 0.31 | 0.27 | 0.25 |
+| 7-8         | 0.45     | 0.26 | 0.19 | 0.17 |
+| 10-12       | 0.46     | 0.21 | 0.13 | 0.11 |
+| 12-14       | 0.44     | 0.17 | 0.09 | 0.06 |
+| 17-21       | 0.22     | 0.08 | 0.02 | 0.01 |
 
 A dense lawn (every cell a strand), lit: the mean green level, and in
 brackets the share of pixels more than 24 levels from the 64-layer frame.
 Side by side the three frames look alike past 8 blocks; the 8-layer one
 shows its steps on the nearest strands.
 
-| Blocks away | 8 layers | 16 | 64 |
-|---|---|---|---|
-| 3-4 | 127 (8%) | 133 (2%) | 138 |
-| 6-8 | 140 (28%) | 152 (6%) | 158 |
-| 10-12 | 141 (46%) | 156 (16%) | 165 |
-| 12-14 | 143 (51%) | 157 (20%) | 168 |
-| 17-21 | 177 (17%) | 180 (8%) | 183 |
+| Blocks away | 8 layers  | 16        | 64  |
+| ----------- | --------- | --------- | --- |
+| 3-4         | 127 (8%)  | 133 (2%)  | 138 |
+| 6-8         | 140 (28%) | 152 (6%)  | 158 |
+| 10-12       | 141 (46%) | 156 (16%) | 165 |
+| 12-14       | 143 (51%) | 157 (20%) | 168 |
+| 17-21       | 177 (17%) | 180 (8%)  | 183 |
 
 **The cost.** Looking down (pitch -60) at that lawn filling the screen, 1920
 by 1048, the same dense strands, shells out to 13 blocks, an M6, the present
@@ -784,11 +796,11 @@ within 0.7 ms of each other (128 with the prepass was run once, and is
 still inside that 8 to 12):
 
 | Layers | Prepass on, ms | Prepass off, ms |
-|---|---|---|
-| 128 | 11.2 | 17.9 |
-| 256 | 12.6 | 25.1 |
-| 512 | 18.2 | 37.7 |
-| 1024 | 28.7 | |
+| ------ | -------------- | --------------- |
+| 128    | 11.2           | 17.9            |
+| 256    | 12.6           | 25.1            |
+| 512    | 18.2           | 37.7            |
+| 1024   | 28.7           |                 |
 
 That is 0.021 ms a layer with the prepass and 0.05 without: the prepass
 makes a layer 2.4 times cheaper. Carried down to the counts in question, an
@@ -942,6 +954,7 @@ list below waits until that looks right.
 
 **What is in.** In
 [`chunkFaces.wgsl`](../resources/shaders/webgpu/chunkFaces.wgsl):
+
 - The ground under **green** grass takes the roots' colour
   (`grassRootColour`, a dark olive), keeping its own texels' light and dark
   against the picture's mean (`grassGroundTint`). Under a tuft at every
@@ -975,6 +988,7 @@ world (dark green squares under `test2`'s yellow tufts), the false mean and
 the far cards' straight rows; all three are fixed above.
 
 **Later:**
+
 - **Distance.** Look at a tuft field from far: the far cards on the tinted
   ground and the hand-off from the near bush. The light band toward the
   horizon in the snapshot's view is the far cards, not ground (the ground
@@ -1040,6 +1054,7 @@ snapped to the texel grid (as `bladeGroundShaded`'s dither is) keeps the two
 from clashing. The bench keeps both kinds of picture as a switch, to see it.
 
 **The switches,** each on its own so they can be mixed:
+
 - Geometry: none, the card bush, the generated blades (`vs_blade`), curved
   blades made on the GPU (G3), shells (S0); and per band (near, middle,
   far), which of them.
@@ -1052,14 +1067,14 @@ from clashing. The bench keeps both kinds of picture as a switch, to see it.
   the hand-off distances.
 - Wind: off, each blade's own sway, gusts rolling across the field.
 
-| # | Milestone | Depends on | Type |
-|---|---|---|---|
-| G0 | The bench: GPU timing, bookmarks, presets, a contact sheet | | Learning |
-| G1 | What exists, as switches | G0 | Learning |
-| G2 | Pixel blades at the blocks' texel density | G1 | Mixed |
-| G3 | Curved blades made on the GPU, clumped | G1 | Learning |
-| G4 | Colour from root to tip, gusts, light through | G3, L6 helps | Learning |
-| G5 | Bands: a technique per distance | G2 or G3 | Mixed |
+| #   | Milestone                                                  | Depends on   | Type     |
+| --- | ---------------------------------------------------------- | ------------ | -------- |
+| G0  | The bench: GPU timing, bookmarks, presets, a contact sheet |              | Learning |
+| G1  | What exists, as switches                                   | G0           | Learning |
+| G2  | Pixel blades at the blocks' texel density                  | G1           | Mixed    |
+| G3  | Curved blades made on the GPU, clumped                     | G1           | Learning |
+| G4  | Colour from root to tip, gusts, light through              | G3, L6 helps | Learning |
+| G5  | Bands: a technique per distance                            | G2 or G3     | Mixed    |
 
 #### G0. The bench
 
@@ -1092,6 +1107,7 @@ the difference is steady to a tenth of a millisecond; one command makes a
 contact sheet of two presets.
 
 **Built (2026-11-19),** in `grassBench.cpp` and `wgpuWorld.cpp`:
+
 - **The timestamps work here.** The M6 offers `TimestampQuery` through Metal
   (wgpu-native 24.0.3), inside encoders too, and the device now asks for it.
   wgpu-native has no getter for the timestamp period, so the timer checks
@@ -1141,10 +1157,10 @@ contact sheet of two presets.
 window is 500×500 without it), from "Eye level", 1500 frames a run, two runs
 each, the mean of the last 120 readings:
 
-| Preset | grass | its count pass | opaque | frame |
-|---|---|---|---|---|
-| Cards | 2.648, 2.608 ms (spread 0.15, 0.17) | 2.30, 2.29 | 0.89, 0.89 | 9.99, 9.83 |
-| No grass | 0.015, 0.025 (the empty pass) | none | 2.12, 2.09 | 6.36, 6.25 |
+| Preset   | grass                               | its count pass | opaque     | frame      |
+| -------- | ----------------------------------- | -------------- | ---------- | ---------- |
+| Cards    | 2.648, 2.608 ms (spread 0.15, 0.17) | 2.30, 2.29     | 0.89, 0.89 | 9.99, 9.83 |
+| No grass | 0.015, 0.025 (the empty pass)       | none           | 2.12, 2.09 | 6.36, 6.25 |
 
 The card bush's grass pass reads the same to 0.04 ms from run to run (the
 standard error of a mean of 120 readings is about 0.015), which is G0's tenth of a
@@ -1202,6 +1218,7 @@ untie them.
 is in this section.
 
 **Built (2026-11-20).**
+
 - **Untied.** `wgpuWorld::GrassTechniques` (`setGrassTechniques`) holds a
   band mask (1 near, 2 middle, 4 far) for the card bush and one for the
   blades, so the old "the bush replaces the blades when loaded" is now the
@@ -1238,17 +1255,17 @@ is in this section.
 chunks and 2.07M faces (the TSV says so, P8). Eye level, the mean of 120
 readings in ms:
 
-| Preset | grass pass (spread) | shadow 0 | frame | triangles | fragments (on top) |
-|---|---|---|---|---|---|
-| Cards (all on, the game) | 0.49 (0.04) | 0.60 | 9.49 | 78.8k | 3.13M (294k) |
-| Bare ground | 0 | 0.22 | 8.91 | 0 | 0 |
-| Only bush | 0.56 (0.06) | 0.45 | 9.27 | 78.8k | 2.80M (283k) |
-| Only blades | 0.36 (0.04) | 0.32 | 9.16 | 68.4k | 0.52M (228k) |
-| Only shells (16 layers) | 0.40 (0.07) | 0.25 | 9.39 | 15.6k | 0.84M (242k) |
-| Only far cards | 0 | 0.29 | 8.94 | | |
-| Only ground tint | 0 | 0.22 | 8.94 | | |
-| Only ground shade | 0 | 0.22 | 8.82 | | |
-| Bush near + blades | 0.47 (0.06) | | 9.41 | 71.2k | 2.65M (282k) |
+| Preset                   | grass pass (spread) | shadow 0 | frame | triangles | fragments (on top) |
+| ------------------------ | ------------------- | -------- | ----- | --------- | ------------------ |
+| Cards (all on, the game) | 0.49 (0.04)         | 0.60     | 9.49  | 78.8k     | 3.13M (294k)       |
+| Bare ground              | 0                   | 0.22     | 8.91  | 0         | 0                  |
+| Only bush                | 0.56 (0.06)         | 0.45     | 9.27  | 78.8k     | 2.80M (283k)       |
+| Only blades              | 0.36 (0.04)         | 0.32     | 9.16  | 68.4k     | 0.52M (228k)       |
+| Only shells (16 layers)  | 0.40 (0.07)         | 0.25     | 9.39  | 15.6k     | 0.84M (242k)       |
+| Only far cards           | 0                   | 0.29     | 8.94  |           |                    |
+| Only ground tint         | 0                   | 0.22     | 8.94  |           |                    |
+| Only ground shade        | 0                   | 0.22     | 8.82  |           |                    |
+| Bush near + blades       | 0.47 (0.06)         |          | 9.41  | 71.2k     | 2.65M (282k)       |
 
 Looking down (60 cells): bush 0.63, blades 0.33, shells 0.75 ms (1.5M
 fragments: the layers fill the screen there).
@@ -1290,16 +1307,16 @@ that, two runs can differ everywhere by the world's weather alone.)
 **What each technique touches outside the grass code,** the interface a
 grass-only project has to provide:
 
-| Technique | Uniforms (`world.wgsl`) | Buffers and textures | Passes | From the CPU |
-|---|---|---|---|---|
-| All of them | `positionInt`, `positionFloat`, `viewProjection`, `grassSwitches` | group 2: the grass cells (`vec4i`: block, light byte, sprite texture index, tuft bit, band) | | the cells: `findGrassCells` over chunk blocks (grass on a grass block, bare grass tops), `collectGrassCells`, `grassCellsInView`; the bands (`grassBandStart`) |
-| Card bush | `bush` (first corner row, quads, far share, atlas), `grass.x` (reach), `grass.w` (clumps), `shadowMatrices[0]` | corner tables (`vertexUV`, `bushAtlasUV`, `vertexColor[6]`, `textureLayers`); the card atlas (albedo, normal, material) through `mixRooibos` | shadow cascade 0, prepass, colour (G-buffer, `fs_main`), count | `grassCardBench.glb` loaded into the corner table (`setGrassBush`), `sortBushCardsLargestFirst`, `bushCardsForBand`, the Grass detail setting's far share |
-| Blades | `grass` (reach, wind, density, clumps), `animation` (the clock), `shadowMatrices[0]` | `textureLayers`, the block texture array (a texel of the tall-grass sprite) | shadow cascade 0, prepass, colour, count | per group: blades per cell, segments (`grassTuftSegments`, `grassClumpSegments`) |
-| Shells | `shellShape`, `shellStrands`, `shellPush`, `shellColour`, `shellShade`, `view` | none beyond the cells | prepass, colour (own `fs_shell`, but `shade` for light), count | `ShellSettings` |
-| Ground tint, ground shade | `grass` | the block texture array's last mip (`pictureMean`) | colour, in `shade` | the chunk mesher's flags: bit 3 on a grass top open to the air or under a tuft, and bit 15 of y under a tuft (`chunk.cpp`) |
-| Root fade | | | colour, in `shade` | |
-| Far cards | `grassFar` (fade start and end) | the chunk meshes' tall-grass faces (flag bit 2), the block texture array (`pictureMean` for the recolour) | every shadow cascade, prepass, colour | `setGrassFarCards` from the Grass detail setting and `lodFullDetailChunks` |
-| Hand-off (sprites to near grass) | `grass.x` | | `faceVertex` in every pass | |
+| Technique                        | Uniforms (`world.wgsl`)                                                                                        | Buffers and textures                                                                                                                         | Passes                                                         | From the CPU                                                                                                                                                   |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| All of them                      | `positionInt`, `positionFloat`, `viewProjection`, `grassSwitches`                                              | group 2: the grass cells (`vec4i`: block, light byte, sprite texture index, tuft bit, band)                                                  |                                                                | the cells: `findGrassCells` over chunk blocks (grass on a grass block, bare grass tops), `collectGrassCells`, `grassCellsInView`; the bands (`grassBandStart`) |
+| Card bush                        | `bush` (first corner row, quads, far share, atlas), `grass.x` (reach), `grass.w` (clumps), `shadowMatrices[0]` | corner tables (`vertexUV`, `bushAtlasUV`, `vertexColor[6]`, `textureLayers`); the card atlas (albedo, normal, material) through `mixRooibos` | shadow cascade 0, prepass, colour (G-buffer, `fs_main`), count | `grassCardBench.glb` loaded into the corner table (`setGrassBush`), `sortBushCardsLargestFirst`, `bushCardsForBand`, the Grass detail setting's far share      |
+| Blades                           | `grass` (reach, wind, density, clumps), `animation` (the clock), `shadowMatrices[0]`                           | `textureLayers`, the block texture array (a texel of the tall-grass sprite)                                                                  | shadow cascade 0, prepass, colour, count                       | per group: blades per cell, segments (`grassTuftSegments`, `grassClumpSegments`)                                                                               |
+| Shells                           | `shellShape`, `shellStrands`, `shellPush`, `shellColour`, `shellShade`, `view`                                 | none beyond the cells                                                                                                                        | prepass, colour (own `fs_shell`, but `shade` for light), count | `ShellSettings`                                                                                                                                                |
+| Ground tint, ground shade        | `grass`                                                                                                        | the block texture array's last mip (`pictureMean`)                                                                                           | colour, in `shade`                                             | the chunk mesher's flags: bit 3 on a grass top open to the air or under a tuft, and bit 15 of y under a tuft (`chunk.cpp`)                                     |
+| Root fade                        |                                                                                                                |                                                                                                                                              | colour, in `shade`                                             |                                                                                                                                                                |
+| Far cards                        | `grassFar` (fade start and end)                                                                                | the chunk meshes' tall-grass faces (flag bit 2), the block texture array (`pictureMean` for the recolour)                                    | every shadow cascade, prepass, colour                          | `setGrassFarCards` from the Grass detail setting and `lodFullDetailChunks`                                                                                     |
+| Hand-off (sprites to near grass) | `grass.x`                                                                                                      |                                                                                                                                              | `faceVertex` in every pass                                     |                                                                                                                                                                |
 
 And the light: every technique but the shells' own albedo goes through
 `fs_main` and `shade` (the sun's cascades, the sky light, point lights,
@@ -1335,6 +1352,7 @@ bush at the same density of cover.
 (`GrassTechniques::curvedBlades`, `grassSwitchCurved` in `grass.wgsl`),
 worked out in the vertex stage as `vs_blade` was, on the same cells and
 draws:
+
 - Each blade a quadratic Bezier from the root through a point over it to the
   tip. The tip leans and takes the wind, and keeps the blade's length, so a
   blade bent far droops and a long lean arches.
@@ -1482,6 +1500,7 @@ test2 bookmarks, view 50, LOD 5): grass pass 3.5-3.8 ms at reach 32 and
 take 0.5-0.6 ms at reach 32, so there is about 3 ms to spend on looks.
 
 **What is wrong now,** from G3's contact sheet and in the game:
+
 - **Colour.** Blades take the tall-grass sprite's texels: straw on test2's
   yellow-grass lawn, and an even light green with little change from root
   to tip.
@@ -1516,18 +1535,18 @@ Blender makes the flowers, seed heads and small plants (M6), the blade
 shapes (M2) and the pictures for far cards (M7), and one low-poly clump to
 test against the blades (M0).
 
-| # | Milestone | Depends on | Type |
-|---|---|---|---|
-| M0 | Blender from scripts: budgets, previews, export | | Tooling, learning |
-| M1 | Colour from root to tip, dry blades (G4, first part) | G3 | Look |
-| M2 | Blade shapes drawn in Blender | M0 | Look, learning |
-| M3 | Light through the blades, a sheen (G4, L6) | M1 | Look |
-| M4 | Gusts that travel (G4) | G3 | Look |
-| M5 | The ground between the clumps | M1 | Look, fix |
-| M6 | Flowers and seed heads as small models | M0, M1 | Look, learning |
-| M7 | Far cards made from the near grass | M1, M2 | Look, speed |
-| M8 | Bands: curved blades near, cards beyond (G5) | M7 | Mixed |
-| M9 | Grass that parts where the player walks (S4) | G3 | Look |
+| #   | Milestone                                            | Depends on | Type              |
+| --- | ---------------------------------------------------- | ---------- | ----------------- |
+| M0  | Blender from scripts: budgets, previews, export      |            | Tooling, learning |
+| M1  | Colour from root to tip, dry blades (G4, first part) | G3         | Look              |
+| M2  | Blade shapes drawn in Blender                        | M0         | Look, learning    |
+| M3  | Light through the blades, a sheen (G4, L6)           | M1         | Look              |
+| M4  | Gusts that travel (G4)                               | G3         | Look              |
+| M5  | The ground between the clumps                        | M1         | Look, fix         |
+| M6  | Flowers and seed heads as small models               | M0, M1     | Look, learning    |
+| M7  | Far cards made from the near grass                   | M1, M2     | Look, speed       |
+| M8  | Bands: curved blades near, cards beyond (G5)         | M7         | Mixed             |
+| M9  | Grass that parts where the player walks (S4)         | G3         | Look              |
 
 **Order:** M0 first (each later model starts as a script). Then M1 and M5,
 the two faults seen most. Then M2, M3, M4 and M6, then M7 and M8. When M8
@@ -1541,6 +1560,7 @@ Scripts under `tools/blender/`, run headless:
 install,
 `~/Library/Application Support/Steam/steamapps/common/Blender/Blender.app/Contents/MacOS/Blender`.
 That is how `grass_medium_01_1k.blend` was read on 2026-11-22. The scripts:
+
 - **A budget report per object:** triangles, cards (quads with a cut-out
   picture), vertices after the loader's joins, size in blocks, texels a
   block of each picture, and an estimate of overdraw (an orthographic render
@@ -1548,7 +1568,7 @@ That is how `grass_medium_01_1k.blend` was read on 2026-11-22. The scripts:
 - **A preview image:** the model next to a 1×1×1 block, from the bench's
   eye-level and looking-down angles, so a change can be judged without
   starting the game.
-- **Export to `.glb` the way `model.cpp` reads it:** Assimp, each card one
+- **Export to** `.glb` **the way** `model.cpp` **reads it:** Assimp, each card one
   quad (glTF stores triangles and the loader pairs them back into quads),
   the card atlas in the second UV set, one Blender unit a block, Y up (the
   glTF exporter converts Blender's Z up), transforms applied.
@@ -1572,6 +1592,7 @@ meshes have a place in the lawn or only among it (M6).
 
 **The low-poly clump test (2026-11-22).** Built live in Blender through
 the connector and kept as scripts in `tools/blender/`:
+
 - `measure_clumps.py` reads the asset's blades (each loose part one
   blade): roots within 1-3 cm of a clump's middle, lean from upright
   15-60 degrees (10th to 90th percentile), the tip's distance from the
@@ -1604,17 +1625,18 @@ The contact sheet ("Curved blades" against "Clump 32", test2 meadow and
 lawn bookmarks, view 50, LOD 1, reach 32; frames 1920×1048, the world
 drawn at 1440×786, render scale 75%):
 
-| | Curved blades | Low-poly clump | Card bush (G3's sheet) |
-|---|---|---|---|
-| Grass pass, eye level and horizon | 0.54-0.62 ms | 1.94-2.32 ms | 3.2-3.3 ms |
-| Grass pass, looking down | 0.38-0.48 ms | 0.99-1.09 ms | |
-| Triangles, eye level | 196-198k | 807-840k | 1.1M |
-| Fragments shaded, eye level | 1.15-1.32M | 3.9-4.9M | |
-| Frame, eye level and horizon | 11.1-13.0 ms | 12.7-15.6 ms | |
+|                                   | Curved blades | Low-poly clump | Card bush (G3's sheet) |
+| --------------------------------- | ------------- | -------------- | ---------------------- |
+| Grass pass, eye level and horizon | 0.54-0.62 ms  | 1.94-2.32 ms   | 3.2-3.3 ms             |
+| Grass pass, looking down          | 0.38-0.48 ms  | 0.99-1.09 ms   |                        |
+| Triangles, eye level              | 196-198k      | 807-840k       | 1.1M                   |
+| Fragments shaded, eye level       | 1.15-1.32M    | 3.9-4.9M       |                        |
+| Frame, eye level and horizon      | 11.1-13.0 ms  | 12.7-15.6 ms   |                        |
 
 (The clump's lawn eye-level tile was flagged "scene moved".)
 
 What the tiles show:
+
 - **At eye level the clump is a mown lawn.** A carpet of fine blades, even
   in height, with no tufts standing out of it. The curved blades' field
   has clumps of different heights and leans and reads as a meadow.
@@ -1687,6 +1709,7 @@ On by default (`GrassTechniques::bladeColour`, switch bit 512); the bench
 preset "Curved plain" (`bladeColour = 0`) is the G3 look to compare with.
 It changes only the Curved blades style: the default style since M0, the
 mesh clump, keeps its colour from the card atlas.
+
 - **One texel per blade, not one per height.** The vertex stage already
   picks an opaque texel of the sprite for each blade (`in.uv`). The
   gradient is built from that texel, so the blades of a tuft differ from
@@ -1730,10 +1753,10 @@ screenshots (a table read per vertex costs nothing worth timing).
 (`GrassTechniques::bladeShapes`, switch bit 1024); the bench preset
 "Curved one kind" (`bladeShapes = 0`) is G3's single blade, to compare
 with "Curved blades".
+
 - **The curves, in Blender.** `tools/blender/blade_profiles.py` draws six
   kinds in the collection "M2 blade profiles" (live through the connector,
-  or headless: `Blender -b --factory-startup --python
-  tools/blender/blade_profiles.py`). Each kind is two Bezier curves: its
+  or headless: `Blender -b --factory-startup --python tools/blender/blade_profiles.py`). Each kind is two Bezier curves: its
   **outline**, half its width along its length (1 = the game's blade
   width), drawn mirrored and wider than life; and its **spine**, how it
   curls seen from the side, with each point's tilt as the twist. Beside
@@ -1757,7 +1780,7 @@ with "Curved blades".
   one vertex, a point. The script reports any outline that turns back down
   or crosses the middle (it is read as a width at each height); a small
   overshoot from an automatic handle reads as flat.
-- **In `bladeVertex`.** Half a clump's blades take the clump's main kind
+- **In** `bladeVertex`**.** Half a clump's blades take the clump's main kind
   (`BladeClump::kind`, picked among all but the stalk), the rest any kind
   by its share, so each clump is a mix with one kind leading. A bare top's
   short grass keeps a quarter of its stalks; tufts keep all of theirs. The
@@ -1775,6 +1798,7 @@ with "Curved blades".
 
 What the screenshots show (test2Tmp meadow and lawn eye-level bookmarks,
 "Curved blades" against "Curved one kind", 1280×720, view 12):
+
 - **The meadow** goes from one blade copied to a mix: broad blades among
   the fine ones, tips curling over, pale seed stalks standing out of the
   tufts.
@@ -1807,6 +1831,7 @@ Rendering, Grass; `grassSunGlow`), and `OURCRAFT_GRASS_SUN_GLOW=0|1` for
 test runs, added to test whether M3 is behind the distant blinking (M8's
 notes). Bug snapshots now record flowers, far cards and sun glow on a
 "Grass:" line.
+
 - **The sun's light** is its own function now, `sunColourAt` in
   `lighting.wgsl` (the colour `sunLight` used: less with little sky
   light, weaker with the sun low), so the glow takes the same light as
@@ -1827,8 +1852,7 @@ notes). Bug snapshots now record flowers, far cards and sun glow on a
 - **The sheen:** a narrow Blinn-Phong lobe (exponent 90) on the
   interpolated rounded normal, with a waxy skin's Fresnel (F0 0.04 rising
   to grazing), the sun's colour a quarter of the way to the blade's hue.
-  It is gone with the sun behind the eye (`smoothstep(-0.5, 0.2,
-  dot(-V, L))`), so looking away nothing changes. It is faint next to the
+  It is gone with the sun behind the eye (`smoothstep(-0.5, 0.2, dot(-V, L))`), so looking away nothing changes. It is faint next to the
   glow: it shows on blades that curl over and on thin edges.
 - **Kept out of bloom:** each part is capped in luminance (glow 0.7,
   sheen 0.45), under what the bloom filter takes as bright; no halo shows
@@ -1842,6 +1866,7 @@ What the screenshots show (test2Tmp at 40,70,40, yaw 264 facing the
 sun and 84 away, pitch -10, the sun about 11° up: the bench's day time
 0.03 through a temporary `resources/grassBench.txt`, "Curved no light"
 against "Curved blades", 1280×720, view 12):
+
 - **Facing the sun** the field goes from a flat dark green to blades
   whose tips and thin edges glow yellow-green against darker bases, most
   toward the sun; 55% of the field's pixels change, the mean rises from
@@ -1890,6 +1915,7 @@ On by default (`GrassTechniques::clumpShade`, switch bit 4096, preset key
 bench preset "Curved checkerboard" (`clumpShade = 0`) is the dither, to
 compare with "Curved blades". It sits under the existing `groundShade`
 switch: with that off there is no shade either way.
+
 - **One shade per texel.** The top's texel (16 a block) is found from the
   fragment, and everything is worked out at its middle, so the shade is
   whole texels on the blocks' grid and stays put as the camera moves.
@@ -1928,6 +1954,7 @@ switch: with that off there is no shade either way.
 What the screenshots show (test2Tmp at 40,70,40 and 179,70,-26, eye level
 pitch -13.5 and looking down pitch -60, sun held at 0.444, 1280×720, view
 12; the build before against the build after):
+
 - **Looking down on the lawn** the checkerboard is gone: dark soil, darker
   in ragged blots under the clumps, and no regular pattern. With the blades
   hidden (a temporary preset, `bladeBands = 0`) the ground's mean in the
@@ -1971,9 +1998,9 @@ bit 8192, preset key `flowers`, the bench panel's "Flowers and seed heads
 test runs). The bench preset "Curved no flowers" (`flowers = 0`) is M5's
 look, to compare with "Curved blades". They are drawn wherever the grass's
 cells are, whatever the grass style.
+
 - **The models, in Blender.** `tools/blender/build_flowers.py` (live
-  through the connector, or headless: `Blender -b --factory-startup
-  --python tools/blender/build_flowers.py`) builds four kinds of crossed
+  through the connector, or headless: `Blender -b --factory-startup --python tools/blender/build_flowers.py`) builds four kinds of crossed
   cards in the collection "M6 flowers", beside a block, and exports
   `resources/assets/models/flowerDaisy.glb`, `flowerButtercup.glb`,
   `flowerBellflower.glb` and `flowerSeedHead.glb`: a daisy (a stem, a flat
@@ -2033,6 +2060,7 @@ cells are, whatever the grass style.
 What the screenshots show (test2Tmp meadow 40,70,40 and lawn 179,70,-26,
 yaw 84, pitch -13.5 and -60, sun held at 0.444, clear weather, 1280×720,
 view 12; with `OURCRAFT_GRASS_FLOWERS=0` to compare):
+
 - **The meadow at eye level:** white daisies, purple spikes, buttercups and
   a few seed heads among the blades, in patches, with blocks of plain grass
   between; purple dots carry on into the middle distance. Daisies in the
@@ -2075,9 +2103,9 @@ test runs). The bench preset "Curved old far cards" (`bladeCards = 0`) is
 the old look, to compare with "Curved blades". It only applies with curved
 blades: the mesh clump and the card bush keep the old far cards, which
 match their own near grass.
+
 - **The pictures.** `tools/blender/build_far_cards.py` (live through the
-  connector, or headless: `Blender -b --factory-startup --python
-  tools/blender/build_far_cards.py`) builds a tuft of curved blades as
+  connector, or headless: `Blender -b --factory-startup --python tools/blender/build_far_cards.py`) builds a tuft of curved blades as
   `bladeVertex` does: the spot sequence, the pull toward a clump's middle,
   heights, leans and the Bezier, M2's kinds and curl from
   `grassBladeShapes.wgsl` (parsed, so a new table is picked up), and M1's
@@ -2133,6 +2161,7 @@ clear weather; test2Tmp lawn and meadow bookmarks, and the same raised 6
 blocks and looking down 12 degrees through a temporary
 `resources/grassBench.txt`, since at eye level the field past the reach is
 a few rows of pixels under the horizon):
+
 - **The yellow lawn, raised.** Old: past the reach a flat rusty-orange
   band of blobs, a different colour from the golden blades. New: tufts of
   the blades' gold carry on to the horizon. Stepped forward 4 blocks at a
@@ -2161,15 +2190,15 @@ horizon, the looking-down views left out as they show no far grass; frames
 1920×1080, view 50, LOD 1, Grass detail medium, reach 32, 120 GPU readings
 a tile):
 
-| | Old far cards | Blade cards | Difference |
-|---|---|---|---|
-| Lawn horizon: opaque pass | 7.10 ms | 7.06 ms | -0.04 |
-| Lawn horizon: shadow 2 | 5.19 ms | 5.36 ms | +0.18 |
-| Lawn horizon: frame | 12.35 ms | 12.25 ms | -0.10 |
-| Lawn eye level: opaque pass | 10.09 ms | 10.18 ms | +0.08 |
-| Lawn eye level: shadow 2 | 5.48 ms | 5.52 ms | +0.04 |
-| Lawn eye level: frame | 15.50 ms | 15.52 ms | +0.02 |
-| Grass pass (blades), all four | 0.97-1.13 ms | 0.97-1.12 ms | none |
+|                               | Old far cards | Blade cards  | Difference |
+| ----------------------------- | ------------- | ------------ | ---------- |
+| Lawn horizon: opaque pass     | 7.10 ms       | 7.06 ms      | -0.04      |
+| Lawn horizon: shadow 2        | 5.19 ms       | 5.36 ms      | +0.18      |
+| Lawn horizon: frame           | 12.35 ms      | 12.25 ms     | -0.10      |
+| Lawn eye level: opaque pass   | 10.09 ms      | 10.18 ms     | +0.08      |
+| Lawn eye level: shadow 2      | 5.48 ms       | 5.52 ms      | +0.04      |
+| Lawn eye level: frame         | 15.50 ms      | 15.52 ms     | +0.02      |
+| Grass pass (blades), all four | 0.97-1.13 ms  | 0.97-1.12 ms | none       |
 
 - The far cards are chunk faces, so their cost is in the opaque pass and
   the shadow cascades, not the grass pass, which is unchanged.
@@ -2208,6 +2237,7 @@ bench presets "Curved all blades" (`bands = 0`) and "Curved all blades
 48" are the old layout, to set beside "Curved blades" and "Curved 48";
 "Clump 48" is the mesh clump at the same reach. `OURCRAFT_GRASS_REACH`
 holds the reach outside the bench, for test runs.
+
 - **What moves.** A tuft's curved blades give way to M7's cards from 24
   to 29.5 blocks, a texel at a time on both sides as before
   (`bladeSpriteShare`, from `u.grassBands`), and the tufts' blade draws
@@ -2253,17 +2283,18 @@ GPU timestamps; no tile flagged "scene moved", and each bookmark's cells
 and opaque faces match across the four presets. In ms (eye level and
 horizon; meadow / lawn):
 
-| | Banded curved | All curved | Mesh clump | Card bush |
-|---|---|---|---|---|
-| Grass pass, eye level | 0.92 / 0.92 | 0.99 / 0.98 | 5.07 / 4.67 | 8.24 / 7.37 |
-| Grass pass, horizon | 0.81 / 0.87 | 0.88 / 0.92 | 5.10 / 4.58 | 8.29 / 7.16 |
-| Shadow 0 (near cascade, the near grass's shadows), eye level | 1.46 / 1.36 | 1.59 / 1.45 | 2.24 / 2.20 | 3.75 / 3.67 |
-| Frame, eye level | 8.76 / 8.45 | 9.04 / 8.65 | 13.15 / 12.45 | 16.81 / 15.53 |
-| Frame, horizon | 8.34 / 8.14 | 8.64 / 8.35 | 12.82 / 12.07 | 16.38 / 15.04 |
-| Triangles (grass), eye level | 527k / 478k | 572k / 513k | 1.92M / 1.67M | 2.51M / 2.19M |
+|                                                              | Banded curved | All curved  | Mesh clump    | Card bush     |
+| ------------------------------------------------------------ | ------------- | ----------- | ------------- | ------------- |
+| Grass pass, eye level                                        | 0.92 / 0.92   | 0.99 / 0.98 | 5.07 / 4.67   | 8.24 / 7.37   |
+| Grass pass, horizon                                          | 0.81 / 0.87   | 0.88 / 0.92 | 5.10 / 4.58   | 8.29 / 7.16   |
+| Shadow 0 (near cascade, the near grass's shadows), eye level | 1.46 / 1.36   | 1.59 / 1.45 | 2.24 / 2.20   | 3.75 / 3.67   |
+| Frame, eye level                                             | 8.76 / 8.45   | 9.04 / 8.65 | 13.15 / 12.45 | 16.81 / 15.53 |
+| Frame, horizon                                               | 8.34 / 8.14   | 8.64 / 8.35 | 12.82 / 12.07 | 16.38 / 15.04 |
+| Triangles (grass), eye level                                 | 527k / 478k   | 572k / 513k | 1.92M / 1.67M | 2.51M / 2.19M |
 
 Looking down (60 or 30 tufts in view) every style is under 1.2 ms of
 grass pass and the bands change nothing (no tuft is past 24 blocks).
+
 - **Within budget, by far.** The card bush read 7.2-8.3 ms here, its
   budget's own 7.0-8.2. The banded curved style's grass pass is 0.8-0.9
   ms, a ninth of it; with the near cascade's shadows, 2.2-2.4 ms against
@@ -2300,9 +2331,9 @@ as a patch outside the repo, at
 commit and also holds the timed test's table and recommendation.
 
 **Open problem: distant blinking.** Seen at bug snapshot
-`bugSnapshots/2026-11-23_13-55-53` (test2Tmp, `OURCRAFT_SPAWN=60,79,0
-OURCRAFT_LOOK=209.7,-16.1`, 12:57, clear). It shows only once the game
+`bugSnapshots/2026-11-23_13-55-53` (test2Tmp, `OURCRAFT_SPAWN=60,79,0 OURCRAFT_LOOK=209.7,-16.1`, 12:57, clear). It shows only once the game
 has run a few seconds, standing still:
+
 - The far grass cards blink, as if drawn and then gone.
 - In the distance, the shadows of the house and the trees flick between
   two positions, back and forth.
@@ -2313,19 +2344,25 @@ has run a few seconds, standing still:
   problem is likely in M7 as committed, not only in M8.
 
 Tried, none of which fixed it:
+
 1. **Two far shadow maps with a fade.** The far cascade is drawn again
+
    only now and then (the sun moving 0.2°, every 60 frames, or the player
    moving 8 blocks). It got a second map, and the shadows faded from the
    older map to the newer over 36 frames. Watching a test run, the user saw
    the grass look fixed (that run had sway off) but the house and tree
    shadows still blinked. With sway on in the user's own game, the grass
    blinked again.
+
 2. **The far cards' detail level picked by distance.** The guess was that
+
    sway shears a far card (its top moves, its foot doesn't). That changes
    which mip level the texture derivatives pick, flipping a card between
    its sharp blades and the next level's filled-in blob. Picking the level
    from distance alone made no measurable difference with sway on.
+
 3. **The shadow grid turned about a point near the player.** The shadow
+
    maps' light space turned about the world origin, so as the sun moved,
    the texel grid slid across the world by the angle times the player's
    distance from the origin. That is about 0.35 blocks a far redraw at the
@@ -2335,6 +2372,7 @@ Tried, none of which fixed it:
 What was measured: frames in a row at the snapshot spot, with the sun
 moving at the world clock's speed. A test-only `OURCRAFT_DAY_SPEED` let
 `OURCRAFT_DAY_TIME` run on from 0.29; it was rolled back too.
+
 - With sway off, the ground at the house's foot gets lighter and darker
   by turns every 3 frames or so, as the sun moves one way. In mean
   brightness over that patch: 100 102 100 101 97 99 98 99 95 94 95 92 90 91
@@ -2348,6 +2386,7 @@ moving at the world clock's speed. A test-only `OURCRAFT_DAY_SPEED` let
   likely not the cause.
 
 Still to check:
+
 - Whether the blink keeps time with the far map's redraws or with each
   frame's cascade 1 matrix (`sunCascadeMatrix`, refit every frame as the
   sun turns).
@@ -2359,6 +2398,7 @@ Still to check:
 
 **2026-11-23, rolling back M8 didn't stop it; M3's switch didn't either.**
 Two more fixes for the house and tree shadows:
+
 - Another agent's: each cascade's box held on a world point and re-snapped
   only when the camera moved a texel. It didn't work for the user, and was
   taken out (kept as `other-agent-shadow-grid.patch` in this session's
@@ -2376,6 +2416,7 @@ second frame) were saved and each pixel counted when it changed and came
 back two frames later. At view 24 (frames 500-740) and view 50 (frames
 1500-1740, about 20 s in), with the old sun and the stepped one, **the
 house and the ground under the trees didn't flick.** What flicks is:
+
 - the swaying grass
 - the undersides of the tree canopies (the leaves wander on sines,
   `animatedCorner`, so their shadow on themselves moves)
@@ -2411,6 +2452,7 @@ Checked by frames at the snapshot spot (view 50, 1920x1080, the sun
 running, frames 1500-1650; saving every frame slows the game to 6 fps,
 but the sun and the fade both run on the clock). Under the trees, the
 change at a redraw's 99.5th percentile pixel:
+
 - **Fade off:** about 30 levels in one frame (43 at most).
 - **Fade on:** split over two frames, about 20-24 each (25 at most).
 
@@ -2437,10 +2479,10 @@ sun or the map's grid shifts. `OURCRAFT_SHADOW_FILTER=0` for nearest.
 Same runs as above, the 99.5th percentile change under the trees at each
 redraw (about 10 between redraws, from the swaying grass):
 
-| | Fade off | Fade on |
-|---|---|---|
-| Nearest (before) | about 30 in one frame (43 at most) | 20-24 over two frames |
-| Blended | about 19 in one frame (23 at most) | 12-14 over two frames (15 at most) |
+|                  | Fade off                           | Fade on                            |
+| ---------------- | ---------------------------------- | ---------------------------------- |
+| Nearest (before) | about 30 in one frame (43 at most) | 20-24 over two frames              |
+| Blended          | about 19 in one frame (23 at most) | 12-14 over two frames (15 at most) |
 
 At the small house the largest change went from 88 to 43. The user still
 saw it. So the middle cascade now reaches 96 blocks ahead, not 44
@@ -2554,6 +2596,7 @@ Now, as the blades give way (`bladeBareShare`), a grass top is painted with
 what they look like from afar, out to the view distance, with no geometry
 (`grass.wgsl`'s `farPaintShare` and `farPaintColour`, called from
 `shade`; `GrassTechniques::farPaint`, switch bit 65536):
+
 - Per texel, on the blocks' grid: the clump standing there
   (`bladeClumpAt`) in a blade's colours body to tip (green tops the plain
   green tuft's, yellow and snowy their picture's), its warmer or cooler
@@ -2599,6 +2642,7 @@ as the same height as the blades, and blending so no band is seen to
 change as the player walks. Shells from the chunks' grass tops
 (`grass.wgsl`'s `vs_turf`, `turfStrand`, `fs_turf`, `fs_turfDepth`;
 `GrassTechniques::turf`, switch bit 131072):
+
 - **What is drawn.** Every grass top open to the air (flag `bladeGroundFlag`,
   full-detail tops and half-detail ones, orientation 2 or 84) is copied
   into its own range when its chunk is baked (`turfChunks`), and drawn
@@ -2659,6 +2703,7 @@ clearly visible, the far turf had artifacts as they moved, and its depth
 was off. Seen in the same run (1920x1080): looking across the field each
 layer broke into wide dashes and the layers read as separate sheets.
 Two causes:
+
 - A strand's size came from the pixel's larger footprint, which across a
   field is its size down the screen, many texels: the strands became
   squares a block wide, dashes on screen. Now the size comes from the
@@ -2670,19 +2715,20 @@ Two causes:
   (`turfStrand`, up to `turfSteps` strands, keeping to the block and half a
   block round it) and takes the first strand tall enough there: columns,
   with the right depth. Looking down the walk is one step, as before.
-With the walk every chunk draws four layers (each walking two down): the
-same look as seven. The flowers' noise is read only where a slot's flower
-could be. Colour measured again as before (rows 600 to 680: turf 122-129,
-142-145, 91-100 against blades 118-128, 134-140, 86-104), `turfMatch`
-lowered for the strands' tips the walk finds. In the user's run, three
-frames in a row moving back show no dashes and nothing jumping.
-Cost, not timed: the HUD read FPS 60 (the cap) at the user's spot and 32
-from 50 blocks over the lawn (44 before the walk, 60 before the turf),
-the same with four layers as seven.
+  With the walk every chunk draws four layers (each walking two down): the
+  same look as seven. The flowers' noise is read only where a slot's flower
+  could be. Colour measured again as before (rows 600 to 680: turf 122-129,
+  142-145, 91-100 against blades 118-128, 134-140, 86-104), `turfMatch`
+  lowered for the strands' tips the walk finds. In the user's run, three
+  frames in a row moving back show no dashes and nothing jumping.
+  Cost, not timed: the HUD read FPS 60 (the cap) at the user's spot and 32
+  from 50 blocks over the lawn (44 before the walk, 60 before the turf),
+  the same with four layers as seven.
 
 **Far flowers that blinked (2026-11-25).** The user, the same hover back
 and forth: the far flowers blinked. Two causes, seen in six frames in a row
 flying back (1920x1080):
+
 - A head showed in a pixel only on the layer whose height it reached, so
   as the layer in front of a pixel changed with the view, the head came and
   went. Now each layer finds a head where the view crosses the head's
@@ -2693,10 +2739,10 @@ flying back (1920x1080):
   it mixes in by how much of the pixel it covers (the pixel's box on the
   layer from the screen derivatives, `TurfPixel`), twice that share
   (`turfFlowerStandOut`) to keep them as plain as the blades' flowers.
-Measured in the meadow rows 560 to 640 (flower-coloured pixels still there,
-within a pixel, the next frame): about 65% before, about 77% now, with more
-of them shown. What is left is the turf's own shimmer: strands under a
-pixel wide, with no temporal anti-aliasing in the renderer.
+  Measured in the meadow rows 560 to 640 (flower-coloured pixels still there,
+  within a pixel, the next frame): about 65% before, about 77% now, with more
+  of them shown. What is left is the turf's own shimmer: strands under a
+  pixel wide, with no temporal anti-aliasing in the renderer.
 
 The rim the user saw round a lone grass block in the path was not the
 block's side: it is the grass's edge laid on the path beside it
@@ -2723,6 +2769,7 @@ effects already read around the cell. It is on by default: the setting
 `psxAverage`, and `OURCRAFT_PSX_AVERAGE=0|1`. Measured with the hover run at
 the user's spot with the PSX look forced on (`OURCRAFT_PSX=2`), frames
 630-643 at 1920x1080, rows 520-640:
+
 - mean change frame to frame: 10.3 before, 6.7 after
 - pixels changing more than 40: 5.9% before, 1.8% after
 - pixels changing more than 80: 0.99% before, 0.14% after
@@ -2736,6 +2783,7 @@ That picture needs temporal anti-aliasing.
 
 **Temporal anti-aliasing (2026-11-25).** Built next, for the picture
 without the PSX look (`taa.wgsl`):
+
 - **Jitter.** The projection moves by a fraction of a target pixel each
   frame (Halton 2, 3, eight frames), for every pass that draws the world.
 - **Resolve.** After the AO is applied and before the bloom is added, the
@@ -2765,11 +2813,11 @@ tune it.
 Measured with the same hover run at 1920x1080, PSX look off, rows 520-640,
 frames 630-643, flying back:
 
-| | Off | TAA, sharpen 0.5 | TAA, no sharpen |
-|---|---|---|---|
-| Mean change frame to frame | 13.2 | 6.8 | 5.4 |
-| Pixels changing more than 40 | 9.3% | 2.1% | 1.4% |
-| Pixels changing more than 80 | 1.57% | 0.40% | 0.21% |
+|                              | Off   | TAA, sharpen 0.5 | TAA, no sharpen |
+| ---------------------------- | ----- | ---------------- | --------------- |
+| Mean change frame to frame   | 13.2  | 6.8              | 5.4             |
+| Pixels changing more than 40 | 9.3%  | 2.1%             | 1.4%            |
+| Pixels changing more than 80 | 1.57% | 0.40%            | 0.21%           |
 
 Far flower pixels stay 97% steady, against 96% without. In the zoomed
 crops (trees, the house's corner, the held item, the near blades) nothing
@@ -2778,6 +2826,7 @@ without.
 
 Its cost, timed at the user's spot standing still: full screen 1920x1080,
 view 50, no vsync or frame cap, 1500 frames after 3600 of warm-up.
+
 - **GPU timestamps:** the resolve and the copy together take 0.51 ms
   (±0.003).
 - **Frame times:** 19.92 and 19.91 ms off, 20.40 and 20.37 ms on. That is
@@ -2791,6 +2840,113 @@ bloom's levels used them up before the TAA, so the TAA, part of the AO
 and the bloom's last passes went uncounted. It takes 64 now. With
 everything counted, the AO reads 0.67 ms (0.35 before) and the bloom 0.50
 (0.40). Earlier sheets' "ao" and "bloom" columns were short by that much.
+
+**Depth of field (2026-11-25).** A gather bokeh after Sterna's "Practical
+Gather-based Bokeh Depth of Field" (GPU Zen), written for the game in
+`dof.wgsl`. The user chose "autofocus, far always soft" over a fixed far
+blur and over a full-range autofocus.
+
+How it works:
+
+- **Focus.** A 1x1 texture eases toward the depth at the crosshair. It
+  takes nine reads round it, averaged in log distance, and settles in
+  about a quarter of a second. It stays between 2 and 32 blocks, so the far
+  turf and the horizon stay soft even when the player looks straight at
+  them. The sky at the crosshair counts as 32.
+- **Circle of confusion, far field only.** Sharp out to three times the
+  focus (and at least 48 blocks past it: 96 blocks at the farthest focus),
+  fully blurred at three times that (288 blocks), the sky fully blurred.
+  The first version started at 1.5 times the focus (48 blocks) and was
+  full at 144; trees 70 to 90 blocks off came out plainly blurred (the
+  user's snapshot `2026-11-25_03-36-34`), so it was pushed out and the
+  widest blur cut from 10 to 8 pixels at 1080 lines. Nothing nearer than
+  the focus blurs: the first version had a near field too (blurred nearer than half the focus), and the user
+  had it taken out. Anything nearer than 1.5 blocks (the hand, the held
+  item) is left alone.
+- **Half-size passes:**
+  - prepare: the colour times its CoC, and the CoC, each the 2x2's mean
+    (smooth as the picture moves under it).
+  - gather: a 48-tap disc, as wide as the texel's own CoC. Each tap is
+    weighted by its own CoC, so nothing in focus bleeds into the blur.
+  - fill: a 1-2-1 tent over the 3x3's blurred texels, to fill the gaps
+    between the taps.
+- **Composite.** At full size, blended premultiplied over the HDR color,
+  read bilinear from the four nearest half-size texels that are blurred
+  (in-focus texels hold no colour and are left out). The blur is shown
+  whole where it is 3 pixels wide or more, fading to the sharp picture from
+  1 pixel, by the larger of the pixel's own CoC and the half-size CoC round
+  it; in-focus pixels are never touched.
+- **After the TAA, each pixel judged by the nearest depth in its 3x3.**
+  The depth carries the TAA's jitter. The first version ran after the TAA
+  on each pixel's own depth: on an outline against something far behind
+  (the hill against the sky) the pixel flipped between sharp and blurred
+  each frame (snapshot `bugSnapshots/2026-11-25_03-27-27`). It was then
+  moved before the TAA, but the blur still moved a little with the jitter
+  and the TAA could not average that inside a blur: it holds its history to
+  the colours round each pixel, which are all alike there. Far pixels at
+  the crosshair pulsed with the jitter's eight frames, about 8 levels up
+  and down (snapshots `2026-11-25_04-07-50`, `04-08-03`, `04-08-11`). Now
+  it runs after the TAA again, on the TAA's steady picture, and the
+  composite takes the nearest depth in the 3x3, which the jitter (under
+  half a pixel) does not change: the near side of an outline stays sharp,
+  steadily.
+- **The outline against the blur (snapshot `2026-11-25_03-35-29`).** Three
+  things kept a far hill's outline against the sky jittering after the
+  move: the fill took the 3x3's largest colour (the sky grew into the hill
+  in half-size blocks), the composite weighted the texels by how alike
+  their CoC was to the pixel's (a hard half-size staircase), and it let in
+  in-focus texels, which hold black (a dark fringe). All three moved with
+  the TAA's jitter. Now the tent fill and plain bilinear blend described
+  above.
+- **Blocks in the blur (snapshot `2026-11-25_03-55-50`).** Still the far
+  hills showed hard rectangles and half-size staircases. Two causes: the
+  prepare took each 2x2's smallest CoC (outlines snapped to a 2-pixel grid,
+  stepping as the camera turned), and the composite blended by the CoC
+  itself, so a pixel with CoC 0.3 was 70% the sharp picture and the blocks'
+  outlines showed through, with a step wherever the CoC changed. Now the
+  2x2 mean and the blend described above: the far hills are one smooth
+  blur.
+
+The widest blur is 8 pixels at 1080 lines (`OURCRAFT_DOF_RADIUS`),
+`OURCRAFT_DOF_FOCUS` moves the 32-block cap, and
+`OURCRAFT_DOF_RAMP=<share>,<blocks>,<multiple>` (3,48,3) moves the ramp. It is on by default: the
+setting "Depth of field: OFF|ON" (`depthOfField`), the bench flag `dof`
+and `OURCRAFT_DOF=0|1`.
+
+At the snapshot's spot (0,72,0, yaw 272.8, pitch 13.4, clear, 1920x1080),
+eight frames in a row after the far hills had loaded: the mean change frame
+to frame is 1.03 with the depth of field and 1.10 without, and in the top
+half (the hills and the sky) 0.28 and 0.42. The far mountain is soft and
+its outline holds still; the near hill stays sharp. (That was the first
+version's ramp.)
+
+With the ramp pushed out and the outline fixes, still camera, 1920x1080:
+at `03-35-29`'s spot (yaw 305, pitch 9.9) the far mountain band
+(x 0-900, y 520-720) changes 0.99 a frame with the depth of field and 1.03
+without; at `03-36-34`'s spot (60,79,1, yaw 243.8) the trees are nearly as
+sharp as with it off, and the band they sit in changes 0.18 against 0.18.
+
+After the blocks fix, same frame size: at `03-55-50`'s spot (51,79,-11,
+yaw 346.6, pitch 0.8) the horizon band (y 450-650) changes 0.93 a frame
+with the depth of field and 1.02 without. Turning steadily 2 pixels a frame
+at the screen's middle (`OURCRAFT_LOOK_TURN=0.1486`, each frame compared
+with the one before shifted back by the turn, x 760-1160, y 480-620), what
+is left changes 1.67 with it and 1.89 without (pixels off by more than 10:
+1.03% and 1.76%). The depth of field adds no flicker, still or turning.
+
+That was measured on a world not yet loaded past about 100 blocks. With
+the far hills loaded (frames 2985-2996, still, 1920x1080), at
+`04-07-50`'s spot (51,79,-11, yaw 0.8, pitch -2.2, the crosshair on the
+far ground's edge) the horizon band (y 420-620) changed 1.08 a frame with
+the depth of field before the TAA, 0.80 after it, and 1.20 with it off; the
+pulsing pixels by the crosshair are gone. At `03-27-27`'s spot (y 300-800)
+it changes 0.646 against 0.644 off (more than 25 levels: 0.13% and 0.11%),
+and at `04-08-03`'s and `04-08-11`'s 0.79 against 1.09 and 0.59 against
+0.92.
+
+The first version (with the near field) cost 0.87 ms of GPU time and
+0.82 ms a frame at the user's spot at 1920x1080. It has two passes fewer
+now; not timed again.
 
 #### M9. Grass that parts where the player walks
 
@@ -2841,18 +2997,18 @@ because the grass is meant to become a project of its own: G1 unties the
 techniques, which is where that project's seams are, while P1, P3 and P10
 are about chunk LOD and water, which a grass project will not have.
 
-| # | Milestone | Depends on | Type |
-|---|---|---|---|
-| P1 | Water in half-detail chunks | | Fix |
-| P2 | Far tufts out of the vertex stage | P8 | Speed |
-| P3 | Fewer half-detail faces, if the count still says so | P2's re-count | Speed |
-| P4 | Grass cells culled on the GPU (from reading) | P8's CPU column | Speed, learning |
-| P5 | Bare-top copies by band | P8's lawn | Speed |
-| P6 | The bush's hand-off by Grass detail | | Speed, look |
-| P7 | Less overdraw on the cards | P2, P5; ordered with P4 | Speed |
-| P8 | The bench holds the world's settings | | Bench |
-| P9 | Walking checks | | Check |
-| P10 | Grass on a short full-detail range (from reading) | | Fix |
+| #   | Milestone                                           | Depends on              | Type            |
+| --- | --------------------------------------------------- | ----------------------- | --------------- |
+| P1  | Water in half-detail chunks                         |                         | Fix             |
+| P2  | Far tufts out of the vertex stage                   | P8                      | Speed           |
+| P3  | Fewer half-detail faces, if the count still says so | P2's re-count           | Speed           |
+| P4  | Grass cells culled on the GPU (from reading)        | P8's CPU column         | Speed, learning |
+| P5  | Bare-top copies by band                             | P8's lawn               | Speed           |
+| P6  | The bush's hand-off by Grass detail                 |                         | Speed, look     |
+| P7  | Less overdraw on the cards                          | P2, P5; ordered with P4 | Speed           |
+| P8  | The bench holds the world's settings                |                         | Bench           |
+| P9  | Walking checks                                      |                         | Check           |
+| P10 | Grass on a short full-detail range (from reading)   |                         | Fix             |
 
 #### P1. Water in half-detail chunks
 
@@ -2861,6 +3017,7 @@ where half detail begins (8 chunks) the river is flat and pale, with no
 glints, and a one-block stream across the sand is gone altogether.
 
 **Why, from the code:**
+
 - Its surface corners, flow and shore bits are baked at full detail only
   (`lod == 0` in `blockBakeLogicForTransparentBlocks`), so it is a flat lid
   with no waves to catch the sun and no foam.
@@ -2911,7 +3068,7 @@ spot) 110 blocks up, and over a lake with ice floes at x 345, z -60, from
 
 From 110 up the half-detail river is now the same pale, see-through blue as
 LOD 0's, with its foam along the banks; the lake and its ice match too, and
-from 45 up. **The stream rule is unproven on `test2`:** a scan of its saved
+from 45 up. **The stream rule is unproven on** `test2`**:** a scan of its saved
 chunks found no one-block stream across sand, only a gully stream, which
 the old commonest-block rule already kept, so with and without the rule look
 alike there. The view from above doesn't repeat to the byte from run to run
@@ -2963,22 +3120,22 @@ cascade's faces in its last drawing, the numbers the clock can't move.
 (2, 2) (eye 40.5, 71, 40.5, the same yaw and pitches as the built-ins).
 Before → after:
 
-| | debug-grass | test2 meadow |
-|---|---|---|
-| opaque faces (camera) | 2.07M → 567k | 3.74M → 3.32M |
-| far cascade faces | 6.93M → 1.63M | 9.13M → 7.97M |
-| cascades 0 and 1 faces | unchanged | unchanged |
-| opaque pass | 5.24 → 2.61 ms | 9.11 → 8.64 ms |
-| far cascade, a redraw | 7.10 → 2.44 ms | 8.68 → 7.63 ms |
-| frame | 9.63 → 8.23 ms | 18.38 → 17.89 ms |
+|                        | debug-grass    | test2 meadow     |
+| ---------------------- | -------------- | ---------------- |
+| opaque faces (camera)  | 2.07M → 567k   | 3.74M → 3.32M    |
+| far cascade faces      | 6.93M → 1.63M  | 9.13M → 7.97M    |
+| cascades 0 and 1 faces | unchanged      | unchanged        |
+| opaque pass            | 5.24 → 2.61 ms | 9.11 → 8.64 ms   |
+| far cascade, a redraw  | 7.10 → 2.44 ms | 8.68 → 7.63 ms   |
+| frame                  | 9.63 → 8.23 ms | 18.38 → 17.89 ms |
 
 - **The picture is unchanged:** in both worlds the "Cards" tiles of all
   three bookmarks are the "Cards untrimmed" ones to the byte.
-- **On `debug-grass` the gain is larger than the times say.** The lighter
+- **On** `debug-grass` **the gain is larger than the times say.** The lighter
   frame lowers the GPU's clock: passes the trim doesn't touch read 1.5×
   slower after it (grass 0.50 → 0.77, bloom 0.21 → 0.30, sun 0.26 → 0.40
   ms), as do cascades 0 and 1, whose faces didn't change. Read the faces.
-- **On `test2` the clock holds** (the untouched passes read the same before
+- **On** `test2` **the clock holds** (the untouched passes read the same before
   and after), so its numbers stand as read: half a millisecond of an
   18 ms frame. A real world has far fewer tufts than `debug-grass`: 411k of
   its 3.74M faces, against 1.5M of 2.07M.
@@ -3042,14 +3199,14 @@ stays. `OURCRAFT_LOD_DARK_AIR=0` turns it off.
 **Measured** on `test2`'s meadow (P2's bookmarks, view 50, medium,
 960×540), eye level, before → after:
 
-| | LOD 1 | LOD 5 |
-|---|---|---|
-| opaque faces (camera) | 3.32M → 2.07M | 2.19M → 750k |
-| of them half detail | 1.63M → 374k | 2.00M → 561k |
-| far cascade faces | 7.97M → 5.50M | 4.71M → 1.70M |
-| opaque pass | 8.74 → 4.95 ms | 4.80 → 0.79 ms |
+|                       | LOD 1          | LOD 5          |
+| --------------------- | -------------- | -------------- |
+| opaque faces (camera) | 3.32M → 2.07M  | 2.19M → 750k   |
+| of them half detail   | 1.63M → 374k   | 2.00M → 561k   |
+| far cascade faces     | 7.97M → 5.50M  | 4.71M → 1.70M  |
+| opaque pass           | 8.74 → 4.95 ms | 4.80 → 0.79 ms |
 | far cascade, a redraw | 7.79 → 5.07 ms | 4.29 → 0.44 ms |
-| frame | 17.9 → 14.5 ms | 14.5 → 10.7 ms |
+| frame                 | 17.9 → 14.5 ms | 14.5 → 10.7 ms |
 
 Every loaded half-detail chunk together, at LOD 5: 6.28M faces → 1.67M (the
 327k unlit ones left are mostly the sea floor). The passes it doesn't touch
@@ -3147,15 +3304,15 @@ preset's tiles from that build), so the fourth band alone changes nothing.
 lawn at 179.5, 71, -25.5, looking west over a plain of bare tops and
 tufts), view 50, LOD 1, medium, 960×540. Grass pass, before → after:
 
-| | reach 22 | reach 48 (the game's) |
-|---|---|---|
-| meadow, eye level | 2.02 → 1.56 ms | 10.54 → 8.91 ms |
-| meadow, horizon | 1.53 → 1.21 ms | 9.78 → 8.04 ms |
-| lawn, eye level | 1.68 → 1.46 ms | 9.34 → 7.99 ms |
-| lawn, horizon | 1.74 → 1.50 ms | 9.17 → 7.28 ms |
-| bush instances, lawn eye level | 4831 → 3415 | 17.5k → 12.6k |
-| bush triangles, lawn eye level | 672k → 565k | 2.43M → 2.06M |
-| shadow 0, lawn eye level | 2.14 → 2.10 ms | 3.26 → 3.14 ms |
+|                                | reach 22       | reach 48 (the game's) |
+| ------------------------------ | -------------- | --------------------- |
+| meadow, eye level              | 2.02 → 1.56 ms | 10.54 → 8.91 ms       |
+| meadow, horizon                | 1.53 → 1.21 ms | 9.78 → 8.04 ms        |
+| lawn, eye level                | 1.68 → 1.46 ms | 9.34 → 7.99 ms        |
+| lawn, horizon                  | 1.74 → 1.50 ms | 9.17 → 7.28 ms        |
+| bush instances, lawn eye level | 4831 → 3415    | 17.5k → 12.6k         |
+| bush triangles, lawn eye level | 672k → 565k    | 2.43M → 2.06M         |
+| shadow 0, lawn eye level       | 2.14 → 2.10 ms | 3.26 → 3.14 ms        |
 
 Looking down (nothing that far out) reads the same. The passes it doesn't
 touch read the same before and after (bloom 0.21, sun 0.25 ms), so the
@@ -3243,6 +3400,7 @@ with no bookmark for the world, every bookmark is used, as before. The
 built-ins are the three `debug-grass` views and six `test2` ones: the
 meadow at chunk (2, 2) that P2 and P3 measured and a lawn, each at eye
 level, looking down and at the horizon.
+
 - **Presets hold the world's settings:** `viewDistance`, `lodStrength` and
   `grassDetail` are preset fields, the game's defaults (50, 1, medium) in
   the built-in presets and in a saved preset without them, -1 for "the
@@ -3325,20 +3483,20 @@ jumps to 75.
 **Frame time without vsync** (ms, 1920×1080, after 3600 frames of loading,
 `OURCRAFT_TIMING_WARMUP`):
 
-| grass reach | 48 | 40 | 32 | 24 | no grass |
-|---|---|---|---|---|---|
-| view 50 | 17.9 | 15.4 | 13.3 | 11.5 | 7.3 |
-| view 50, no grass shadows | 16.5 | 14.3 | 12.4 | 10.9 | |
-| view 16 | 16.2 | 13.8 | 11.7 | 9.9 | 5.7 |
-| view 16, no grass shadows | 14.9 | 12.8 | 10.8 | 9.3 | |
+| grass reach               | 48   | 40   | 32   | 24   | no grass |
+| ------------------------- | ---- | ---- | ---- | ---- | -------- |
+| view 50                   | 17.9 | 15.4 | 13.3 | 11.5 | 7.3      |
+| view 50, no grass shadows | 16.5 | 14.3 | 12.4 | 10.9 |          |
+| view 16                   | 16.2 | 13.8 | 11.7 | 9.9  | 5.7      |
+| view 16, no grass shadows | 14.9 | 12.8 | 10.8 | 9.3  |          |
 
 **The frame's size** (view 50, ms without vsync; 100% a borderless window,
 the others ordinary windows of that size, all 16:9):
 
-| | 100% (1920×1080) | 75% (1440×810) | 50% (960×540) |
-|---|---|---|---|
-| reach 24 | 11.7 | 9.4 | 7.9 |
-| reach 48 | 18.2 | 16.2 | 13.9 |
+|          | 100% (1920×1080) | 75% (1440×810) | 50% (960×540) |
+| -------- | ---------------- | -------------- | ------------- |
+| reach 24 | 11.7             | 9.4            | 7.9           |
+| reach 48 | 18.2             | 16.2           | 13.9          |
 
 The bench's GPU passes put the pixels' share at about 1.6 ms; the clock
 says 2 ms at 75% and 4 at 50%. Passes the bench doesn't time (the HUD,
@@ -3361,15 +3519,15 @@ slow frames (walking, loading, denser grass) also fit 13.3. Reach 24 at
 view 50, or reach 32 at view 50 with no grass shadows, do from a standing
 start; with a render scale of 75% or 50% there is room to spare.
 
-| # | Milestone | Depends on | Type |
-|---|---|---|---|
-| F0 | Frame times, not only their mean | | Measure |
-| F1 | Full screen as a borderless window | | Fix |
-| F2 | Render scale | F0 | Speed |
-| F3 | Grass reach as a setting | | Speed, settings |
-| F4 | Grass shadows as a setting | | Speed, settings |
-| F5 | Alternatives to vsync | F0, F1 | Choice |
-| F6 | The grass's sway switched off (from reading) | | Speed? |
+| #   | Milestone                                    | Depends on | Type            |
+| --- | -------------------------------------------- | ---------- | --------------- |
+| F0  | Frame times, not only their mean             |            | Measure         |
+| F1  | Full screen as a borderless window           |            | Fix             |
+| F2  | Render scale                                 | F0         | Speed           |
+| F3  | Grass reach as a setting                     |            | Speed, settings |
+| F4  | Grass shadows as a setting                   |            | Speed, settings |
+| F5  | Alternatives to vsync                        | F0, F1     | Choice          |
+| F6  | The grass's sway switched off (from reading) |            | Speed?          |
 
 **Order:** F0, then F1 (the largest win, and F5 is tried in it), F3 and F4
 (small, and the switches exist), F2, F5, F6. F0 and F1 are built: reach 24
@@ -3409,13 +3567,13 @@ gives Immediate without editing `wgpuContext.cpp`.
 **Read again** (test5's spawn looking east, as above; view 50, LOD 5,
 medium, 1920×1080 in F1's borderless window; 1500 frames after 3600):
 
-| | mean | 50% | 90% | 99% | slowest | two refreshes | three+ |
-|---|---|---|---|---|---|---|---|
-| reach 24, vsync | 13.34 | 13.33 | 13.60 | 14.36 | 15.9 | 0% | 0% |
-| reach 48, vsync | 17.98 | 13.47 | 26.76 | 27.45 | 40.0 | 34.7% | 0.07% |
-| reach 24, no vsync | 11.16 | 11.07 | 11.56 | 13.34 | 18.1 | | |
-| reach 48, no vsync | 17.66 | 17.57 | 18.11 | 20.03 | 26.4 | | |
-| reach 24, vsync, macOS full screen | 20.00 | 14.41 | 26.87 | 27.30 | 27.6 | 49.9% | 0% |
+|                                    | mean  | 50%   | 90%   | 99%   | slowest | two refreshes | three+ |
+| ---------------------------------- | ----- | ----- | ----- | ----- | ------- | ------------- | ------ |
+| reach 24, vsync                    | 13.34 | 13.33 | 13.60 | 14.36 | 15.9    | 0%            | 0%     |
+| reach 48, vsync                    | 17.98 | 13.47 | 26.76 | 27.45 | 40.0    | 34.7%         | 0.07%  |
+| reach 24, no vsync                 | 11.16 | 11.07 | 11.56 | 13.34 | 18.1    |               |        |
+| reach 48, no vsync                 | 17.66 | 17.57 | 18.11 | 20.03 | 26.4    |               |        |
+| reach 24, vsync, macOS full screen | 20.00 | 14.41 | 26.87 | 27.30 | 27.6    | 49.9%         | 0%     |
 
 Reach 48 with vsync isn't "one refresh and two in turn": two frames in
 three make the refresh, so the mean follows the GPU's 17.7 ms (about 56
@@ -3515,14 +3673,14 @@ forced mode.
 **Time** (test5's spawn east, view 50, LOD 5, medium, grass shadows on,
 1920×1080 borderless; 1500 frames after 3600, no frame cap; F0's line):
 
-| reach, scale (world size) | no vsync mean | 50% | 99% | vsync mean | two refreshes |
-|---|---|---|---|---|---|
-| 32, 100% (1920×1080) | 12.81 | 12.69 | 14.91 | 13.34 | 0% |
-| 32, 75% (1440×810) | 10.91 | 10.85 | 12.80 | 13.34 | 0% |
-| 32, 50% (960×540) | 10.01 | 9.94 | 11.87 | 13.34 | 0% |
-| 48, 100% (1920×1080) | 17.47 | 17.37 | 19.30 | 17.62 | 32% |
-| 48, 75% (1440×810) | 15.61 | 15.55 | 17.54 | 15.84 | 18.7% |
-| 48, 50% (960×540) | 14.45 | 14.43 | 16.18 | 14.88 | 11.5% |
+| reach, scale (world size) | no vsync mean | 50%   | 99%   | vsync mean | two refreshes |
+| ------------------------- | ------------- | ----- | ----- | ---------- | ------------- |
+| 32, 100% (1920×1080)      | 12.81         | 12.69 | 14.91 | 13.34      | 0%            |
+| 32, 75% (1440×810)        | 10.91         | 10.85 | 12.80 | 13.34      | 0%            |
+| 32, 50% (960×540)         | 10.01         | 9.94  | 11.87 | 13.34      | 0%            |
+| 48, 100% (1920×1080)      | 17.47         | 17.37 | 19.30 | 17.62      | 32%           |
+| 48, 75% (1440×810)        | 15.61         | 15.55 | 17.54 | 15.84      | 18.7%         |
+| 48, 50% (960×540)         | 14.45         | 14.43 | 16.18 | 14.88      | 11.5%         |
 
 At reach 32, 75% takes the frame from 12.8 to 10.9 ms: the 12 ms aim with
 room for walking and loading, and the 99th percentile under 13.3. 50% adds
@@ -3531,6 +3689,7 @@ gets under 13.3: what is left there is the grass's geometry, not its
 pixels, so reach and grass shadows (F3, F4) are the levers for it.
 
 **Look** (the same spot, screenshots at 1920×1080):
+
 - PSX look outdoors (240-line grid): 75% and 50% hard to tell from 100%;
   the cells are larger than a scaled pixel at either.
 - PSX look indoors (`OURCRAFT_INDOORS=1`, 720-line grid): 75% close to
@@ -3568,12 +3727,12 @@ settings file from before has no `grassReach`, so it takes 32 too.
 **Time** (test5's spawn east, view 50, LOD 5, medium, grass shadows on,
 1920×1080 borderless, vsync; 1500 frames after 3600; F0's line):
 
-| reach | mean | 50% | 90% | 99% | two refreshes |
-|---|---|---|---|---|---|
-| 24 | 13.34 | 13.33 | 13.60 | 14.36 | 0% |
-| 32 | 13.34 | 13.33 | 13.65 | 15.47 | 0% |
-| 40 | 15.67 | 13.38 | 26.69 | 27.27 | 17.5% |
-| 48 | 17.98 | 13.47 | 26.76 | 27.45 | 34.7% |
+| reach | mean  | 50%   | 90%   | 99%   | two refreshes |
+| ----- | ----- | ----- | ----- | ----- | ------------- |
+| 24    | 13.34 | 13.33 | 13.60 | 14.36 | 0%            |
+| 32    | 13.34 | 13.33 | 13.65 | 15.47 | 0%            |
+| 40    | 15.67 | 13.38 | 26.69 | 27.27 | 17.5%         |
+| 48    | 17.98 | 13.47 | 26.76 | 27.45 | 34.7%         |
 
 Without vsync (the table above, from exclusive full screen) 32 is 13.3 ms
 and 24 is 11.5, so 32 holds 75 standing with no room; walking or loading
@@ -3607,12 +3766,12 @@ menu warns while it is on.
 
 **Time** (as F3's table, reach by reach, vsync):
 
-| reach | mean | 99% | two refreshes | without vsync (above), on → off |
-|---|---|---|---|---|
-| 24 | 13.34 | 14.33 | 0% | 11.5 → 10.9 |
-| 32 | 13.35 | 14.36 | 0.07% | 13.3 → 12.4 |
-| 40 | 14.70 | 27.02 | 10.2% (17.5% on) | 15.4 → 14.3 |
-| 48 | 16.74 | 27.26 | 25.5% (34.7% on) | 17.9 → 16.5 |
+| reach | mean  | 99%   | two refreshes    | without vsync (above), on → off |
+| ----- | ----- | ----- | ---------------- | ------------------------------- |
+| 24    | 13.34 | 14.33 | 0%               | 11.5 → 10.9                     |
+| 32    | 13.35 | 14.36 | 0.07%            | 13.3 → 12.4                     |
+| 40    | 14.70 | 27.02 | 10.2% (17.5% on) | 15.4 → 14.3                     |
+| 48    | 16.74 | 27.26 | 25.5% (34.7% on) | 17.9 → 16.5                     |
 
 The cascades' faces fall from 42k/231k/1.85M to 32k/177k/1.73M. At 24
 and 32 it changes nothing a player sees at 75 Hz from a standing start; it
@@ -3629,6 +3788,7 @@ paler.
 
 This Mac's surface offers Fifo and Immediate only (logged at start); no
 Mailbox, no FifoRelaxed. So the choices are:
+
 - **Vsync** (Fifo): no tearing, the frame rate in steps of the refresh.
 - **Off** (Immediate): every frame shown as soon as it is done, tearing.
 - **Off with a cap**: Immediate, and the game waits out the rest of a
@@ -3651,11 +3811,11 @@ and a look for tearing while turning, and the default chosen by them.
 it is off, "Frame cap: NONE|DISPLAY RATE|60" (`ShadingSettings::vsync`,
 `frameCap`, saved; vsync on and no cap by default). The game passes them to
 the platform every frame (`platform::setVsync`, `setFrameCap`):
+
 - **Vsync** is wgpu2d's `wgpuSetVsync`, Fifo or Immediate (when the
   surface offers it; else it stays Fifo and says so). It reconfigures the
   surface at the start of the next frame: done at once, from the menu in
-  the middle of a frame, wgpu panicked (``SurfaceOutput` must be dropped
-  before a new `Surface` is made``), as the frame's drawable was still
+  the middle of a frame, wgpu panicked (`SurfaceOutput` must be dropped before a new `Surface` is made`), as the frame's drawable was still
   held. The log says which mode each configure chose.
 - **The cap** waits in the main loop after the present, to the next tick
   of a steady clock (the last tick plus a period, so frames come evenly
@@ -3669,16 +3829,16 @@ the platform every frame (`platform::setVsync`, `setFrameCap`):
 **Measured** (test5's spawn east, view 50, LOD 5, medium, grass shadows
 on, 1920×1080 borderless; 1500 frames after 3600; ms):
 
-| | mean | 50% | 90% | 99% | slowest |
-|---|---|---|---|---|---|
-| reach 32, vsync (F3) | 13.34 | 13.33 | 13.65 | 15.47 | 16.1 |
-| reach 32, off | 12.75 | 12.63 | 13.19 | 14.70 | 20.8 |
-| reach 32, off, cap 75 | 13.33 | 13.31 | 13.91 | 15.19 | 16.7 |
-| reach 32, off, cap 60 | 16.67 | 16.69 | 17.18 | 17.67 | 19.1 |
-| reach 48, vsync (F0) | 17.98 | 13.47 | 26.76 | 27.45 | 40.0 |
-| reach 48, off | 17.40 | 17.31 | 17.88 | 19.27 | 25.1 |
-| reach 48, off, cap 75 | 17.46 | 17.34 | 18.00 | 19.33 | 26.4 |
-| reach 48, off, cap 60 | 17.48 | 17.39 | 18.03 | 19.40 | 26.4 |
+|                       | mean  | 50%   | 90%   | 99%   | slowest |
+| --------------------- | ----- | ----- | ----- | ----- | ------- |
+| reach 32, vsync (F3)  | 13.34 | 13.33 | 13.65 | 15.47 | 16.1    |
+| reach 32, off         | 12.75 | 12.63 | 13.19 | 14.70 | 20.8    |
+| reach 32, off, cap 75 | 13.33 | 13.31 | 13.91 | 15.19 | 16.7    |
+| reach 32, off, cap 60 | 16.67 | 16.69 | 17.18 | 17.67 | 19.1    |
+| reach 48, vsync (F0)  | 17.98 | 13.47 | 26.76 | 27.45 | 40.0    |
+| reach 48, off         | 17.40 | 17.31 | 17.88 | 19.27 | 25.1    |
+| reach 48, off, cap 75 | 17.46 | 17.34 | 18.00 | 19.33 | 26.4    |
+| reach 48, off, cap 60 | 17.48 | 17.39 | 18.03 | 19.40 | 26.4    |
 
 - **Off** shows what each frame costs: at reach 48 every frame is
   17.3 ms (about 58 fps) where vsync shows two frames in three at 13.3
@@ -3727,12 +3887,12 @@ waves `animatedCorner` gives the near bush and the chunks' grass sprites
 1920×1080 borderless, no vsync, no cap; 1500 frames after 3600; the bench
 holds the animation's clock in both, so only the sums differ):
 
-| reach | sway on | sway off | saved |
-|---|---|---|---|
-| 32, frame (two runs each) | 12.80, 12.77 | 12.61, 12.54 | 0.2 ms |
+| reach                     | sway on      | sway off     | saved   |
+| ------------------------- | ------------ | ------------ | ------- |
+| 32, frame (two runs each) | 12.80, 12.77 | 12.61, 12.54 | 0.2 ms  |
 | 48, frame (two runs each) | 17.50, 17.47 | 17.20, 17.26 | 0.25 ms |
-| 32, grass pass (GPU) | 4.26 | 4.00 | 0.25 ms |
-| 48, grass pass (GPU) | 8.08 | 7.65 | 0.4 ms |
+| 32, grass pass (GPU)      | 4.26         | 4.00         | 0.25 ms |
+| 48, grass pass (GPU)      | 8.08         | 7.65         | 0.4 ms  |
 
 Over the tenth of a millisecond, so a speed setting as well as a look one,
 if a small one: about 2% of the frame, against 15% for 75% render scale
@@ -3780,7 +3940,7 @@ something only a volume can show.
   upsample, a sharpen, and a mix over the frame by the smoke's mask.
 
 **Findings in the demo.** Take the math from a reference (Wrenninge's
-*Production Volume Rendering*, or the Frostbite and Nubis course notes) and
+_Production Volume Rendering_, or the Frostbite and Nubis course notes) and
 read the demo for the shape of the thing.
 
 - The transmittance is `exp(-thickness * accumDensity * extinction)`, where
@@ -3857,14 +4017,14 @@ read the demo for the shape of the thing.
   read found no test of what stands between them. A smoke's grid on the
   server is such a test.
 
-| # | Milestone | Depends on | Type |
-|---|---|---|---|
-| V0 | The demo in WGSL: one smoke, with step views | | Learning |
-| V1 | The game's smoke: baked light, the game's grain | V0 | Mixed |
-| V2 | Goblins' smoke pots | V1 | Game-specific |
-| V3 | A window of the world's light as a 3D texture | | Mixed |
-| V4 | Mist: fog that lies in the world | V3 | Mixed |
-| V5 | Clouds | V0 | Mixed |
+| #   | Milestone                                       | Depends on | Type          |
+| --- | ----------------------------------------------- | ---------- | ------------- |
+| V0  | The demo in WGSL: one smoke, with step views    |            | Learning      |
+| V1  | The game's smoke: baked light, the game's grain | V0         | Mixed         |
+| V2  | Goblins' smoke pots                             | V1         | Game-specific |
+| V3  | A window of the world's light as a 3D texture   |            | Mixed         |
+| V4  | Mist: fog that lies in the world                | V3         | Mixed         |
+| V5  | Clouds                                          | V0         | Mixed         |
 
 #### V0. The demo in WGSL: one smoke, with step views
 
@@ -4098,6 +4258,7 @@ WebGPU wants that state declared up front in pipelines. So:
 ## Open questions
 
 1. **Reference renderer.** Is there a Windows or Linux machine with an
+
    NVIDIA/AMD GPU to run the GL build for reference screenshots? If not, the
    fallback is the YouTube devlogs and README images, which are good enough for
    "roughly right" but not pass-by-pass. (For 2D only, the Mac's OpenGL 4.1
@@ -4105,10 +4266,16 @@ WebGPU wants that state declared up front in pipelines. So:
    draw there. Not the inventory: `renderAllBlocksUiTextures` returns before
    sizing `blockUiTextures` when its 4.3 shader fails, and opening an
    inventory that holds blocks then crashes.)
-2. ~~**Share or copy `wgpu2d`.**~~ Decided in milestone 3a: copied into
+
+2. ~~**Share or copy**~~ `wgpu2d`~~**.**~~ Decided in milestone 3a: copied into
+
    `thirdparty/wgpu2d`, free to diverge (device features, a 3D pass, gl2d
    compatibility). Fixes don't flow back to space-game on their own.
+
 3. **Scope of Phase D.** Some effects (lens flare, color grading, god rays)
+
    could be deferred indefinitely once the game is playable and lit.
+
 4. **AGENTS.md.** Copy space-game's agent rules into this repo so every
+
    session picks them up?

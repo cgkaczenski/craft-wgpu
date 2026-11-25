@@ -66,6 +66,7 @@ namespace
 		int turf = 1;          // past the blades, shells on the grass tops to the horizon (0: far cards, then paint)
 		int psxAverage = 1;    // the PSX look's cells the average of the pixels under them (0: the middle pixel)
 		int taa = 1;           // temporal anti-aliasing (0: off)
+		int dof = 1;           // depth of field (0: off)
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -105,7 +106,7 @@ namespace
 			{"bands", nullptr, &p.bands}, {"bandFrom", &p.bandFrom, nullptr}, {"bandTo", &p.bandTo, nullptr},
 			{"steady", nullptr, &p.steady}, {"farPaint", nullptr, &p.farPaint},
 			{"turf", nullptr, &p.turf}, {"psxAverage", nullptr, &p.psxAverage},
-			{"taa", nullptr, &p.taa},
+			{"taa", nullptr, &p.taa}, {"dof", nullptr, &p.dof},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -1087,6 +1088,7 @@ void update(Renderer &renderer)
 			t.turf = p.turf != 0;
 			t.psxAverage = p.psxAverage != 0;
 			t.taa = p.taa != 0;
+			t.dof = p.dof != 0;
 		}
 		else
 		{
@@ -1187,6 +1189,13 @@ void update(Renderer &renderer)
 				return env ? std::atoi(env) : -1;
 			}();
 			t.taa = (taaFromEnvironment >= 0 ? taaFromEnvironment : getShadingSettings().taa) != 0;
+			// The Depth of field setting; OURCRAFT_DOF=0|1 holds it for test runs.
+			static const int dofFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_DOF");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.dof = (dofFromEnvironment >= 0 ? dofFromEnvironment : getShadingSettings().depthOfField) != 0;
 			// The Grass style setting: 0 the low-poly mesh clump through the
 			// bush's path (roadmap M0), 1 curved blades in place of the bush
 			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2
@@ -1388,6 +1397,7 @@ void panel(Renderer &renderer)
 	flag("Turf to the horizon", b.current.turf);
 	flag("PSX cells averaged (not the middle pixel)", b.current.psxAverage);
 	flag("Temporal anti-aliasing", b.current.taa);
+	flag("Depth of field", b.current.dof);
 	if (b.current.bands)
 	{
 		ImGui::SliderFloat("Tufts' hand-over from", &b.current.bandFrom, 0.f, 48.f, "%.1f blocks");

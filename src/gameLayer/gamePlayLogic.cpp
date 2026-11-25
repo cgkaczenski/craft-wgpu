@@ -899,14 +899,21 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 			// camera there for the first 60 frames of play, past the turn the
 			// cursor's first position gives; in a scripted run (OURCRAFT_INPUT)
 			// for all of it, so the real mouse can't turn it and a screenshot
-			// repeats a view exactly.
+			// repeats a view exactly. OURCRAFT_LOOK_TURN=<degrees a frame>
+			// turns it steadily from there (yaw), a mouse turn that repeats.
 			{
 				static const char *look = std::getenv("OURCRAFT_LOOK");
 				static const bool scripted = std::getenv("OURCRAFT_INPUT") != nullptr;
+				static const float turn = []()
+				{
+					const char *env = std::getenv("OURCRAFT_LOOK_TURN");
+					return env ? (float)std::atof(env) : 0.f;
+				}();
 				static int lookFrames = 0;
 				float yaw = 0, pitch = 0;
 				if (look && (scripted || lookFrames < 60) && std::sscanf(look, "%f,%f", &yaw, &pitch) == 2)
 				{
+					yaw += turn * (float)lookFrames;
 					lookFrames++;
 					gameData.c.yaw = glm::radians(yaw);
 					gameData.c.pitch = glm::radians(pitch);
@@ -3296,9 +3303,9 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius, g.grassShadows, g.grassSway, g.grassStyle);
 				// The Meadow work's settings (roadmap M3, M6, M7), on a line of
 				// their own: the line above is near format's 256 characters.
-				info << format("Grass: flowers %d  far cards %d  sun glow %d  bands %d  steady blades %d  painted far %d  turf %d  psx average %d  taa %d\n",
+				info << format("Grass: flowers %d  far cards %d  sun glow %d  bands %d  steady blades %d  painted far %d  turf %d  psx average %d  taa %d  dof %d\n",
 					g.grassFlowers, g.grassFarCards, g.grassSunGlow, g.grassBands, g.grassSteadyBlades, g.grassFarPaint,
-					g.grassTurf, g.psxAverage, g.taa);
+					g.grassTurf, g.psxAverage, g.taa, g.depthOfField);
 				info.close();
 
 				wgpuWindow::requestScreenshot((folder / "frame.png").string());

@@ -361,6 +361,10 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
 		"On: far grass and flowers stop shimmering as you move, a little softer. Not with the PSX look.");
 
+	programData.ui.menuRenderer.toggleOptions("Depth of field: ", "OFF|ON", &getShadingSettings().depthOfField, true,
+		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"On: the camera focuses on what you look at; the far distance always stays a little soft.");
+
 	// Roadmap F2.
 	programData.ui.menuRenderer.toggleOptions("Render scale: ", "100%|75%|50%", &getShadingSettings().renderScale,
 		true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
@@ -997,6 +1001,7 @@ void saveShadingSettings()
 	SET_INT(psxLook);
 	SET_INT(psxAverage);
 	SET_INT(taa);
+	SET_INT(depthOfField);
 	SET_INT(debugMenus);
 	SET_INT(grassBlades);
 	SET_INT(grassDetail);
@@ -1071,6 +1076,7 @@ void loadShadingSettings()
 		GET_INT(psxLook);
 		GET_INT(psxAverage);
 		GET_INT(taa);
+		GET_INT(depthOfField);
 		GET_INT(debugMenus);
 		GET_INT(grassBlades);
 		GET_INT(grassDetail);
@@ -1829,6 +1835,7 @@ void ShadingSettings::normalize()
 	psxLook = glm::clamp(psxLook, 0, 2);
 	psxAverage = glm::clamp(psxAverage, 0, 1);
 	taa = glm::clamp(taa, 0, 1);
+	depthOfField = glm::clamp(depthOfField, 0, 1);
 	debugMenus = glm::clamp(debugMenus, 0, 1);
 	grassBlades = glm::clamp(grassBlades, 0, 1);
 	grassDetail = glm::clamp(grassDetail, 0, 3);

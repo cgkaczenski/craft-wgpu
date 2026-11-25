@@ -51,9 +51,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <initializer_list>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -140,6 +142,16 @@ namespace
 		glm::vec4 sharpen;   // x how much the copy sharpens
 	};
 	static_assert(sizeof(TaaUniforms) == 96, "must match taa.wgsl's TaaUniforms");
+
+	// dof.wgsl's DofUniforms (2026-11-25).
+	struct DofUniforms
+	{
+		glm::vec4 planes; // near, far, seconds since the last frame, farthest focus
+		glm::vec4 shape;  // widest blur (half-size px), nearest focus, never blurred nearer than, 1: snap the focus
+		glm::vec4 size;   // half size, full size
+		glm::vec4 ramp;   // far sharp to (share of the focus), at least so many blocks past it, fully blurred at (times that), the focus's time (s)
+	};
+	static_assert(sizeof(DofUniforms) == 64, "must match dof.wgsl's DofUniforms");
 
 	// Milestone 14: sky.wgsl's SkyUniforms and BakeParams.
 	struct SkyUniforms
@@ -681,6 +693,25 @@ namespace
 		glm::dmat4 taaPreviousViewProjection = glm::dmat4(1.0); // unjittered
 		glm::dvec3 taaPreviousCamera = {};
 
+		// Depth of field (dof.wgsl, 2026-11-25, far field only): the focus
+		// (1x1, two in turn), the half-size far field and its passes'
+		// groups, one per focus texture read ([f] reads focus f).
+		enum DofTexture { DofFarColor, DofFarBlur, DofFarFill, DofTextures };
+		enum DofPass { DofFocus, DofPrepare, DofGather, DofFill, DofComposite, DofPasses };
+		BindGroupLayout dofBindGroupLayout = nullptr;
+		PipelineLayout dofPipelineLayout = nullptr;
+		RenderPipeline dofPipelines[DofPasses] = {};
+		Buffer dofUniformBuffer = nullptr;
+		Texture dofTextures[DofTextures] = {};
+		TextureView dofViews[DofTextures] = {};
+		Texture dofFocus[2] = {};
+		TextureView dofFocusViews[2] = {};
+		BindGroup dofGroups[DofPasses][2] = {};
+		int dofFocusLatest = 0;       // the focus texture holding the last focus
+		bool dofActive = false;       // this frame
+		bool dofFocusValid = false;   // the latest focus is this camera's
+		std::chrono::steady_clock::time_point dofLastFrame = {};
+
 		// Milestone 18: the god rays (sky.wgsl's fs_sunRays, godRays.wgsl),
 		// the flare's count of visible sun pixels, and the underwater warp
 		// (underwater.wgsl).
@@ -930,7 +961,7 @@ namespace
 		// (serviceReadback); a frame is timed only when a buffer of the ring
 		// is free. The ticks are nanoseconds on Metal; timerTicksPerNs
 		// checks that against the CPU's clock.
-		static constexpr uint32_t timerPasses = 64;   // a frame's timed passes, at most (48 ran out before the TAA, after the bloom's levels)
+		static constexpr uint32_t timerPasses = 96;   // a frame's timed passes, at most (48 ran out before the TAA, after the bloom's levels; the depth of field adds 7)
 		static constexpr uint32_t timerRing = 3;
 		struct TimerFrame
 		{
@@ -1005,6 +1036,8 @@ namespace
 	bool ensureHbaoTargets(int width, int height);
 	bool ensureRayTargets(int width, int height);
 	bool ensureTaaTargets(int width, int height);
+	bool ensureDofTargets(int width, int height);
+	void releaseDofTargets();
 	BindGroupLayoutEntry textureEntry(uint32_t binding, TextureSampleType type);
 	BindGroupLayoutEntry emptyEntry(uint32_t binding);
 	BindGroupLayout makeLayout(const char *label, const BindGroupLayoutEntry *entries, uint32_t count);
@@ -2562,6 +2595,8 @@ namespace
 			{"world bloom blur", "bloom"}, {"world bloom up", "bloom"}, {"world bloom apply", "bloom"},
 			{"world hbao", "ao"}, {"world hbao apply", "ao"},
 			{"world taa resolve", "taa"}, {"world taa copy", "taa"},
+			{"world dof focus", "dof"}, {"world dof prepare", "dof"}, {"world dof gather", "dof"},
+			{"world dof fill", "dof"}, {"world dof composite", "dof"},
 			{"world last frame color", "post"}, {"world underwater warp", "post"},
 			{"world tone map pass", "post"},
 			{"world G-buffer view", "debug views"},
@@ -3080,6 +3115,68 @@ namespace
 			"TAA: the HDR color blended with the frames before it");
 	}
 
+	// A fullscreen pass into one or two targets.
+	void fullscreenPassTargets(CommandEncoder encoder, std::initializer_list<TextureView> targets,
+		RenderPipeline pipeline, BindGroup group, const char *label, bool load = false)
+	{
+		RenderPassColorAttachment colors[2];
+		uint32_t count = 0;
+		for (TextureView target : targets)
+		{
+			RenderPassColorAttachment &color = colors[count++];
+			color = Default;
+			color.view = target;
+			color.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+			color.resolveTarget = nullptr;
+			color.loadOp = load ? LoadOp::Load : LoadOp::Clear;
+			color.storeOp = StoreOp::Store;
+			color.clearValue = Color{ 0.0, 0.0, 0.0, 0.0 };
+		}
+		RenderPassDescriptor passDesc = Default;
+		passDesc.label = StringView(label);
+		passDesc.colorAttachmentCount = count;
+		passDesc.colorAttachments = colors;
+		passDesc.depthStencilAttachment = nullptr;
+		passDesc.occlusionQuerySet = nullptr;
+		passDesc.timestampWrites = timePass(label);
+		RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
+		pass.setPipeline(pipeline);
+		pass.setBindGroup(0, group, 0, nullptr);
+		pass.draw(3, 1, 0, 0);
+		pass.end();
+		pass.release();
+	}
+
+	// Depth of field (dof.wgsl): the focus, the half-size far field, its
+	// blur, and the blend onto the HDR color. After the TAA: it blurs the
+	// TAA's steady picture. (Before the TAA, the blur still moved with the
+	// jitter, and the TAA, whose history is held to the colours round each
+	// pixel, could not average that inside a blur: the colours there are
+	// all alike. Far pixels pulsed with the jitter's eight frames, the
+	// user's snapshots of 2026-11-25 04:07-04:08.)
+	void recordDof(CommandEncoder encoder)
+	{
+		if (!w.dofActive) { return; }
+		for (RenderPipeline p : w.dofPipelines) { if (!p) { return; } }
+		const int before = w.dofFocusLatest, now = 1 - w.dofFocusLatest;
+		for (auto &groups : w.dofGroups) { if (!groups[before] || !groups[now]) { return; } }
+		TextureView *v = w.dofViews;
+		fullscreenPassTargets(encoder, { w.dofFocusViews[now] }, w.dofPipelines[World::DofFocus],
+			w.dofGroups[World::DofFocus][before], "world dof focus");
+		fullscreenPassTargets(encoder, { v[World::DofFarColor] }, w.dofPipelines[World::DofPrepare],
+			w.dofGroups[World::DofPrepare][now], "world dof prepare");
+		fullscreenPassTargets(encoder, { v[World::DofFarBlur] }, w.dofPipelines[World::DofGather],
+			w.dofGroups[World::DofGather][now], "world dof gather");
+		fullscreenPassTargets(encoder, { v[World::DofFarFill] }, w.dofPipelines[World::DofFill],
+			w.dofGroups[World::DofFill][now], "world dof fill");
+		fullscreenPassTargets(encoder, { w.gBufferViews[GColor] }, w.dofPipelines[World::DofComposite],
+			w.dofGroups[World::DofComposite][now], "world dof composite", true);
+		w.dofFocusLatest = now;
+		w.dofFocusValid = true;
+		dumpTexture(encoder, w.gBufferTextures[GColor], DumpKind::Scene, "depth-of-field",
+			"Depth of field: the far field blurred over the HDR color");
+	}
+
 	// The frame's HDR color and positions kept for the next frame's
 	// reflections (GL's copyToMainFboOnlyLastFrameStuff, after its tone
 	// mapping, which leaves the HDR color as it is).
@@ -3119,6 +3216,7 @@ namespace
 				recordBloom(encoder);
 				recordHbao(encoder);
 				recordTaa(encoder);
+				recordDof(encoder);
 				recordBloomApply(encoder);
 				if (w.underWater && w.warpBindGroup)
 				{
@@ -3996,6 +4094,7 @@ namespace
 	void releaseTargets()
 	{
 		releaseBloomTargets();
+		releaseDofTargets();
 		for (BindGroup *group : { &w.peelBindGroup, &w.viewBindGroup, &w.toneMapBindGroup, &w.fxaaBindGroup,
 			&w.hbaoBindGroup, &w.hbaoApplyBindGroup, &w.sunCountBindGroup, &w.rayMaskBindGroup, &w.rayBlurBindGroup,
 			&w.warpBindGroup, &w.toneMapWarpBindGroup, &w.taaResolveGroups[0], &w.taaResolveGroups[1],
@@ -4092,6 +4191,8 @@ namespace
 		if (!ensureRayTargets(width, height) || scope.failed()) { return false; }
 		// The TAA's histories, reading the HDR color and the depth.
 		if (!ensureTaaTargets(width, height) || scope.failed()) { return false; }
+		// The depth of field's half-size fields.
+		if (!ensureDofTargets(width, height) || scope.failed()) { return false; }
 
 		// The frame group: the peel's copies, the sky and last frame's
 		// color and positions, all the size of the surface, so remade with
@@ -5151,6 +5252,154 @@ namespace
 		return true;
 	}
 
+	// The depth of field's uniforms and layout: made once.
+	bool createDofResources()
+	{
+		ErrorScope scope("world dof resources");
+		w.dofUniformBuffer = makeUniformBuffer("world dof uniforms", sizeof(DofUniforms));
+		const BindGroupLayoutEntry entries[5] = { uniformEntry(0, sizeof(DofUniforms)),
+			textureEntry(1, TextureSampleType::Float), textureEntry(2, TextureSampleType::Depth),
+			textureEntry(3, TextureSampleType::UnfilterableFloat), samplerEntry(4) };
+		w.dofBindGroupLayout = makeLayout("world dof bind group layout", entries, 5);
+		if (!w.dofUniformBuffer || !w.dofBindGroupLayout) { return false; }
+		return !scope.failed();
+	}
+
+	bool createDof()
+	{
+		ShaderModule module = wgpuCreateShaderModuleFromFile(RESOURCES_PATH "shaders/webgpu/dof.wgsl");
+		if (!module) { return false; }
+		ErrorScope scope("world dof");
+		w.dofPipelineLayout = createPipelineLayout("world dof pipeline layout", &w.dofBindGroupLayout, 1);
+		// The composite: premultiplied, over the HDR color.
+		BlendState over = Default;
+		over.color.operation = BlendOperation::Add;
+		over.color.srcFactor = BlendFactor::One;
+		over.color.dstFactor = BlendFactor::OneMinusSrcAlpha;
+		over.alpha = over.color;
+		auto pipeline = [&](const char *label, const char *entry, std::initializer_list<TextureFormat> formats,
+			const BlendState *blend)
+		{
+			ColorTargetState targets[2];
+			uint32_t count = 0;
+			for (TextureFormat format : formats)
+			{
+				ColorTargetState &target = targets[count++];
+				target = Default;
+				target.format = format;
+				target.blend = blend;
+				target.writeMask = ColorWriteMask::All;
+			}
+			FragmentState fragment = Default;
+			fragment.module = module;
+			fragment.entryPoint = StringView(entry);
+			fragment.targetCount = count;
+			fragment.targets = targets;
+			RenderPipelineDescriptor desc = Default;
+			desc.label = StringView(label);
+			desc.layout = w.dofPipelineLayout;
+			desc.vertex.module = module;
+			desc.vertex.entryPoint = StringView("vs_fullscreen");
+			desc.vertex.bufferCount = 0;
+			desc.vertex.buffers = nullptr;
+			desc.primitive.topology = PrimitiveTopology::TriangleList;
+			desc.primitive.stripIndexFormat = IndexFormat::Undefined;
+			desc.primitive.frontFace = FrontFace::CCW;
+			desc.primitive.cullMode = CullMode::None;
+			desc.depthStencil = nullptr;
+			desc.fragment = &fragment;
+			desc.multisample.count = 1;
+			desc.multisample.mask = 0xFFFFFFFFu;
+			desc.multisample.alphaToCoverageEnabled = false;
+			return wgpuDevice().createRenderPipeline(desc);
+		};
+		const TextureFormat field = TextureFormat::RGBA16Float;
+		w.dofPipelines[World::DofFocus] = pipeline("world dof focus", "fs_focus", { TextureFormat::R32Float }, nullptr);
+		w.dofPipelines[World::DofPrepare] = pipeline("world dof prepare", "fs_prepare", { field }, nullptr);
+		w.dofPipelines[World::DofGather] = pipeline("world dof gather", "fs_gather", { field }, nullptr);
+		w.dofPipelines[World::DofFill] = pipeline("world dof fill", "fs_fill", { field }, nullptr);
+		w.dofPipelines[World::DofComposite] = pipeline("world dof composite", "fs_composite", { w.hdrFormat }, &over);
+		const bool invalid = scope.failed();
+		module.release();
+		for (RenderPipeline p : w.dofPipelines) { if (!p) { return false; } }
+		return !invalid;
+	}
+
+	// The half-size fields, the two focus texels, and the passes' groups.
+	bool ensureDofTargets(int width, int height)
+	{
+		const int halfWidth = std::max(1, (width + 1) / 2), halfHeight = std::max(1, (height + 1) / 2);
+		const TextureUsage usage = TextureUsage::RenderAttachment | TextureUsage::TextureBinding;
+		static const char *const names[World::DofTextures] = { "world dof far colour", "world dof far blur",
+			"world dof far fill" };
+		for (int i = 0; i < World::DofTextures; i++)
+		{
+			const TextureFormat format = TextureFormat::RGBA16Float;
+			w.dofTextures[i] = createTarget(names[i], format, usage, halfWidth, halfHeight);
+			if (!w.dofTextures[i]) { return false; }
+			w.dofViews[i] = createTargetView(w.dofTextures[i], names[i], format, TextureAspect::All, usage);
+			if (!w.dofViews[i]) { return false; }
+		}
+		for (int i = 0; i < 2; i++)
+		{
+			w.dofFocus[i] = createTarget("world dof focus", TextureFormat::R32Float, usage, 1, 1);
+			if (!w.dofFocus[i]) { return false; }
+			w.dofFocusViews[i] = createTargetView(w.dofFocus[i], "world dof focus", TextureFormat::R32Float,
+				TextureAspect::All, usage);
+			if (!w.dofFocusViews[i]) { return false; }
+		}
+		// Each pass's texture: never the one it draws into.
+		TextureView *v = w.dofViews;
+		const TextureView reads[World::DofPasses] = {
+			v[World::DofFarFill],   // focus
+			w.gBufferViews[GColor], // prepare
+			v[World::DofFarColor],  // gather
+			v[World::DofFarBlur],   // fill
+			v[World::DofFarFill],   // composite
+		};
+		for (int pass = 0; pass < World::DofPasses; pass++)
+		{
+			for (int f = 0; f < 2; f++)
+			{
+				BindGroupEntry entries[5];
+				for (uint32_t k = 0; k < 5; k++) { entries[k] = Default; entries[k].binding = k; }
+				entries[0].buffer = w.dofUniformBuffer;
+				entries[0].size = sizeof(DofUniforms);
+				entries[1].textureView = reads[pass];
+				entries[2].textureView = w.depthSampleView;
+				entries[3].textureView = w.dofFocusViews[f];
+				entries[4].sampler = w.postSampler;
+				BindGroupDescriptor desc = Default;
+				desc.label = StringView("world dof bind group");
+				desc.layout = w.dofBindGroupLayout;
+				desc.entryCount = 5;
+				desc.entries = entries;
+				w.dofGroups[pass][f] = wgpuDevice().createBindGroup(desc);
+				if (!w.dofGroups[pass][f]) { return false; }
+			}
+		}
+		w.dofFocusValid = false;
+		return true;
+	}
+
+	void releaseDofTargets()
+	{
+		for (auto &groups : w.dofGroups)
+		{
+			for (BindGroup &g : groups) { if (g) { g.release(); g = nullptr; } }
+		}
+		for (int i = 0; i < World::DofTextures; i++)
+		{
+			if (w.dofViews[i]) { w.dofViews[i].release(); w.dofViews[i] = nullptr; }
+			if (w.dofTextures[i]) { w.dofTextures[i].destroy(); w.dofTextures[i].release(); w.dofTextures[i] = nullptr; }
+		}
+		for (int i = 0; i < 2; i++)
+		{
+			if (w.dofFocusViews[i]) { w.dofFocusViews[i].release(); w.dofFocusViews[i] = nullptr; }
+			if (w.dofFocus[i]) { w.dofFocus[i].destroy(); w.dofFocus[i].release(); w.dofFocus[i] = nullptr; }
+		}
+	}
+
 	// The god rays' and the warp's uniforms and layouts: made once.
 	bool createRaysAndWarpResources()
 	{
@@ -6132,7 +6381,7 @@ namespace
 	bool createPipelineSet()
 	{
 		return createPipelines() && createEntityPipelines() && createViewPipelines() && createSky()
-			&& createPost() && createBloom() && createHbao() && createRaysAndWarp() && createTaa() && createPrecipitation()
+			&& createPost() && createBloom() && createHbao() && createRaysAndWarp() && createTaa() && createDof() && createPrecipitation()
 			&& createWeather() && createSnow();
 	}
 
@@ -6152,6 +6401,7 @@ namespace
 			&w.bloomBlurPipelines[0], &w.bloomBlurPipelines[1], &w.bloomApplyPipeline, &w.exposurePipeline,
 			&w.lastColorPipeline, &w.hbaoPipeline, &w.hbaoApplyPipeline,
 			&w.rayMaskPipeline, &w.rayBlurPipeline, &w.warpPipeline, &w.taaResolvePipeline, &w.taaCopyPipeline,
+			&w.dofPipelines[0], &w.dofPipelines[1], &w.dofPipelines[2], &w.dofPipelines[3], &w.dofPipelines[4],
 			&w.precipitationPipeline,
 			&w.weatherDrawPipeline, &w.snowPipeline,
 			&w.bladePipeline, &w.bladeEqualPipeline, &w.bladePrepassPipeline, &w.bladeShadowPipeline,
@@ -6170,7 +6420,7 @@ namespace
 			&w.entityPipelineLayout, &w.viewPipelineLayout, &w.skyBakePipelineLayout, &w.skyPipelineLayout,
 			&w.sunRaysPipelineLayout, &w.postPipelineLayout, &w.toneMapPipelineLayout, &w.bloomPipelineLayout, &w.bloomApplyPipelineLayout,
 			&w.hbaoPipelineLayout, &w.hbaoApplyPipelineLayout, &w.rayMaskPipelineLayout, &w.rayBlurPipelineLayout,
-			&w.warpPipelineLayout, &w.taaPipelineLayout, &w.taaCopyPipelineLayout, &w.precipitationPipelineLayout,
+			&w.warpPipelineLayout, &w.taaPipelineLayout, &w.taaCopyPipelineLayout, &w.dofPipelineLayout, &w.precipitationPipelineLayout,
 			&w.weatherComputePipelineLayout, &w.weatherDrawPipelineLayout, &w.snowPipelineLayout,
 			&w.bladePipelineLayout, &w.countPipelineLayout };
 		for (PipelineLayout *layout : layouts) { onLayout(*layout); }
@@ -6191,7 +6441,7 @@ namespace
 		}
 
 		if (!createLayoutAndUniforms() || !createSkyResources() || !createPostResources() || !createBloomResources()
-			|| !createHbaoResources() || !createRaysAndWarpResources() || !createTaaResources() || !createPrecipitationResources()
+			|| !createHbaoResources() || !createRaysAndWarpResources() || !createTaaResources() || !createDofResources() || !createPrecipitationResources()
 			|| !createWeatherResources() || !createGrassResources() || !createSnowResources()
 			|| !createPipelineSet())
 		{
@@ -6546,6 +6796,55 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	}
 	w.taaPreviousViewProjection = glm::dmat4(steadyProjection) * glm::dmat4(camera.getViewMatrix());
 	w.taaPreviousCamera = camera.position;
+
+	// Depth of field (dof.wgsl, far field only): the camera focuses on what
+	// the crosshair points at, never past 32 blocks, easing over a quarter
+	// of a second; past 3 times the focus (and 48 blocks past it: 96 blocks
+	// at the farthest focus) it softens, fully at 3 times that (288).
+	// OURCRAFT_DOF_RADIUS: the widest blur, in pixels at 1080 lines (8).
+	// OURCRAFT_DOF_FOCUS=<blocks> holds the farthest focus (32).
+	// OURCRAFT_DOF_RAMP=<share>,<blocks>,<multiple>: where the softening
+	// starts (a multiple of the focus, at least so many blocks past it) and
+	// ends (a multiple of the start); 3,48,3.
+	w.dofActive = w.techniques.dof && w.dofPipelines[World::DofComposite] && w.dofTextures[0];
+	if (w.dofActive)
+	{
+		static const float radiusFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_DOF_RADIUS");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
+		static const float focusFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_DOF_FOCUS");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
+		static const glm::vec3 rampFromEnvironment = []()
+		{
+			glm::vec3 ramp(3.f, 48.f, 3.f);
+			if (const char *env = std::getenv("OURCRAFT_DOF_RAMP"))
+			{
+				std::sscanf(env, "%f,%f,%f", &ramp.x, &ramp.y, &ramp.z);
+			}
+			return ramp;
+		}();
+		const auto nowTime = std::chrono::steady_clock::now();
+		const float seconds = w.dofFocusValid
+			? glm::clamp(std::chrono::duration<float>(nowTime - w.dofLastFrame).count(), 0.f, 0.25f) : 0.f;
+		w.dofLastFrame = nowTime;
+		const float radius = (radiusFromEnvironment >= 0.f ? radiusFromEnvironment : 8.f) * (float)height / 1080.f;
+		DofUniforms dof;
+		dof.planes = glm::vec4(camera.closePlane, camera.farPlane, seconds,
+			focusFromEnvironment > 0.f ? focusFromEnvironment : 32.f);
+		dof.shape = glm::vec4(0.5f * radius, 2.f, 1.5f, w.dofFocusValid ? 0.f : 1.f);
+		dof.size = glm::vec4((float)((width + 1) / 2), (float)((height + 1) / 2), (float)width, (float)height);
+		dof.ramp = glm::vec4(rampFromEnvironment, 0.25f);
+		wgpuQueue().writeBuffer(w.dofUniformBuffer, 0, &dof, sizeof(dof));
+	}
+	else
+	{
+		w.dofFocusValid = false;
+	}
 
 	// Camera-relative, as the GL renderer does: the shader subtracts the
 	// integer part from each face's integer block position first, then the

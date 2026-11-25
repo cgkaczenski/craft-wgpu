@@ -102,6 +102,11 @@ struct ShadingSettings
 	// flowers) stops shimmering; 0 off. Not with the PSX look, whose cells
 	// are averaged instead. On by default (2026-11-25).
 	int taa = 1;
+	// Depth of field (GrassTechniques::dof): 1 the camera focuses on what
+	// the crosshair points at (never past 32 blocks, so the far grass stays
+	// soft) and only what is well past that softens; 0 off. The hand and
+	// held item are never blurred. On by default (2026-11-25).
+	int depthOfField = 1;
 
 	// The ImGui debug windows (client controll, Profiler, Server window): 0
 	// hidden, 1 shown. F9 flips it in game (fn+F9 on a Mac).
