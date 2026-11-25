@@ -1131,7 +1131,7 @@ fn flowerVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutpu
             + 0.3 * bladeNoise(world * 0.31 - windDirection * t * 1.1 + vec2f(5.2, 9.1));
         let sway = min((0.1 + 1.5 * gust * gust) * u.grass.y * 0.45, 0.55)
             + sin(t * (1.8 + h.x * 1.4) + h.y * 6.2831853) * 0.035;
-        bend += windDirection * sway;
+        bend += windDirection * sway * grassSwayShare(away); // still far off
     }
     let shift = bend * height * up * up;
     local += vec3f(shift.x, -0.35 * dot(shift, shift) / max(height, 0.05) * up, shift.y);
@@ -1354,7 +1354,7 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
         let gust = 0.7 * bladeNoise(world * 0.09 - windDirection * t * 0.55)
             + 0.3 * bladeNoise(world * 0.31 - windDirection * t * 1.1 + vec2f(5.2, 9.1));
         let sway = (0.1 + 1.5 * gust * gust) * u.grass.y * 0.6 + sin(t * (2.2 + r.x * 1.5) + r.y * 6.2831853) * 0.03;
-        bend += vec3f(windDirection.x, 0.0, windDirection.y) * sway;
+        bend += vec3f(windDirection.x, 0.0, windDirection.y) * sway * grassSwayShare(cellAway); // still far off
     }
 
     // The strip: a pair of corners per level, then the tip. It keeps its

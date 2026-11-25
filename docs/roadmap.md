@@ -3953,6 +3953,31 @@ if a small one: about 2% of the frame, against 15% for 75% render scale
 were short (the timing queries' runs ended early; 13 frames timed in one),
 so their 0.4 is the least sure number here; the frames agree with 0.25.
 
+**Still far off (2026-11-25, snapshot `2026-11-25_05-52-05`).** With sway
+on, the grass keeps all of it out to 0.4 of the grass's reach and none
+past 0.6 (19 and 29 blocks at reach 48: `grassSwayShare` in
+`chunkFaces.wgsl`), for the blades, the flowers, the far cards and the
+chunks' grass sprites. That is ahead of the 0.62 where the blades begin
+to give way to the cards, so the hand-over happens with both still.
+Leaves still move. Grass past the fade is no longer tagged as moving by
+itself in the G-buffer (`grassSways`), so the TAA gathers it as it does
+what is still; tagged, a far flower or blade tip thinner than a pixel was
+clipped away whenever the jitter missed it. The fade alone measured no
+different: it was the tag. At the snapshot's spot (60,79,1, yaw 220.8,
+pitch -10.3, clear, depth of field on, the crosshair on the meadow 38
+blocks off), sway held on (`OURCRAFT_GRASS_SWAY=1`), nine frames from
+3000 at 1920x1080, the share of pixels whose change reverses by more than
+10 levels from one frame to the next:
+
+| Area                                    | Before | After |
+| --------------------------------------- | ------ | ----- |
+| Round the crosshair (x 860-1060, y 470-620) | 2.01%  | 0.11% |
+| The meadow band (y 520-700)             | 2.46%  | 0.27% |
+| The near grass (y 780-980)              | 2.31%  | 2.39% |
+
+The near grass sways as before (it changes 4.64 between frames 3000 and
+3008, 4.84 before).
+
 Also on the way: the title screen has an **Exit** button, under Change
 Skin. With F1's borderless full screen there is no title bar to close
 the game from.

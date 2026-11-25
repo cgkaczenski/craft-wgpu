@@ -501,6 +501,33 @@ fn waveCoordinate(p: vec2f) -> vec2f {
     return p - waveTile * floor(p / waveTile);
 }
 
+// How much of the wind's sway the grass keeps at a distance (2026-11-25):
+// all of it out to 0.4 of the grass's reach, none past 0.6 (19 and 29
+// blocks at reach 48), so the far cards, the last blades before they hand
+// over to them and the far flowers stand still. Swaying, they moved under a
+// pixel a frame, faster than the TAA could follow: it clipped them, and
+// what was thinner than a pixel came and went with the jitter (the user's
+// snapshot 2026-11-25_05-52-05, the meadow at the crosshair, 38 blocks
+// off). Ahead of the 0.62 where the blades begin to give way to the cards,
+// so the hand-over happens with both still. `away` is the flat distance
+// from the camera, in blocks.
+fn grassSwayShare(away: f32) -> f32 {
+    return 1.0 - smoothstep(u.grass.x * 0.4, u.grass.x * 0.6, away);
+}
+
+// Whether the grass sways at all at that distance: the setting on and
+// within grassSwayShare's fade.
+fn grassSways(away: f32) -> bool {
+    return grassSwitch(grassSwitchSway) && grassSwayShare(away) > 0.0;
+}
+
+// The flat distance from the camera of a block at `facePosition` (its
+// whole-number position, as floats): integers first, so it is exact far
+// from the origin.
+fn awayOfBlock(facePosition: vec3f) -> f32 {
+    return length(vec2f(vec2i(facePosition.xz) - u.positionInt.xz) - u.positionFloat.xz);
+}
+
 // defaultShader.vert's calculateVertexPos: a corner of the face within its
 // block, moved by the animation (u.animation.x, GL's u_timeGrass) as GL
 // moves it. `facePosition` is the block's position, as floats. `surface`
@@ -524,8 +551,9 @@ fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u
             * amplitude;
         let offset2 = biasUp2(sin((facePosition.x * dir2.x + facePosition.z * dir2.y - t * speed) * frequency))
             * amplitude;
-        shape.x += mask * (offset * dir.x + offset2 * dir.x);
-        shape.z += mask * (offset * dir.y + offset2 * dir.y);
+        let keep = mask * grassSwayShare(awayOfBlock(facePosition));
+        shape.x += keep * (offset * dir.x + offset2 * dir.x);
+        shape.z += keep * (offset * dir.y + offset2 * dir.y);
         return shape;
     }
     if (orientation >= 22 && orientation < 36) {
@@ -568,8 +596,9 @@ fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u
             * amplitude;
         let offset2 = biasUp2(sin((facePosition.x * dir2.x + facePosition.z * dir2.y - t * speed) * frequency))
             * amplitude;
-        shape.x += mask * (offset * dir.x + offset2 * dir.x);
-        shape.z += mask * (offset * dir.y + offset2 * dir.y);
+        let keep = mask * grassSwayShare(awayOfBlock(facePosition));
+        shape.x += keep * (offset * dir.x + offset2 * dir.x);
+        shape.z += keep * (offset * dir.y + offset2 * dir.y);
         return shape;
     }
     return cornerShape(orientation, corner);
@@ -713,7 +742,8 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         | select(0u, plantSpriteFlag, tuft || (orientation >= 6 && orientation < 10))
         | select(0u, halfDetailFlag, orientation >= halfDetailFirst && orientation < halfDetailFirst + 6)
         | select(0u, grassDecalFlag, orientation >= grassDecalFirst && orientation < grassDecalFirst + 4)
-        | select(0u, movesFlag, water || tuft || (orientation >= 6 && orientation < 16))
+        | select(0u, movesFlag, water || (orientation >= 10 && orientation < 16)
+            || ((tuft || (orientation >= 6 && orientation < 10)) && grassSways(awayOfBlock(facePosition))))
         | select(0u, ((u32(face.position.y) >> 26u) & 3u) << halfDetailExcessShift, water && orientation == halfDetailTop);
     out.blockPos = blockPosition;
     out.inBlock = shape;
@@ -1897,7 +1927,13 @@ fn waterColour(in: VertexOutput, s: Shaded, t: Texels, frontFacing: bool) -> vec
 // faces faceVertex flagged, the blades (vs_blade) and the plants' bush and
 // flowers (grass.wgsl's vs_bush and vs_flower: plantSpriteFlag).
 fn motionTag(in: VertexOutput) -> u32 {
-    let moves = (in.flags & (movesFlag | plantSpriteFlag)) != 0u || in.blade.x > 0.0;
+    // The plants (the bush, the flowers: plantSpriteFlag; the blades) only
+    // while the wind still moves them there (grassSways): past that the
+    // TAA gathers them as it does what is still. Tagged as moving, a still
+    // far flower or blade tip thinner than a pixel was clipped away
+    // whenever the jitter missed it.
+    let plant = (in.flags & plantSpriteFlag) != 0u || in.blade.x > 0.0;
+    let moves = (in.flags & movesFlag) != 0u || (plant && grassSways(length(in.relative.xz)));
     return select(0u, movesByItself, moves);
 }
 
