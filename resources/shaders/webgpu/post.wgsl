@@ -33,7 +33,8 @@ struct PostUniforms {
     // x blur radius, y radial blur 0..1, zw the double vision's ghost
     // offset; pixels at 1080 lines.
     scene: vec4f,
-    // x contrast around mid grey.
+    // x contrast around mid grey, y 1: the PSX look's cells each the
+    // average of the pixels under them (psxCellAverage), 0 the middle one.
     look: vec4f,
     // Milestone G3, the splats: x blood, y water drops, z rain drops (0..1
     // each), w the animation clock in seconds.
@@ -553,6 +554,37 @@ fn psxCellUv(uv: vec2f) -> vec2f {
     return (floor(uv * grid) + 0.5) / grid;
 }
 
+// A cell's colour as the average of the HDR pixels whose centres are in it
+// (2026-11-25), not the one pixel in its middle. A cell is 4.5 pixels at
+// 1080 lines, so the middle pixel is one sample in about twenty, and what is
+// thinner than a cell (the far turf's strands, a far flower) is hit or
+// missed as the camera moves: it shimmered and blinked. The average is that
+// many samples for nothing but the reads. Each pixel is weighted by
+// 1 / (1 + its brightness after the exposure) (Karis), about the average of
+// the tone-mapped pixels, so a speck of sky or sun does not light the whole
+// cell. Every pixel of the cell reads the same, so the cell stays flat.
+fn psxCellAverage(uv: vec2f) -> vec3f {
+    let size = vec2f(textureDimensions(source));
+    let grid = post.psx.yz;
+    let cell = floor(uv * grid);
+    // The pixels whose centres (i + 0.5) are in [cell, cell + 1) / grid.
+    let first = vec2i(ceil(cell * size / grid - 0.5));
+    let last = vec2i(ceil((cell + 1.0) * size / grid - 0.5)) - 1;
+    let top = vec2i(size) - 1;
+    var sum = vec3f(0.0);
+    var weights = 0.0;
+    for (var y = first.y; y <= min(last.y, first.y + 7); y++) {
+        for (var x = first.x; x <= min(last.x, first.x + 7); x++) {
+            let c = textureLoad(source, clamp(vec2i(x, y), vec2i(0), top), 0).rgb;
+            let weight = 1.0 / (1.0 + max(max(c.r, c.g), c.b) * post.grade.x);
+            sum += c * weight;
+            weights += weight;
+        }
+    }
+    if (weights <= 0.0) { return textureSampleLevel(source, sourceSampler, uv, 0.0).rgb; }
+    return sum / weights;
+}
+
 fn psxColour(color: vec3f, uv: vec2f) -> vec3f {
     // The GPU's dither offsets, by the cell's place in a 4x4 block (row by
     // row, y then x).
@@ -576,7 +608,18 @@ fn fs_toneMap(in: PostOutput) -> @location(0) vec4f {
     let psx = post.psx.x != 0.0;
     let uv = psxCellUv(in.uv);
     let lens = splatLens(uv);
-    var color = sceneColor(clamp(uv + lens.offset, vec2f(0.0), vec2f(1.0)), lens.blur) * post.grade.x * lens.shade;
+    // The PSX cells averaged, unless an effect moves or blurs the picture
+    // (a drop on the screen, the blur, the double vision): those read
+    // around the cell already.
+    let effectsStill = all(lens.offset == vec2f(0.0)) && lens.blur <= 0.0 && post.scene.x <= 0.0
+        && post.scene.y <= 0.0 && all(post.scene.zw == vec2f(0.0));
+    var scene: vec3f;
+    if (psx && post.look.y > 0.5 && effectsStill) {
+        scene = psxCellAverage(uv);
+    } else {
+        scene = sceneColor(clamp(uv + lens.offset, vec2f(0.0), vec2f(1.0)), lens.blur);
+    }
+    var color = scene * post.grade.x * lens.shade;
     color = adjustColor(color);
     color = tonemap(color);
     color = toDisplay(color);

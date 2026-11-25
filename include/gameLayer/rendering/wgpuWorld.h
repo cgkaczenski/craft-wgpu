@@ -673,6 +673,19 @@ namespace wgpuWorld
 		// farCards off) and the paint's (the ground under it keeps the
 		// roots' colour). Only with curvedBlades.
 		bool turf = true;
+		// Not the grass's own, but here for the bench: the PSX look's cells
+		// each the average of the screen pixels under them (post.wgsl's
+		// psxCellAverage), Karis-weighted so a bright speck does not light
+		// the whole cell. Off: the one pixel in the cell's middle, which
+		// shimmers on anything thinner than a cell (the far turf's strands,
+		// the far flowers). No change without the PSX look.
+		bool psxAverage = true;
+		// Also here for the bench: temporal anti-aliasing (taa.wgsl), the
+		// projection jittered a fraction of a pixel each frame and each
+		// pixel blended with its history, reprojected by the camera's
+		// motion and clipped to the colours around it. Skipped with the
+		// PSX look (psxAverage does its job there).
+		bool taa = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

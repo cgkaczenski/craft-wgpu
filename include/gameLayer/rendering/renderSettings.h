@@ -91,6 +91,17 @@ struct ShadingSettings
 	// The PSX look (wgpuWorld's Lighting::psx): 0 off, 1 while it snows, 2
 	// always.
 	int psxLook = 1;
+	// The PSX look's cells (GrassTechniques::psxAverage): 1 each shows the
+	// average of the screen pixels under it, 0 the one pixel in its middle
+	// (sharper, but anything thinner than a cell, far grass and flowers,
+	// shimmers as the camera moves). On by default (2026-11-25).
+	int psxAverage = 1;
+	// Temporal anti-aliasing (GrassTechniques::taa): 1 each pixel blended
+	// with the frames before it, from a camera moved by a fraction of a
+	// pixel each frame, so what is thinner than a pixel (far grass, far
+	// flowers) stops shimmering; 0 off. Not with the PSX look, whose cells
+	// are averaged instead. On by default (2026-11-25).
+	int taa = 1;
 
 	// The ImGui debug windows (client controll, Profiler, Server window): 0
 	// hidden, 1 shown. F9 flips it in game (fn+F9 on a Mac).

@@ -3296,9 +3296,9 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 					g.grassBlades, grassDetailInEffect(), programData.renderer.grassRadius, g.grassShadows, g.grassSway, g.grassStyle);
 				// The Meadow work's settings (roadmap M3, M6, M7), on a line of
 				// their own: the line above is near format's 256 characters.
-				info << format("Grass: flowers %d  far cards %d  sun glow %d  bands %d  steady blades %d  painted far %d  turf %d\n",
+				info << format("Grass: flowers %d  far cards %d  sun glow %d  bands %d  steady blades %d  painted far %d  turf %d  psx average %d  taa %d\n",
 					g.grassFlowers, g.grassFarCards, g.grassSunGlow, g.grassBands, g.grassSteadyBlades, g.grassFarPaint,
-					g.grassTurf);
+					g.grassTurf, g.psxAverage, g.taa);
 				info.close();
 
 				wgpuWindow::requestScreenshot((folder / "frame.png").string());

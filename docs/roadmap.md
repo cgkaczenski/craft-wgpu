@@ -2705,6 +2705,93 @@ the grass top beside it is darkened under the grass. Now the decals take
 the same tint and about the top edge's shade (`grassDecalTint`, flag
 `grassDecalFlag` from orientations 88-91), and the patch reads as one.
 
+**The PSX cells averaged (2026-11-25).** Asked about anti-aliasing, blur or
+depth of field for the far turf's shimmer, the options were: temporal
+anti-aliasing (the real fix, the most work, a risk of ghosting), a blur on
+the far grass alone, depth of field (a look, and it hides the shimmer
+without taking it away) and, found on the way, the PSX look's cells. That
+look draws the picture on a 240-line grid by reading the one 1080p pixel
+in each cell's middle (`post.wgsl`'s `psxCellUv`): a cell is 4.5 pixels
+across, so that is one sample in about twenty, and a strand or a flower
+thinner than a cell is hit or missed as the view moves. The user chose
+that first. Now each cell is the average of the pixels under it
+(`psxCellAverage`), weighted by 1 / (1 + brightness) so a speck of sun does
+not light a cell. It still has the blocky cells and the dither. It is
+skipped while a screen effect blurs or moves the picture, because those
+effects already read around the cell. It is on by default: the setting
+"PSX pixels: ONE SAMPLE|AVERAGED" (`psxAverage`), the bench flag
+`psxAverage`, and `OURCRAFT_PSX_AVERAGE=0|1`. Measured with the hover run at
+the user's spot with the PSX look forced on (`OURCRAFT_PSX=2`), frames
+630-643 at 1920x1080, rows 520-640:
+- mean change frame to frame: 10.3 before, 6.7 after
+- pixels changing more than 40: 5.9% before, 1.8% after
+- pixels changing more than 80: 0.99% before, 0.14% after
+- far flower pixels still there the next frame: 81% before, 89% after,
+  though fainter, since each flower is a share of its cell
+
+It does nothing with the PSX look off. The user's PSX setting is "in snow",
+so in clear weather the 1080p picture shimmers as before (mean change 13.2,
+9.3% of pixels changing more than 40, flowers 96% steady on the same run).
+That picture needs temporal anti-aliasing.
+
+**Temporal anti-aliasing (2026-11-25).** Built next, for the picture
+without the PSX look (`taa.wgsl`):
+- **Jitter.** The projection moves by a fraction of a target pixel each
+  frame (Halton 2, 3, eight frames), for every pass that draws the world.
+- **Resolve.** After the AO is applied and before the bloom is added, the
+  resolve blends the HDR color with the history, each pixel taking 0.1 of
+  this frame. The history is read where the pixel's surface was last
+  frame: the nearest depth in the pixel's 3x3, taken back through the
+  unjittered matrices and the camera's step, in doubles. It is read with
+  Catmull-Rom, then clipped to the 3x3's mean ±1.25 of its spread, in
+  YCoCg. Colours are weighted by 1 / (1 + brightness after the exposure).
+- **Copy.** The result goes back onto the HDR color, sharpened by 0.5
+  against its four neighbours and kept inside their range so edges get no
+  halo. The history itself stays unsharpened.
+- **Motion.** Only the camera moves things. Blades in the wind, creatures
+  and water have no motion of their own and rely on the clip.
+
+The first version reprojected through the jittered matrix. A still camera
+then read its history a different fraction of a pixel away each frame, and
+the picture went soft. Reprojecting through the unjittered matrices fixed
+that, and the sharpen gave back most of the texture detail.
+
+It is skipped with the PSX look, whose cells are averaged instead. A step
+of more than 16 blocks in a frame starts the history again. It is on by
+default: the setting "Temporal AA: OFF|ON" (`taa`), the bench flag `taa`
+and `OURCRAFT_TAA=0|1`. `OURCRAFT_TAA_BLEND` and `OURCRAFT_TAA_SHARPEN`
+tune it.
+
+Measured with the same hover run at 1920x1080, PSX look off, rows 520-640,
+frames 630-643, flying back:
+
+| | Off | TAA, sharpen 0.5 | TAA, no sharpen |
+|---|---|---|---|
+| Mean change frame to frame | 13.2 | 6.8 | 5.4 |
+| Pixels changing more than 40 | 9.3% | 2.1% | 1.4% |
+| Pixels changing more than 80 | 1.57% | 0.40% | 0.21% |
+
+Far flower pixels stay 97% steady, against 96% without. In the zoomed
+crops (trees, the house's corner, the held item, the near blades) nothing
+leaves a trail. The far leaves and the far meadow are smoother than
+without.
+
+Its cost, timed at the user's spot standing still: full screen 1920x1080,
+view 50, no vsync or frame cap, 1500 frames after 3600 of warm-up.
+- **GPU timestamps:** the resolve and the copy together take 0.51 ms
+  (±0.003).
+- **Frame times:** 19.92 and 19.91 ms off, 20.40 and 20.37 ms on. That is
+  +0.47 ms, about 2.4% of the frame.
+
+At this load the frame is about 20 ms either way, so about 50 fps on the
+75 Hz screen with or without it.
+
+The GPU timer took at most 48 passes a frame. The exposure's and the
+bloom's levels used them up before the TAA, so the TAA, part of the AO
+and the bloom's last passes went uncounted. It takes 64 now. With
+everything counted, the AO reads 0.67 ms (0.35 before) and the bloom 0.50
+(0.40). Earlier sheets' "ao" and "bloom" columns were short by that much.
+
 #### M9. Grass that parts where the player walks
 
 S4's trampled grass with curved blades: a small buffer of the player's

@@ -45,6 +45,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
@@ -130,6 +131,15 @@ namespace
 		glm::vec4 fog;        // x how much of the weather's fog, y where it is whole
 	};
 	static_assert(sizeof(HbaoUniforms) == 160, "must match hbao.wgsl's HbaoUniforms");
+
+	// taa.wgsl's TaaUniforms (2026-11-25).
+	struct TaaUniforms
+	{
+		glm::mat4 reproject; // this frame's NDC to last frame's clip space, both unjittered
+		glm::vec4 params;    // x this frame's share, y exposure, z 1: history valid, w the clip's reach
+		glm::vec4 sharpen;   // x how much the copy sharpens
+	};
+	static_assert(sizeof(TaaUniforms) == 96, "must match taa.wgsl's TaaUniforms");
 
 	// Milestone 14: sky.wgsl's SkyUniforms and BakeParams.
 	struct SkyUniforms
@@ -223,7 +233,7 @@ namespace
 		glm::vec4 fade;   // rgb, amount
 		glm::vec4 edges;  // rgb, amount
 		glm::vec4 scene;  // blur px, radial blur, double vision offset px (xy)
-		glm::vec4 look;   // x contrast
+		glm::vec4 look;   // x contrast, y 1: the PSX cells averaged
 		// Milestone G3, the splats: blood, water drops, rain drops, time.
 		glm::vec4 splat;
 		// The PSX look: x 1 on, yz the grid it draws on (pixels across and down), w how far indoors.
@@ -650,6 +660,27 @@ namespace
 		Texture lastPositionsTexture = nullptr;
 		TextureView lastPositionsView = nullptr;
 
+		// Temporal anti-aliasing (taa.wgsl, 2026-11-25): two histories the
+		// size of the targets, rgba16float, in turn: the resolve reads one
+		// and draws the other, the copy puts that onto the HDR color.
+		BindGroupLayout taaBindGroupLayout = nullptr;     // uniforms, HDR color, depth, history, sampler
+		BindGroupLayout taaCopyBindGroupLayout = nullptr; // the history
+		PipelineLayout taaPipelineLayout = nullptr;
+		PipelineLayout taaCopyPipelineLayout = nullptr;
+		RenderPipeline taaResolvePipeline = nullptr;
+		RenderPipeline taaCopyPipeline = nullptr;
+		Buffer taaUniformBuffer = nullptr;
+		Texture taaHistory[2] = {};
+		TextureView taaHistoryViews[2] = {};
+		BindGroup taaResolveGroups[2] = {}; // [i] reads history i (draws 1 - i)
+		BindGroup taaCopyGroups[2] = {};    // [i] reads history i
+		int taaLatest = 0;                  // the history holding the last result
+		bool taaActive = false;             // this frame: jittered, and resolved in the composite
+		bool taaHistoryValid = false;       // the latest history is a frame of this camera
+		uint32_t taaFrame = 0;
+		glm::dmat4 taaPreviousViewProjection = glm::dmat4(1.0); // unjittered
+		glm::dvec3 taaPreviousCamera = {};
+
 		// Milestone 18: the god rays (sky.wgsl's fs_sunRays, godRays.wgsl),
 		// the flare's count of visible sun pixels, and the underwater warp
 		// (underwater.wgsl).
@@ -899,7 +930,7 @@ namespace
 		// (serviceReadback); a frame is timed only when a buffer of the ring
 		// is free. The ticks are nanoseconds on Metal; timerTicksPerNs
 		// checks that against the CPU's clock.
-		static constexpr uint32_t timerPasses = 48;   // a frame's timed passes, at most
+		static constexpr uint32_t timerPasses = 64;   // a frame's timed passes, at most (48 ran out before the TAA, after the bloom's levels)
 		static constexpr uint32_t timerRing = 3;
 		struct TimerFrame
 		{
@@ -973,6 +1004,7 @@ namespace
 	void releaseBloomTargets();
 	bool ensureHbaoTargets(int width, int height);
 	bool ensureRayTargets(int width, int height);
+	bool ensureTaaTargets(int width, int height);
 	BindGroupLayoutEntry textureEntry(uint32_t binding, TextureSampleType type);
 	BindGroupLayoutEntry emptyEntry(uint32_t binding);
 	BindGroupLayout makeLayout(const char *label, const BindGroupLayoutEntry *entries, uint32_t count);
@@ -2529,6 +2561,7 @@ namespace
 			{"world bloom filter", "bloom"}, {"world bloom down", "bloom"}, {"world bloom tent", "bloom"},
 			{"world bloom blur", "bloom"}, {"world bloom up", "bloom"}, {"world bloom apply", "bloom"},
 			{"world hbao", "ao"}, {"world hbao apply", "ao"},
+			{"world taa resolve", "taa"}, {"world taa copy", "taa"},
 			{"world last frame color", "post"}, {"world underwater warp", "post"},
 			{"world tone map pass", "post"},
 			{"world G-buffer view", "debug views"},
@@ -3030,6 +3063,23 @@ namespace
 			"HBAO apply: the occlusion darkening the HDR color");
 	}
 
+	// Temporal anti-aliasing (taa.wgsl): the HDR color blended with the
+	// history into the other history, which then goes back onto the HDR
+	// color. After the AO is applied, before the bloom is added.
+	void recordTaa(CommandEncoder encoder)
+	{
+		if (!w.taaActive || !w.taaResolvePipeline || !w.taaCopyPipeline) { return; }
+		const int from = w.taaLatest, to = 1 - w.taaLatest;
+		if (!w.taaResolveGroups[from] || !w.taaCopyGroups[to] || !w.taaHistoryViews[to]) { return; }
+		fullscreenPass(encoder, w.taaHistoryViews[to], false, w.taaResolvePipeline, w.taaResolveGroups[from],
+			"world taa resolve");
+		fullscreenPass(encoder, w.gBufferViews[GColor], false, w.taaCopyPipeline, w.taaCopyGroups[to], "world taa copy");
+		w.taaLatest = to;
+		w.taaHistoryValid = true;
+		dumpTexture(encoder, w.gBufferTextures[GColor], DumpKind::Scene, "temporal-aa",
+			"TAA: the HDR color blended with the frames before it");
+	}
+
 	// The frame's HDR color and positions kept for the next frame's
 	// reflections (GL's copyToMainFboOnlyLastFrameStuff, after its tone
 	// mapping, which leaves the HDR color as it is).
@@ -3068,6 +3118,7 @@ namespace
 				recordExposure(encoder);
 				recordBloom(encoder);
 				recordHbao(encoder);
+				recordTaa(encoder);
 				recordBloomApply(encoder);
 				if (w.underWater && w.warpBindGroup)
 				{
@@ -3947,19 +3998,20 @@ namespace
 		releaseBloomTargets();
 		for (BindGroup *group : { &w.peelBindGroup, &w.viewBindGroup, &w.toneMapBindGroup, &w.fxaaBindGroup,
 			&w.hbaoBindGroup, &w.hbaoApplyBindGroup, &w.sunCountBindGroup, &w.rayMaskBindGroup, &w.rayBlurBindGroup,
-			&w.warpBindGroup, &w.toneMapWarpBindGroup })
+			&w.warpBindGroup, &w.toneMapWarpBindGroup, &w.taaResolveGroups[0], &w.taaResolveGroups[1],
+			&w.taaCopyGroups[0], &w.taaCopyGroups[1] })
 		{
 			if (*group) { group->release(); *group = nullptr; }
 		}
 		for (TextureView *view : { &w.depthView, &w.peelDepthView, &w.peelColorView, &w.depthSampleView, &w.skyView,
 			&w.fxaaInputView, &w.hbaoView, &w.lastColorView, &w.lastPositionsView, &w.sunRaysView, &w.sunRaysBlurView,
-			&w.warpView })
+			&w.warpView, &w.taaHistoryViews[0], &w.taaHistoryViews[1] })
 		{
 			if (*view) { view->release(); *view = nullptr; }
 		}
 		for (Texture *texture : { &w.depthTexture, &w.peelDepthTexture, &w.peelColorTexture, &w.skyTexture,
 			&w.fxaaInputTexture, &w.hbaoTexture, &w.lastColorTexture, &w.lastPositionsTexture, &w.sunRaysTexture,
-			&w.sunRaysBlurTexture, &w.warpTexture })
+			&w.sunRaysBlurTexture, &w.warpTexture, &w.taaHistory[0], &w.taaHistory[1] })
 		{
 			if (*texture) { texture->destroy(); texture->release(); *texture = nullptr; }
 		}
@@ -4038,6 +4090,8 @@ namespace
 		if (!ensureHbaoTargets(width, height) || scope.failed()) { return false; }
 		// Milestone 18: the god rays' and the warp's.
 		if (!ensureRayTargets(width, height) || scope.failed()) { return false; }
+		// The TAA's histories, reading the HDR color and the depth.
+		if (!ensureTaaTargets(width, height) || scope.failed()) { return false; }
 
 		// The frame group: the peel's copies, the sky and last frame's
 		// color and positions, all the size of the surface, so remade with
@@ -5024,6 +5078,79 @@ namespace
 		return wgpuDevice().createBuffer(desc);
 	}
 
+	// The TAA's uniforms and layouts: made once.
+	bool createTaaResources()
+	{
+		ErrorScope scope("world taa resources");
+		w.taaUniformBuffer = makeUniformBuffer("world taa uniforms", sizeof(TaaUniforms));
+		const BindGroupLayoutEntry entries[5] = { uniformEntry(0, sizeof(TaaUniforms)),
+			textureEntry(1, TextureSampleType::UnfilterableFloat), textureEntry(2, TextureSampleType::Depth),
+			textureEntry(3, TextureSampleType::Float), samplerEntry(4) };
+		w.taaBindGroupLayout = makeLayout("world taa bind group layout", entries, 5);
+		const BindGroupLayoutEntry copyEntries[2] = { uniformEntry(0, sizeof(TaaUniforms)),
+			textureEntry(1, TextureSampleType::UnfilterableFloat) };
+		w.taaCopyBindGroupLayout = makeLayout("world taa copy bind group layout", copyEntries, 2);
+		if (!w.taaUniformBuffer || !w.taaBindGroupLayout || !w.taaCopyBindGroupLayout) { return false; }
+		return !scope.failed();
+	}
+
+	bool createTaa()
+	{
+		ShaderModule module = wgpuCreateShaderModuleFromFile(RESOURCES_PATH "shaders/webgpu/taa.wgsl");
+		if (!module) { return false; }
+		ErrorScope scope("world taa");
+		w.taaPipelineLayout = createPipelineLayout("world taa pipeline layout", &w.taaBindGroupLayout, 1);
+		w.taaCopyPipelineLayout = createPipelineLayout("world taa copy pipeline layout", &w.taaCopyBindGroupLayout, 1);
+		w.taaResolvePipeline = fullscreenPipeline(module, "world taa resolve", "fs_resolve", TextureFormat::RGBA16Float,
+			w.taaPipelineLayout);
+		w.taaCopyPipeline = fullscreenPipeline(module, "world taa copy", "fs_copy", w.hdrFormat, w.taaCopyPipelineLayout);
+		const bool invalid = scope.failed();
+		module.release();
+		return w.taaResolvePipeline && w.taaCopyPipeline && !invalid;
+	}
+
+	// The two histories and their groups, with the targets.
+	bool ensureTaaTargets(int width, int height)
+	{
+		const TextureUsage usage = TextureUsage::RenderAttachment | TextureUsage::TextureBinding;
+		for (int i = 0; i < 2; i++)
+		{
+			w.taaHistory[i] = createTarget("world taa history", TextureFormat::RGBA16Float, usage, width, height);
+			if (!w.taaHistory[i]) { return false; }
+			w.taaHistoryViews[i] = createTargetView(w.taaHistory[i], "world taa history view", TextureFormat::RGBA16Float,
+				TextureAspect::All, usage);
+			if (!w.taaHistoryViews[i]) { return false; }
+		}
+		for (int i = 0; i < 2; i++)
+		{
+			BindGroupEntry entries[5];
+			for (uint32_t k = 0; k < 5; k++) { entries[k] = Default; entries[k].binding = k; }
+			entries[0].buffer = w.taaUniformBuffer;
+			entries[0].size = sizeof(TaaUniforms);
+			entries[1].textureView = w.gBufferViews[GColor];
+			entries[2].textureView = w.depthSampleView;
+			entries[3].textureView = w.taaHistoryViews[i];
+			entries[4].sampler = w.postSampler;
+			BindGroupDescriptor desc = Default;
+			desc.label = StringView("world taa resolve bind group");
+			desc.layout = w.taaBindGroupLayout;
+			desc.entryCount = 5;
+			desc.entries = entries;
+			w.taaResolveGroups[i] = wgpuDevice().createBindGroup(desc);
+
+			BindGroupEntry copy[2] = { entries[0], entries[1] };
+			copy[1].textureView = w.taaHistoryViews[i];
+			desc.label = StringView("world taa copy bind group");
+			desc.layout = w.taaCopyBindGroupLayout;
+			desc.entryCount = 2;
+			desc.entries = copy;
+			w.taaCopyGroups[i] = wgpuDevice().createBindGroup(desc);
+			if (!w.taaResolveGroups[i] || !w.taaCopyGroups[i]) { return false; }
+		}
+		w.taaHistoryValid = false;
+		return true;
+	}
+
 	// The god rays' and the warp's uniforms and layouts: made once.
 	bool createRaysAndWarpResources()
 	{
@@ -6005,7 +6132,7 @@ namespace
 	bool createPipelineSet()
 	{
 		return createPipelines() && createEntityPipelines() && createViewPipelines() && createSky()
-			&& createPost() && createBloom() && createHbao() && createRaysAndWarp() && createPrecipitation()
+			&& createPost() && createBloom() && createHbao() && createRaysAndWarp() && createTaa() && createPrecipitation()
 			&& createWeather() && createSnow();
 	}
 
@@ -6024,7 +6151,8 @@ namespace
 			&w.bloomFilterPipeline, &w.bloomDownPipeline, &w.bloomTentPipeline, &w.bloomUpPipeline,
 			&w.bloomBlurPipelines[0], &w.bloomBlurPipelines[1], &w.bloomApplyPipeline, &w.exposurePipeline,
 			&w.lastColorPipeline, &w.hbaoPipeline, &w.hbaoApplyPipeline,
-			&w.rayMaskPipeline, &w.rayBlurPipeline, &w.warpPipeline, &w.precipitationPipeline,
+			&w.rayMaskPipeline, &w.rayBlurPipeline, &w.warpPipeline, &w.taaResolvePipeline, &w.taaCopyPipeline,
+			&w.precipitationPipeline,
 			&w.weatherDrawPipeline, &w.snowPipeline,
 			&w.bladePipeline, &w.bladeEqualPipeline, &w.bladePrepassPipeline, &w.bladeShadowPipeline,
 			&w.bushPipeline, &w.bushEqualPipeline, &w.bushPrepassPipeline, &w.bushShadowPipeline,
@@ -6042,7 +6170,7 @@ namespace
 			&w.entityPipelineLayout, &w.viewPipelineLayout, &w.skyBakePipelineLayout, &w.skyPipelineLayout,
 			&w.sunRaysPipelineLayout, &w.postPipelineLayout, &w.toneMapPipelineLayout, &w.bloomPipelineLayout, &w.bloomApplyPipelineLayout,
 			&w.hbaoPipelineLayout, &w.hbaoApplyPipelineLayout, &w.rayMaskPipelineLayout, &w.rayBlurPipelineLayout,
-			&w.warpPipelineLayout, &w.precipitationPipelineLayout,
+			&w.warpPipelineLayout, &w.taaPipelineLayout, &w.taaCopyPipelineLayout, &w.precipitationPipelineLayout,
 			&w.weatherComputePipelineLayout, &w.weatherDrawPipelineLayout, &w.snowPipelineLayout,
 			&w.bladePipelineLayout, &w.countPipelineLayout };
 		for (PipelineLayout *layout : layouts) { onLayout(*layout); }
@@ -6063,7 +6191,7 @@ namespace
 		}
 
 		if (!createLayoutAndUniforms() || !createSkyResources() || !createPostResources() || !createBloomResources()
-			|| !createHbaoResources() || !createRaysAndWarpResources() || !createPrecipitationResources()
+			|| !createHbaoResources() || !createRaysAndWarpResources() || !createTaaResources() || !createPrecipitationResources()
 			|| !createWeatherResources() || !createGrassResources() || !createSnowResources()
 			|| !createPipelineSet())
 		{
@@ -6355,8 +6483,69 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	// Camera::getProjectionMatrix stays -1..1: the OpenGL path and the CPU
 	// frustum culling both use it.
 	const float aspect = (float)surfaceWidth / (float)surfaceHeight;
-	const glm::mat4 projection = glm::perspectiveRH_ZO(camera.fovRadians, aspect,
+	const glm::mat4 steadyProjection = glm::perspectiveRH_ZO(camera.fovRadians, aspect,
 		camera.closePlane, camera.farPlane);
+	// Temporal anti-aliasing (taa.wgsl): the projection moved by a fraction
+	// of a target pixel, a different one each frame (Halton 2, 3, eight
+	// frames), for every pass that draws the world. Not with the PSX look,
+	// whose cells average the pixels under them instead and whose vertices
+	// snap to its grid.
+	w.taaActive = w.techniques.taa && !lighting.psx && w.taaResolvePipeline && w.taaHistory[0];
+	glm::mat4 projection = steadyProjection;
+	if (w.taaActive)
+	{
+		auto halton = [](uint32_t i, uint32_t base)
+		{
+			float f = 1.f, r = 0.f;
+			while (i > 0) { f /= (float)base; r += f * (float)(i % base); i /= base; }
+			return r;
+		};
+		const uint32_t index = 1 + (w.taaFrame++ % 8);
+		const glm::vec2 jitter = glm::vec2(halton(index, 2), halton(index, 3)) - 0.5f; // in pixels
+		projection[2][0] += jitter.x * 2.f / (float)width;
+		projection[2][1] += jitter.y * 2.f / (float)height;
+
+		// This frame's NDC to last frame's clip space: back through this
+		// frame's matrices to camera-relative space, the camera's step
+		// added, then last frame's. Both without the jitter: the history is
+		// the picture without it, so a still camera reads its history at the
+		// pixel's own centre (with this frame's jitter it read a different
+		// fraction of a pixel away each frame, and every read softened it).
+		// In doubles: the far plane is far out. A step of more than 16
+		// blocks in a frame (a teleport) starts the history again.
+		const glm::dmat4 now = glm::dmat4(steadyProjection) * glm::dmat4(camera.getViewMatrix());
+		const glm::dvec3 step = camera.position - w.taaPreviousCamera;
+		if (glm::length(step) > 16.0) { w.taaHistoryValid = false; }
+		const glm::dmat4 reproject = w.taaPreviousViewProjection * glm::translate(glm::dmat4(1.0), step)
+			* glm::inverse(now);
+		// OURCRAFT_TAA_BLEND: this frame's share of each pixel (0.1: about
+		// ten frames' worth), for tuning.
+		static const float blendFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_TAA_BLEND");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
+		// OURCRAFT_TAA_SHARPEN: how much the copy sharpens (0.5; 0 none).
+		// 0.5 gives back most of the block textures' detail, with no halo
+		// (it stays inside the five pixels' own range).
+		static const float sharpenFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_TAA_SHARPEN");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
+		TaaUniforms taa;
+		taa.sharpen = glm::vec4(sharpenFromEnvironment >= 0.f ? std::min(sharpenFromEnvironment, 1.f) : 0.5f, 0.f, 0.f, 0.f);
+		taa.reproject = glm::mat4(reproject);
+		taa.params = glm::vec4(blendFromEnvironment > 0.f ? glm::clamp(blendFromEnvironment, 0.01f, 1.f) : 0.1f,
+			std::max(lighting.exposure, 0.01f), w.taaHistoryValid ? 1.f : 0.f, 1.25f);
+		wgpuQueue().writeBuffer(w.taaUniformBuffer, 0, &taa, sizeof(taa));
+	}
+	else
+	{
+		w.taaHistoryValid = false;
+	}
+	w.taaPreviousViewProjection = glm::dmat4(steadyProjection) * glm::dmat4(camera.getViewMatrix());
+	w.taaPreviousCamera = camera.position;
 
 	// Camera-relative, as the GL renderer does: the shader subtracts the
 	// integer part from each face's integer block position first, then the
@@ -6579,7 +6768,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	post.fade = effects.fade;
 	post.edges = effects.edges;
 	post.scene = glm::vec4(effects.blur, effects.radialBlur, effects.doubleVision.x, effects.doubleVision.y);
-	post.look = glm::vec4(effects.contrast, 0.f, 0.f, 0.f);
+	// y: the PSX look's cells averaged (GrassTechniques::psxAverage).
+	post.look = glm::vec4(effects.contrast, w.techniques.psxAverage ? 1.f : 0.f, 0.f, 0.f);
 	post.splat = glm::vec4(effects.blood, effects.waterDrops, effects.rainDrops, lighting.animationTime);
 	post.psx = lighting.psx ? glm::vec4(glm::vec3(psx), indoors) : glm::vec4(0.f);
 	wgpuQueue().writeBuffer(w.postUniformBuffer, 0, &post, sizeof(post));

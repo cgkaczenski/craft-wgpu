@@ -64,6 +64,8 @@ namespace
 		int steady = 1;        // a cell's curved blades the same at every distance (0: fewer far, seen growing in)
 		int farPaint = 1;      // past the blades, the grass painted on the ground (0: the tops' bare picture)
 		int turf = 1;          // past the blades, shells on the grass tops to the horizon (0: far cards, then paint)
+		int psxAverage = 1;    // the PSX look's cells the average of the pixels under them (0: the middle pixel)
+		int taa = 1;           // temporal anti-aliasing (0: off)
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -102,7 +104,8 @@ namespace
 			{"flowers", nullptr, &p.flowers}, {"bladeCards", nullptr, &p.bladeCards},
 			{"bands", nullptr, &p.bands}, {"bandFrom", &p.bandFrom, nullptr}, {"bandTo", &p.bandTo, nullptr},
 			{"steady", nullptr, &p.steady}, {"farPaint", nullptr, &p.farPaint},
-			{"turf", nullptr, &p.turf},
+			{"turf", nullptr, &p.turf}, {"psxAverage", nullptr, &p.psxAverage},
+			{"taa", nullptr, &p.taa},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -1082,6 +1085,8 @@ void update(Renderer &renderer)
 			t.steadyBlades = p.steady != 0;
 			t.farPaint = p.farPaint != 0;
 			t.turf = p.turf != 0;
+			t.psxAverage = p.psxAverage != 0;
+			t.taa = p.taa != 0;
 		}
 		else
 		{
@@ -1166,6 +1171,22 @@ void update(Renderer &renderer)
 				return env ? std::atoi(env) : -1;
 			}();
 			t.turf = (turfFromEnvironment >= 0 ? turfFromEnvironment : getShadingSettings().grassTurf) != 0;
+			// The PSX pixels setting (1 averaged, 0 one sample);
+			// OURCRAFT_PSX_AVERAGE=0|1 holds it for test runs.
+			static const int psxAverageFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_PSX_AVERAGE");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.psxAverage = (psxAverageFromEnvironment >= 0 ? psxAverageFromEnvironment
+				: getShadingSettings().psxAverage) != 0;
+			// The Temporal AA setting; OURCRAFT_TAA=0|1 holds it for test runs.
+			static const int taaFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_TAA");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.taa = (taaFromEnvironment >= 0 ? taaFromEnvironment : getShadingSettings().taa) != 0;
 			// The Grass style setting: 0 the low-poly mesh clump through the
 			// bush's path (roadmap M0), 1 curved blades in place of the bush
 			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2
@@ -1365,6 +1386,8 @@ void panel(Renderer &renderer)
 	flag("Steady blade count (none grow in)", b.current.steady);
 	flag("Far grass painted on the ground", b.current.farPaint);
 	flag("Turf to the horizon", b.current.turf);
+	flag("PSX cells averaged (not the middle pixel)", b.current.psxAverage);
+	flag("Temporal anti-aliasing", b.current.taa);
 	if (b.current.bands)
 	{
 		ImGui::SliderFloat("Tufts' hand-over from", &b.current.bandFrom, 0.f, 48.f, "%.1f blocks");

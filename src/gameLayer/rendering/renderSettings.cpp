@@ -146,6 +146,9 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		Colors_White);
 	programData.ui.menuRenderer.toggleOptions("PSX look: ", "OFF|IN SNOW|ALWAYS", &getShadingSettings().psxLook, true,
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
+	programData.ui.menuRenderer.toggleOptions("PSX pixels: ", "ONE SAMPLE|AVERAGED", &getShadingSettings().psxAverage, true,
+		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Averaged: each big pixel is the average of the screen under it, so far grass and flowers stop shimmering. One sample: sharper, and it shimmers.");
 
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
@@ -353,6 +356,10 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 
 	programData.ui.menuRenderer.ToggleButton("FXAA", Colors_White, &getShadingSettings().FXAA, programData.ui.buttonTexture,
 		Colors_Gray);
+
+	programData.ui.menuRenderer.toggleOptions("Temporal AA: ", "OFF|ON", &getShadingSettings().taa, true,
+		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"On: far grass and flowers stop shimmering as you move, a little softer. Not with the PSX look.");
 
 	// Roadmap F2.
 	programData.ui.menuRenderer.toggleOptions("Render scale: ", "100%|75%|50%", &getShadingSettings().renderScale,
@@ -988,6 +995,8 @@ void saveShadingSettings()
 	SET_INT(crtIntensity);
 	SET_INT(screenEffects);
 	SET_INT(psxLook);
+	SET_INT(psxAverage);
+	SET_INT(taa);
 	SET_INT(debugMenus);
 	SET_INT(grassBlades);
 	SET_INT(grassDetail);
@@ -1060,6 +1069,8 @@ void loadShadingSettings()
 		GET_INT(crtIntensity);
 		GET_INT(screenEffects);
 		GET_INT(psxLook);
+		GET_INT(psxAverage);
+		GET_INT(taa);
 		GET_INT(debugMenus);
 		GET_INT(grassBlades);
 		GET_INT(grassDetail);
@@ -1816,6 +1827,8 @@ void ShadingSettings::normalize()
 	crtIntensity = glm::clamp(crtIntensity, 1, 100);
 	screenEffects = glm::clamp(screenEffects, 0, 1);
 	psxLook = glm::clamp(psxLook, 0, 2);
+	psxAverage = glm::clamp(psxAverage, 0, 1);
+	taa = glm::clamp(taa, 0, 1);
 	debugMenus = glm::clamp(debugMenus, 0, 1);
 	grassBlades = glm::clamp(grassBlades, 0, 1);
 	grassDetail = glm::clamp(grassDetail, 0, 3);
