@@ -258,10 +258,18 @@ fn fs_resolve(in: PostOutput) -> Resolved {
     // depth changed with the camera, then a fifth of this frame's (half
     // where something in the 3x3 moves by itself). A sub-pixel trunk in
     // every other frame then moves it about a tenth of the way, not all.
+    // Not carried (2026-11-25) where last frame had something far nearer
+    // at that spot (under a quarter of this surface's depth then): the
+    // surface was hidden, and the depth carried was the hider's. Turning,
+    // the ground coming out from behind the hand took the hand's depth and
+    // stayed sharp under the depth of field for a third of a second. Nor
+    // where the pixel moves fast (all of this frame's from 16 pixels a
+    // frame): the motion hides the flicker the smoothing is for.
     let pixelBefore = clamp(vec2i(beforeUv * size), vec2i(0), vec2i(size) - 1);
-    let carried = textureLoad(smoothDepth, pixelBefore, 0).r
-        + log(depthNow) - log(viewDepth(clamp(before.z / before.w, 0.0, 1.0)));
-    let depthShare = select(0.2, 0.5, moves != 0u);
+    let surfaceBefore = viewDepth(clamp(before.z / before.w, 0.0, 1.0));
+    let hidden = textureLoad(history, pixelBefore, 0).a < surfaceBefore * 0.25;
+    let carried = textureLoad(smoothDepth, pixelBefore, 0).r + log(depthNow) - log(surfaceBefore);
+    let depthShare = select(max(select(0.2, 0.5, moves != 0u), smoothstep(2.0, 16.0, moved)), 1.0, hidden);
     let smoothed = mix(carried, log(depthNow), depthShare);
     return Resolved(vec4f(fromBlend(fromYCoCg(blended)), depthNow), smoothed);
 }

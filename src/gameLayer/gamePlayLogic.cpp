@@ -901,6 +901,12 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 			// for all of it, so the real mouse can't turn it and a screenshot
 			// repeats a view exactly. OURCRAFT_LOOK_TURN=<degrees a frame>
 			// turns it steadily from there (yaw), a mouse turn that repeats.
+			// OURCRAFT_LOOK_FROM="yaw,pitch,frame,frames" (2026-11-25) holds
+			// that view instead until play frame <frame>, then snaps to
+			// OURCRAFT_LOOK's over <frames> frames (eased in and out, as a
+			// hand flicks the mouse). Play frames start once the world is
+			// in, about level with WGPU_SCREENSHOT_FRAME's count; the
+			// run prints "look snap: done at play frame N".
 			{
 				static const char *look = std::getenv("OURCRAFT_LOOK");
 				static const bool scripted = std::getenv("OURCRAFT_INPUT") != nullptr;
@@ -909,10 +915,27 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 					const char *env = std::getenv("OURCRAFT_LOOK_TURN");
 					return env ? (float)std::atof(env) : 0.f;
 				}();
+				static float from[4] = {};
+				static const bool snaps = []()
+				{
+					const char *env = std::getenv("OURCRAFT_LOOK_FROM");
+					return env && std::sscanf(env, "%f,%f,%f,%f", &from[0], &from[1], &from[2], &from[3]) == 4;
+				}();
 				static int lookFrames = 0;
 				float yaw = 0, pitch = 0;
 				if (look && (scripted || lookFrames < 60) && std::sscanf(look, "%f,%f", &yaw, &pitch) == 2)
 				{
+					if (snaps)
+					{
+						const float t = glm::smoothstep(0.f, 1.f,
+							glm::clamp(((float)lookFrames - from[2]) / std::max(from[3], 1.f), 0.f, 1.f));
+						yaw = glm::mix(from[0], yaw, t);
+						pitch = glm::mix(from[1], pitch, t);
+						if (lookFrames == (int)(from[2] + std::max(from[3], 1.f)))
+						{
+							std::printf("look snap: done at play frame %d\n", lookFrames);
+						}
+					}
 					yaw += turn * (float)lookFrames;
 					lookFrames++;
 					gameData.c.yaw = glm::radians(yaw);

@@ -2997,6 +2997,27 @@ the next, nine frames from 3000 at 1920x1080:
   1.01%. The trees on the left and the far hills on the right are as
   steady as with it off (0.16% and 0.02%, against 0.15% and 0.01%).
 
+**The blur catching up after a quick turn (snapshot `2026-11-25_06-47-23`).**
+A flick from yaw 180 to the far hills (54,79,0, yaw 35, pitch 1.8; the
+crosshair on the sky) left the hills sharp for about 25 frames before
+they blurred. The focus was not it (with the TAA off, the blur was right
+on the first frame). It was the smoothed depth. Turning, the world slides
+behind the hand, and the ground coming out from behind it carried the
+hand's depth (half a block) and then gave it up at a fifth a frame. The
+hills had passed behind the hand during the flick. Now nothing is carried
+where last frame's nearest depth at that spot was under a quarter of the
+surface's own depth then, and a pixel moving 2 to 16 pixels a frame takes
+more of this frame's depth, all of it from 16. The horizon's sharpness
+(mean green step between neighbours, x 300-1700, y 490-600) on the first
+frame after the flick is 0.76, the same as with the TAA off and as when
+settled (0.71); it was 1.93. Round the crosshair at the `05-52-05` spot
+(60,79,1, yaw 220.8, pitch -10.3, sway on) nothing changed: 0.10% before
+and after.
+
+`OURCRAFT_LOOK_FROM="yaw,pitch,frame,frames"` scripts such a flick: the
+held view starts there and eases to `OURCRAFT_LOOK`'s over `frames` play
+frames from `frame`.
+
 The first version (with the near field) cost 0.87 ms of GPU time and
 0.82 ms a frame at the user's spot at 1920x1080. It has two passes fewer
 now; not timed again.
