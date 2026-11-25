@@ -43,6 +43,7 @@
 #include "rendering/wgpuWorld.h"
 #include "wgpuWindow.h"
 #include "grassBench.h"
+#include "rendering/colorCorrection.h"
 #include <filesystem>
 #include <fstream>
 #include <ctime>
@@ -654,8 +655,12 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 
 
+	// F6 (fn+F6 on a Mac): the color correction panel, which frees the mouse.
+	colorCorrection::handleKeys();
+
 	bool stopMainInput = gameData.escapePressed || gameData.killed || gameData.insideInventoryMenu ||
-		gameData.isInsideMapView || gameData.isInsideChat || gameData.interaction.blockInteractionType != 0;
+		gameData.isInsideMapView || gameData.isInsideChat || gameData.interaction.blockInteractionType != 0
+		|| colorCorrection::panelOpen();
 
 	static float moveSpeed = 7.f;
 	float isPlayerMovingSpeed = 0;
@@ -2479,6 +2484,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 #if REMOVE_IMGUI == 0
 
 	grassBench::panel(programData.renderer);
+	colorCorrection::panel();
 	if (getShadingSettings().debugMenus && !grassBench::sheetRunning())
 	{
 		gameData.gameplayFrameProfiler.startSubProfile("imgui");
@@ -3866,6 +3872,13 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 			exitInventoryMenu();
 		}
 	}
+	else if (colorCorrection::panelOpen())
+	{
+		if (platform::isKeyReleased(platform::Button::Escape))
+		{
+			colorCorrection::closePanel();
+		}
+	}
 	else
 	{
 		if (platform::isKeyReleased(platform::Button::Escape) && !gameData.escapePressed)
@@ -3960,7 +3973,8 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 	}
 
 	platform::showMouse(gameData.escapePressed || gameData.insideInventoryMenu ||
-		gameData.killed || gameData.isInsideMapView || gameData.interaction.blockInteractionType);
+		gameData.killed || gameData.isInsideMapView || gameData.interaction.blockInteractionType
+		|| colorCorrection::panelOpen());
 
 
 #pragma endregion

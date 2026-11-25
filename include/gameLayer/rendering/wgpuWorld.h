@@ -424,6 +424,21 @@ namespace wgpuWorld
 		glm::vec3 lift = {0, 0, 0};
 		glm::vec3 gain = {1, 1, 1};
 		bool fxaa = true;
+		// Color correction (rendering/colorCorrection.h), before the tone
+		// mapper: exposure (multiplied), brightness (added), contrast about
+		// a midpoint, the white balance as a scale in LMS (all 1: none) and
+		// the color filter already * its intensity. Then, after AcerolaFX,
+		// 0..1 each: sharpening (in the last pass), chromatic aberration
+		// and film grain (in the tone map).
+		float ccExposure = 1;
+		float ccBrightness = 0;
+		float ccContrast = 1;
+		float ccMidpoint = 0.18f;
+		glm::vec3 ccBalance = {1, 1, 1};
+		glm::vec3 ccFilter = {1, 1, 1};
+		float sharpen = 0;
+		float chromaticAberration = 0;
+		float filmGrain = 0;
 		// Milestone G2: the screen effects running this frame
 		// (postModifiers::current()); saturation is already in `saturation`.
 		postModifiers::PostLook screenEffects;

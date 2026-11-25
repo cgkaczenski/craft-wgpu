@@ -186,6 +186,24 @@ struct ShadingSettings
 	glm::vec3 toneMapLift = glm::vec3(0.5);
 	glm::vec3 toneMapGain = glm::vec3(0.5);
 
+	// Color correction (rendering/colorCorrection.h, after AcerolaFX's Color
+	// Correct), on the HDR picture before the tone mapper; every value below
+	// at its default changes nothing. F6 opens its panel in game.
+	int colorCorrection = 1;           // 0 bypassed (the panel's A/B switch)
+	float ccExposure = 1;              // multiplies the picture
+	float ccBrightness = 0;            // added to it
+	float ccContrast = 1;              // the slope about ccMidpoint
+	float ccMidpoint = 0.18f;          // the linear value contrast pivots on (mid grey)
+	float ccTemperature = 0;           // white balance: -1 cooler .. 1 warmer
+	float ccTint = 0;                  // white balance: -1 greener .. 1 more magenta
+	glm::vec3 ccFilter = glm::vec3(1); // multiplies the picture (white: none)
+	float ccFilterIntensity = 1;       // how strongly, HDR (past 1 brightens)
+	// After AcerolaFX's other passes, all off at 0: contrast-adaptive
+	// sharpening (0..1), chromatic aberration (0..1) and film grain (0..1).
+	float sharpen = 0;
+	float chromaticAberration = 0;
+	float filmGrain = 0;
+
 	void normalize();
 
 	// Equality operator

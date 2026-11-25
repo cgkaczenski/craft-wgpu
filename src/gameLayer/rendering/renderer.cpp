@@ -1,6 +1,7 @@
 #include <rendering/debris.h>
 #include <rendering/postModifiers.h>
 #include "rendering/renderer.h"
+#include "rendering/colorCorrection.h"
 #include "rendering/wgpuWorld.h"
 #include <rendering/waterRipples.h>
 #include <rendering/snowCover.h>
@@ -2751,6 +2752,23 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	lighting.lift = getShadingSettings().toneMapLift * glm::vec3(0.2f) - glm::vec3(0.1f);
 	lighting.gain = getShadingSettings().toneMapGain * glm::vec3(0.4f) + glm::vec3(0.8f);
 	lighting.fxaa = getShadingSettings().FXAA;
+	// The color correction panel's (rendering/colorCorrection.h), identity
+	// when it is off; OURCRAFT_CC over them for scripted shots.
+	{
+		::ShadingSettings cc = getShadingSettings();
+		colorCorrection::applyTestOverrides(cc);
+		lighting.saturation = cc.toneMapSaturation * lighting.screenEffects.saturation;
+		const bool on = cc.colorCorrection != 0;
+		lighting.ccExposure = on ? cc.ccExposure : 1.f;
+		lighting.ccBrightness = on ? cc.ccBrightness : 0.f;
+		lighting.ccContrast = on ? cc.ccContrast : 1.f;
+		lighting.ccMidpoint = cc.ccMidpoint;
+		lighting.ccBalance = on ? colorCorrection::whiteBalanceScale(cc.ccTemperature, cc.ccTint) : glm::vec3(1.f);
+		lighting.ccFilter = on ? cc.ccFilter * cc.ccFilterIntensity : glm::vec3(1.f);
+		lighting.sharpen = on ? cc.sharpen : 0.f;
+		lighting.chromaticAberration = on ? cc.chromaticAberration : 0.f;
+		lighting.filmGrain = on ? cc.filmGrain : 0.f;
+	}
 	// Milestone 16: bloom's uniforms, by the expressions of the bloom
 	// filter and apply passes below (GL's run after this frame's exposure
 	// update; these use the last frame's luminosity, a frame apart), and the

@@ -252,8 +252,15 @@ namespace
 		glm::vec4 splat;
 		// The PSX look: x 1 on, yz the grid it draws on (pixels across and down), w how far indoors.
 		glm::vec4 psx;
+		// Color correction (rendering/colorCorrection.h), identity when off.
+		glm::vec4 correct; // exposure, brightness, contrast, contrast's midpoint
+		glm::vec4 balance; // the white balance's LMS scale, w 1 when not identity
+		glm::vec4 colorFilter; // the color filter, already * its intensity
+		// sharpen, chromatic aberration, film grain (0..1 each), w 1: FXAA
+		// (the last pass runs for FXAA or the sharpening).
+		glm::vec4 finish;
 	};
-	static_assert(sizeof(PostUniforms) == 192, "must match post.wgsl's PostUniforms");
+	static_assert(sizeof(PostUniforms) == 256, "must match post.wgsl's PostUniforms");
 
 	// Milestone 16: bloom.wgsl's BloomUniforms.
 	struct BloomUniforms
@@ -7140,9 +7147,18 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	post.look = glm::vec4(effects.contrast, w.techniques.psxAverage ? 1.f : 0.f, 0.f, 0.f);
 	post.splat = glm::vec4(effects.blood, effects.waterDrops, effects.rainDrops, lighting.animationTime);
 	post.psx = lighting.psx ? glm::vec4(glm::vec3(psx), indoors) : glm::vec4(0.f);
+	post.correct = glm::vec4(lighting.ccExposure, lighting.ccBrightness, lighting.ccContrast, lighting.ccMidpoint);
+	post.balance = glm::vec4(lighting.ccBalance, lighting.ccBalance == glm::vec3(1.f) ? 0.f : 1.f);
+	post.colorFilter = glm::vec4(lighting.ccFilter, 0.f);
+	// FXAA would smear the PSX look's square pixels and dither; so would
+	// the sharpening and the grain.
+	const bool fxaaOn = lighting.fxaa && !lighting.psx;
+	const float sharpen = lighting.psx ? 0.f : glm::clamp(lighting.sharpen, 0.f, 1.f);
+	post.finish = glm::vec4(sharpen, glm::clamp(lighting.chromaticAberration, 0.f, 1.f),
+		lighting.psx ? 0.f : glm::clamp(lighting.filmGrain, 0.f, 1.f), fxaaOn ? 1.f : 0.f);
 	wgpuQueue().writeBuffer(w.postUniformBuffer, 0, &post, sizeof(post));
-	// FXAA would smear the PSX look's square pixels and dither.
-	w.fxaa = lighting.fxaa && !lighting.psx;
+	// The last pass (fs_fxaa): FXAA, the sharpening, or both.
+	w.fxaa = fxaaOn || sharpen > 0.f;
 
 	// Milestone 16: bloom's settings and lens dirt, for the composite.
 	BloomUniforms bloom;

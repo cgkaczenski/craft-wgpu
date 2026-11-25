@@ -1,12 +1,14 @@
 // Milestone 15: the post chain's last two passes (Renderer::renderFromBakedData's
 // "tone mapping" and "fxaa"; postProcess/toneMap.frag and fxaa.frag).
 //
-//   fs_toneMap  the HDR color to display values: exposure, GL's color
-//               adjustments, the chosen tone mapper, the sRGB curve, a dither
-//               and the vignette. Into the FXAA input when FXAA is on (GL's
+//   fs_toneMap  the HDR color to display values: exposure, the color
+//               correction (AcerolaFX's), GL's color adjustments, the chosen
+//               tone mapper, the sRGB curve, film grain, a dither and the
+//               vignette. Into the FXAA input when the last pass runs (GL's
 //               fboCoppy, rg11b10ufloat like it), else onto the surface.
-//   fs_fxaa     FXAA 3.11 as GL has it (Simon Rodriguez's write-up): edges
-//               found by luma, then blended along them. Onto the surface.
+//   fs_fxaa     the last pass: FXAA 3.11 as GL has it (Simon Rodriguez's
+//               write-up), edges found by luma, then blended along them;
+//               then the sharpening (AMD's CAS). Onto the surface.
 //
 // Each is a fullscreen triangle reading `source`. Every read is
 // textureSampleLevel: FXAA branches and loops on what it reads, and
@@ -42,6 +44,17 @@ struct PostUniforms {
     // The PSX look: x 1 when on, yz the grid it draws on (pixels across and
     // down; wgpuWorld's psxLines), w how far indoors the camera is.
     psx: vec4f,
+    // Color correction (rendering/colorCorrection.h, after AcerolaFX's
+    // Color Correct), identity when off: x exposure (multiplied), y
+    // brightness (added), z contrast, w the linear value it pivots on.
+    correct: vec4f,
+    // The white balance as a scale in LMS; w 1 when it is not identity.
+    balance: vec4f,
+    // The color filter, already * its intensity.
+    colorFilter: vec4f,
+    // x sharpening, y chromatic aberration, z film grain (0..1 each); w 1:
+    // FXAA in the last pass (which also runs for the sharpening alone).
+    finish: vec4f,
 };
 @group(0) @binding(0) var<uniform> post: PostUniforms;
 @group(0) @binding(1) var source: texture_2d<f32>;
@@ -261,6 +274,31 @@ fn fromLinearSrgb(c: vec3f) -> vec3f {
 fn toDisplay(c: vec3f) -> vec3f {
     if (post.mode.x == 1) { return c; }
     return fromLinearSrgb(c);
+}
+
+// ---- Color correction (AcerolaFX's Color Correct, MIT) ---------------------
+
+// Linear sRGB to LMS cone space and back (rows as HLSL has them, so the
+// vector goes on the left).
+const linToLms = mat3x3f(
+    vec3f(3.90405e-1, 5.49941e-1, 8.92632e-3),
+    vec3f(7.08416e-2, 9.63172e-1, 1.35775e-3),
+    vec3f(2.31082e-2, 1.28021e-1, 9.36245e-1));
+const lmsToLin = mat3x3f(
+    vec3f(2.85847e+0, -1.62879e+0, -2.48910e-2),
+    vec3f(-2.10182e-1, 1.15820e+0, 3.24281e-4),
+    vec3f(-4.18120e-2, -1.18169e-1, 1.06867e+0));
+
+// On the HDR picture, in Acerola's order: exposure, white balance,
+// contrast and brightness, the color filter. (The saturation is
+// adjustColor's, next.)
+fn colorCorrect(colorIn: vec3f) -> vec3f {
+    var color = colorIn * post.correct.x;
+    if (post.balance.w > 0.5) {
+        color = max(((color * linToLms) * post.balance.xyz) * lmsToLin, vec3f(0.0));
+    }
+    color = max(post.correct.z * (color - post.correct.w) + post.correct.w + post.correct.y, vec3f(0.0));
+    return color * post.colorFilter.rgb;
 }
 
 // GL's adjustColor: grading before the tone mapper.
@@ -617,14 +655,32 @@ fn fs_toneMap(in: PostOutput) -> @location(0) vec4f {
     if (psx && post.look.y > 0.5 && effectsStill) {
         scene = psxCellAverage(uv);
     } else {
-        scene = sceneColor(clamp(uv + lens.offset, vec2f(0.0), vec2f(1.0)), lens.blur);
+        let sampleUv = clamp(uv + lens.offset, vec2f(0.0), vec2f(1.0));
+        scene = sceneColor(sampleUv, lens.blur);
+        // Chromatic aberration: red pushed out and blue pulled in, more
+        // toward the corners (AcerolaFX's, with its falloff squared).
+        if (post.finish.y > 0.0) {
+            let fromCentre = sampleUv - 0.5;
+            let shift = fromCentre * dot(fromCentre, fromCentre) * post.finish.y * 0.08;
+            scene.r = sceneColor(clamp(sampleUv + shift, vec2f(0.0), vec2f(1.0)), lens.blur).r;
+            scene.b = sceneColor(clamp(sampleUv - shift, vec2f(0.0), vec2f(1.0)), lens.blur).b;
+        }
     }
     var color = scene * post.grade.x * lens.shade;
+    color = colorCorrect(color);
     color = adjustColor(color);
     color = tonemap(color);
     color = toDisplay(color);
     color = screenEffects(color, uv);
     color = bloodOver(color, uv) + vec3f(lens.glint);
+    // Film grain: one grey speck per pixel, new 24 times a second, most in
+    // the mid tones (none on pure black or white).
+    if (post.finish.z > 0.0) {
+        let tick = f32(u32(post.splat.w * 24.0) % 64u);
+        let speck = hash3(in.position.xy + vec2f(tick * 17.31, tick * 41.97)).x - 0.5;
+        let luma = clamp(dot(color, lumaWeights), 0.0, 1.0);
+        color += vec3f(speck * post.finish.z * 0.2 * (1.0 - abs(luma * 2.0 - 1.0)));
+    }
     // The dither against banding, unless the PSX look's own is coming.
     if (!psx) { color += (1.0 / 255.0) * gradientNoise(in.position.xy) - (0.5 / 255.0); }
     color = clamp(color, vec3f(0.0), vec3f(1.0));
@@ -657,9 +713,8 @@ const iterations = 12;
 const qualityMultiplier = 0.8;
 const subpixelQuality = 0.95;
 
-@fragment
-fn fs_fxaa(in: PostOutput) -> @location(0) vec4f {
-    let uv = in.uv;
+// FXAA's color at uv.
+fn fxaaColor(uv: vec2f) -> vec3f {
     let colorCenter = fetch(uv);
     let lumaCenter = lumaSqr(colorCenter);
 
@@ -677,7 +732,7 @@ fn fs_fxaa(in: PostOutput) -> @location(0) vec4f {
 
     // Not an edge (or too dark to tell): the pixel as it is.
     if (lumaRange < max(edgeMinThreshold, lumaMax * edgeDarkThreshold)) {
-        return vec4f(colorCenter, 1.0);
+        return colorCenter;
     }
 
     let lumaDownLeft = lumaSqr(textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(-1, -1)).rgb);
@@ -763,5 +818,42 @@ fn fs_fxaa(in: PostOutput) -> @location(0) vec4f {
 
     var finalUv = uv;
     if (isHorizontal) { finalUv.y += finalOffset * stepLength; } else { finalUv.x += finalOffset * stepLength; }
-    return vec4f(fetch(finalUv), 1.0);
+    return fetch(finalUv);
+}
+
+// ---- Sharpening (AcerolaFX's Adaptive sharpness: AMD's CAS, MIT) -----------
+
+// (The offsets must be constants, so each read is written out.)
+// Each pixel pushed away from its four neighbours, by less where the 3x3
+// around it already has strong contrast (so edges don't ring). `center` is
+// the pixel after FXAA; the neighbourhood is read before it.
+fn casSharpen(uv: vec2f, center: vec3f, amount: f32) -> vec3f {
+    let a = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(-1, -1)).rgb;
+    let b = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(0, -1)).rgb;
+    let c = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(1, -1)).rgb;
+    let d = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(-1, 0)).rgb;
+    let e = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(0, 0)).rgb;
+    let f = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(1, 0)).rgb;
+    let g = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(-1, 1)).rgb;
+    let h = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(0, 1)).rgb;
+    let i = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(1, 1)).rgb;
+    var minRgb = min(min(min(d, e), min(f, b)), h);
+    let minRgb2 = min(min(min(minRgb, a), min(c, g)), i);
+    minRgb += minRgb2;
+    var maxRgb = max(max(max(d, e), max(f, b)), h);
+    let maxRgb2 = max(max(max(maxRgb, a), max(c, g)), i);
+    maxRgb += maxRgb2;
+    let amp = sqrt(clamp(min(minRgb, vec3f(2.0) - maxRgb) / max(maxRgb, vec3f(1e-5)), vec3f(0.0), vec3f(1.0)));
+    // CAS's strongest is -1/5.
+    let w = amp * (-amount / mix(8.0, 5.0, amount));
+    return clamp(((b + d + f + h) * w + center) / (vec3f(1.0) + 4.0 * w), vec3f(0.0), vec3f(1.0));
+}
+
+// The last pass: FXAA when it is on, then the sharpening when that is.
+@fragment
+fn fs_fxaa(in: PostOutput) -> @location(0) vec4f {
+    var color: vec3f;
+    if (post.finish.w > 0.5) { color = fxaaColor(in.uv); } else { color = fetch(in.uv); }
+    if (post.finish.x > 0.0) { color = casSharpen(in.uv, color, post.finish.x); }
+    return vec4f(color, 1.0);
 }

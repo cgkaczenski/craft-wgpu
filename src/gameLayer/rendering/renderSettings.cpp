@@ -984,7 +984,12 @@ void saveShadingSettings()
 	SET_FLOAT(fogGradientUnderWater);
 	SET_FLOAT(bloomTresshold);
 	SET_FLOAT(bloomMultiplier);
-	SET_FLOAT(exposure);
+	// Saved as exposureV2 (2026-11-25): the color correction panel showed
+	// this as the picture's exposure for a day, but it only reaches bloom
+	// (added to the eye's exposure that gates it), and a value near minus
+	// the eye's made bloom flicker over the whole sky. A value saved before
+	// is left behind, so everyone opens on 0 once.
+	data.setFloat("exposureV2", shadingSettings.exposure);
 	SET_FLOAT(fogGradient);
 	SET_FLOAT(horizonFog);
 
@@ -1024,6 +1029,18 @@ void saveShadingSettings()
 	SET_INT(renderScale);
 	SET_VEC3(toneMapLift);
 	SET_VEC3(toneMapGain);
+	SET_INT(colorCorrection);
+	SET_FLOAT(ccExposure);
+	SET_FLOAT(ccBrightness);
+	SET_FLOAT(ccContrast);
+	SET_FLOAT(ccMidpoint);
+	SET_FLOAT(ccTemperature);
+	SET_FLOAT(ccTint);
+	SET_VEC3(ccFilter);
+	SET_FLOAT(ccFilterIntensity);
+	SET_FLOAT(sharpen);
+	SET_FLOAT(chromaticAberration);
+	SET_FLOAT(filmGrain);
 
 	data.setBool("FXAA", shadingSettings.FXAA);
 
@@ -1114,12 +1131,27 @@ void loadShadingSettings()
 		if (dataSize == sizeof(shadingSettings.toneMapGain))
 			{ memcpy(&shadingSettings.toneMapGain[0], rawData, dataSize); }
 
+		data.getRawDataPointer("ccFilter", rawData, dataSize);
+		if (dataSize == sizeof(shadingSettings.ccFilter))
+			{ memcpy(&shadingSettings.ccFilter[0], rawData, dataSize); }
+		GET_INT(colorCorrection);
+		GET_FLOAT(ccExposure);
+		GET_FLOAT(ccBrightness);
+		GET_FLOAT(ccContrast);
+		GET_FLOAT(ccMidpoint);
+		GET_FLOAT(ccTemperature);
+		GET_FLOAT(ccTint);
+		GET_FLOAT(ccFilterIntensity);
+		GET_FLOAT(sharpen);
+		GET_FLOAT(chromaticAberration);
+		GET_FLOAT(filmGrain);
+
 		data.getBool("FXAA", shadingSettings.FXAA);
 
 		GET_FLOAT(underwaterDarkenStrength);
 		GET_FLOAT(underwaterDarkenDistance);
 		GET_FLOAT(fogGradientUnderWater);
-		GET_FLOAT(exposure);
+		data.getFloat("exposureV2", shadingSettings.exposure);
 
 		GET_FLOAT(bloomTresshold);
 		GET_FLOAT(bloomMultiplier);
@@ -1829,6 +1861,18 @@ void ShadingSettings::normalize()
 	toneMapShadowBoost = glm::clamp(toneMapShadowBoost, -1.f, 1.f);
 	toneMapHighlightBoost = glm::clamp(toneMapHighlightBoost, -1.f, 1.f);
 	vignette = glm::clamp(vignette, 0.f, 1.f);
+	colorCorrection = glm::clamp(colorCorrection, 0, 1);
+	ccExposure = glm::clamp(ccExposure, 0.f, 10.f);
+	ccBrightness = glm::clamp(ccBrightness, -1.f, 1.f);
+	ccContrast = glm::clamp(ccContrast, 0.f, 5.f);
+	ccMidpoint = glm::clamp(ccMidpoint, 0.f, 1.f);
+	ccTemperature = glm::clamp(ccTemperature, -1.f, 1.f);
+	ccTint = glm::clamp(ccTint, -1.f, 1.f);
+	ccFilter = glm::clamp(ccFilter, glm::vec3(0.f), glm::vec3(1.f));
+	ccFilterIntensity = glm::clamp(ccFilterIntensity, 0.f, 10.f);
+	sharpen = glm::clamp(sharpen, 0.f, 1.f);
+	chromaticAberration = glm::clamp(chromaticAberration, 0.f, 1.f);
+	filmGrain = glm::clamp(filmGrain, 0.f, 1.f);
 	crt = glm::clamp(crt, 0, 1);
 	crtIntensity = glm::clamp(crtIntensity, 1, 100);
 	screenEffects = glm::clamp(screenEffects, 0, 1);
