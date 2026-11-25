@@ -2974,6 +2974,29 @@ it changes 0.646 against 0.644 off (more than 25 levels: 0.13% and 0.11%),
 and at `04-08-03`'s and `04-08-11`'s 0.79 against 1.09 and 0.59 against
 0.92.
 
+**Jitter at the crosshair with it on (snapshot `2026-11-25_05-30-29`).**
+The crosshair on a row of trees just past the sharp range (61,79,1, yaw
+220.3, pitch 0.3, clear; the focus at its 32-block cap). Two causes, each
+measured as the share of pixels round the crosshair (x 880-1040, y
+480-600) whose change reverses by more than 10 levels from one frame to
+the next, nine frames from 3000 at 1920x1080:
+
+- **The sky's blur over the trees' outlines.** The composite blended by the
+  larger of the pixel's CoC and the half-size CoC round it, so a leaf a few
+  hundredths past the sharp range beside the sky (CoC 1) took the sky's
+  blur whole, in some frames and not others. Now by the pixel's own CoC
+  alone: what is in front covers the blur behind it. 3.10% to 1.80%.
+- **Trunks and leaves thinner than a pixel.** The nearest depth in the 3x3
+  held a thick outline still, but a thin trunk was in the 3x3 every other
+  frame of the jitter, and the blur over it went on and off. The TAA's
+  resolve now writes a second target, the 3x3's nearest depth smoothed over
+  the frames (a log of the distance, carried with the camera's motion, a
+  fifth of each frame's; half where something moves by itself). The
+  prepare and the composite judge the blur by it while the TAA runs, by the
+  depth as before without it. 1.80% to 1.22%; with the depth of field off,
+  1.01%. The trees on the left and the far hills on the right are as
+  steady as with it off (0.16% and 0.02%, against 0.15% and 0.01%).
+
 The first version (with the near field) cost 0.87 ms of GPU time and
 0.82 ms a frame at the user's spot at 1920x1080. It has two passes fewer
 now; not timed again.

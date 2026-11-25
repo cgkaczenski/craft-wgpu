@@ -13,7 +13,7 @@
 // history is held to the colours round each pixel, all alike there): far
 // pixels pulsed with the jitter's eight frames (the user's snapshots of
 // 2026-11-25 04:07-04:08). The depth here is still the jittered frame's,
-// so each pixel is judged by the nearest depth in its 3x3 (fs_composite).
+// so each pixel is judged by the TAA's smoothed nearest depth (judgedCircle).
 //
 //   fs_focus      1x1: the focus distance, eased toward the depth at the
 //                 crosshair (a few reads round it) over about a quarter of
@@ -47,12 +47,18 @@ struct DofUniforms {
     // multiple of that end, w how long the focus takes (seconds, to about
     // 63%).
     ramp: vec4f,
+    // x 1: the blur judged by the TAA's smoothed depth (smoothDepth), 0 by
+    // the depth (no TAA: nothing jitters). yzw unused.
+    judge: vec4f,
 };
 @group(0) @binding(0) var<uniform> dof: DofUniforms;
 @group(0) @binding(1) var texA: texture_2d<f32>;
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var focusTexture: texture_2d<f32>; // 1x1 r32float
 @group(0) @binding(4) var linearSampler: sampler;         // linear, clamped
+// The TAA's nearest depth round each pixel, smoothed over the jitter's
+// frames, as a log of the distance (taa.wgsl's Resolved).
+@group(0) @binding(5) var smoothDepth: texture_2d<f32>;
 
 struct PostOutput {
     @builtin(position) position: vec4f,
@@ -88,11 +94,40 @@ fn focusNow() -> f32 {
 // The far circle of confusion, 0..1, of a depth for the focus.
 fn farCircle(d: f32, focus: f32) -> f32 {
     if (d >= 1.0) { return 1.0; } // the sky
-    let z = viewDistance(d);
+    return farCircleAt(viewDistance(d), focus);
+}
+
+// The same of a distance along the view.
+fn farCircleAt(z: f32, focus: f32) -> f32 {
+    if (z >= dof.planes.y * 0.999) { return 1.0; } // the sky
     if (z < dof.shape.z) { return 0.0; } // the hand, the held item
     let sharp = max(focus * dof.ramp.x, focus + dof.ramp.y);
     let full = sharp * dof.ramp.z;
     return clamp((z - sharp) / max(full - sharp, 1e-3), 0.0, 1.0);
+}
+
+// A pixel's CoC as the blur judges it: by the TAA's smoothed depth (the
+// nearest round the pixel, steady under the jitter) while the TAA is on,
+// else by the nearest depth in its 3x3. The depth moves with the TAA's
+// jitter (under half a pixel), so on an outline against something far
+// behind (a hill against the sky) a pixel's own depth flips between the two
+// each frame, and it flipped between sharp and blurred: the user's snapshot
+// of 2026-11-25 03:27. The nearest in the 3x3 holds an outline still, but
+// not a trunk or leaf thinner than a pixel, which the jitter shows every
+// other frame (snapshot 05-30-29); the smoothed depth averages that.
+fn judgedCircle(pixel: vec2i, focus: f32) -> f32 {
+    if (dof.judge.x > 0.5) {
+        let top = vec2i(dof.size.zw) - 1;
+        let z = exp(textureLoad(smoothDepth, clamp(pixel, vec2i(0), top), 0).r);
+        return farCircleAt(z, focus);
+    }
+    var nearest = 1.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            nearest = min(nearest, depthAt(pixel + vec2i(x, y)));
+        }
+    }
+    return farCircle(nearest, focus);
 }
 
 // ---- Focus -----------------------------------------------------------------
@@ -137,7 +172,7 @@ fn fs_prepare(in: PostOutput) -> @location(0) vec4f {
     for (var y = 0; y <= 1; y++) {
         for (var x = 0; x <= 1; x++) {
             let p = clamp(full + vec2i(x, y), vec2i(0), top);
-            let coc = farCircle(depthAt(p), focus);
+            let coc = select(farCircle(depthAt(p), focus), judgedCircle(p, focus), dof.judge.x > 0.5);
             let colour = max(textureLoad(texA, p, 0).rgb, vec3f(0.0));
             sum += vec4f(colour * coc, coc);
         }
@@ -202,19 +237,7 @@ fn fs_fill(in: PostOutput) -> @location(0) vec4f {
 @fragment
 fn fs_composite(in: PostOutput) -> @location(0) vec4f {
     let pixel = vec2i(in.position.xy);
-    // The pixel's CoC from the nearest depth in its 3x3. The depth moves
-    // with the TAA's jitter (under half a pixel), so on an outline against
-    // something far behind (a hill against the sky) the pixel's own depth
-    // flips between the two each frame, and it flipped between sharp and
-    // blurred: the user's snapshot of 2026-11-25 03:27. The nearest in the
-    // 3x3 holds still, keeping the near side's outline sharp.
-    var nearest = 1.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            nearest = min(nearest, depthAt(pixel + vec2i(x, y)));
-        }
-    }
-    let own = farCircle(nearest, focusNow());
+    let own = judgedCircle(pixel, focusNow());
     if (own <= 0.0) { return vec4f(0.0); }
 
     // The blur from the four nearest half-size texels, bilinear. An
@@ -230,7 +253,6 @@ fn fs_composite(in: PostOutput) -> @location(0) vec4f {
     let top = vec2i(dof.size.xy) - 1;
     var colour = vec3f(0.0);
     var weights = 0.0;
-    var smoothCoc = 0.0;
     for (var k = 0; k < 4; k++) {
         let o = vec2i(k & 1, k >> 1u);
         let t = textureLoad(texA, clamp(base + o, vec2i(0), top), 0);
@@ -238,7 +260,6 @@ fn fs_composite(in: PostOutput) -> @location(0) vec4f {
         let w = select(0.0, bilinear, t.a > 0.001);
         colour += t.rgb * w;
         weights += w;
-        smoothCoc += t.a * bilinear;
     }
     if (weights <= 0.0) { return vec4f(0.0); }
     colour /= weights;
@@ -247,11 +268,16 @@ fn fs_composite(in: PostOutput) -> @location(0) vec4f {
     // below (from 1 pixel: the half size alone softens about that much). The first version blended by the CoC
     // itself: a pixel with CoC 0.3 was 70% the sharp picture, whose block
     // outlines showed through the blur as hard rectangles, with a step
-    // wherever the CoC changed. The CoC is the larger of the pixel's own
-    // and the half-size CoC round it, so a blurred outline fades instead of
-    // ending at the pixel's depth step. In-focus pixels (CoC 0) are never
-    // touched.
-    let pixels = max(own, smoothCoc) * dof.shape.x * 2.0;
+    // wherever the CoC changed. In-focus pixels (CoC 0) are never touched.
+    //
+    // By the pixel's own CoC alone (from the nearest depth in its 3x3). It
+    // was the larger of that and the half-size CoC round it: a surface just
+    // past the sharp range (CoC a few hundredths) beside the sky (CoC 1)
+    // took the sky's blur whole, so the trees at the crosshair in the
+    // user's snapshot 2026-11-25_05-30-29 had their outlines painted over
+    // by the sky in some frames and not others, as the focus moved with
+    // the leaves in the wind. What is in front covers the blur behind it.
+    let pixels = own * dof.shape.x * 2.0;
     let blend = clamp((pixels - 1.0) / 2.0, 0.0, 1.0);
     return vec4f(colour * blend, blend);
 }

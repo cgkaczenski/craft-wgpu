@@ -9,6 +9,9 @@
 //   fs_resolve  the HDR color as the world left it, blended with the history
 //               (last frame's result, read where this pixel's surface was
 //               then), into the other history texture.
+//               It also writes the nearest depth round the pixel, smoothed
+//               over the frames as the colour is (resolveDepth), for the
+//               depth of field.
 //   fs_copy     that history back onto the HDR color, for the bloom, the
 //               tone mapper and the rest of the chain, sharpened a little:
 //               the frames' jitter averages a pixel's width of the picture,
@@ -63,6 +66,19 @@ struct TaaUniforms {
 @group(0) @binding(3) var history: texture_2d<f32>;
 @group(0) @binding(4) var historySampler: sampler;   // linear, clamped
 @group(0) @binding(5) var normals: texture_2d<u32>;   // packed; w movesByItself
+@group(0) @binding(6) var smoothDepth: texture_2d<f32>; // r16float: last frame's resolveDepth
+
+// The resolve's two targets: the history (alpha the nearest depth round the
+// pixel, this frame's, along the view) and that depth smoothed over the
+// frames, as a log of the distance (2026-11-25). The depth of field judges
+// each pixel's blur by it: by the jittered depth, a trunk or leaf thinner
+// than a pixel at the edge of the sharp range was in the 3x3 every other
+// frame, and the blur over it went on and off with the jitter (the user's
+// snapshot 2026-11-25_05-30-29, at the crosshair).
+struct Resolved {
+    @location(0) colour: vec4f,
+    @location(1) depth: f32,
+};
 
 struct PostOutput {
     @builtin(position) position: vec4f,
@@ -158,7 +174,7 @@ fn clipToBox(colour: vec3f, low: vec3f, high: vec3f) -> vec3f {
 }
 
 @fragment
-fn fs_resolve(in: PostOutput) -> @location(0) vec4f {
+fn fs_resolve(in: PostOutput) -> Resolved {
     let size = vec2f(textureDimensions(current));
     let top = vec2i(size) - 1;
     let pixel = vec2i(in.position.xy);
@@ -192,16 +208,16 @@ fn fs_resolve(in: PostOutput) -> @location(0) vec4f {
     let now = fromBlend(fromYCoCg(centre));
     // The history's alpha: the nearest depth round the pixel, along the view.
     let depthNow = viewDepth(nearest);
-    if (taa.params.z < 0.5) { return vec4f(now, depthNow); }
+    if (taa.params.z < 0.5) { return Resolved(vec4f(now, depthNow), log(depthNow)); }
 
     // Where this pixel's surface was last frame.
     let uv = (vec2f(pixel) + 0.5) / size;
     let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, nearest, 1.0);
     let before = taa.reproject * ndc;
-    if (before.w <= 0.0) { return vec4f(now, depthNow); }
+    if (before.w <= 0.0) { return Resolved(vec4f(now, depthNow), log(depthNow)); }
     let beforeNdc = before.xy / before.w;
     let beforeUv = vec2f(0.5 + 0.5 * beforeNdc.x, 0.5 - 0.5 * beforeNdc.y);
-    if (any(beforeUv < vec2f(0.0)) || any(beforeUv > vec2f(1.0))) { return vec4f(now, depthNow); }
+    if (any(beforeUv < vec2f(0.0)) || any(beforeUv > vec2f(1.0))) { return Resolved(vec4f(now, depthNow), log(depthNow)); }
 
     // The history, clipped to the neighbourhood's mean +- its spread (and
     // never past its colours' own box).
@@ -237,7 +253,17 @@ fn fs_resolve(in: PostOutput) -> @location(0) vec4f {
     let moving = clamp(taa.params.x + moved * 0.01, taa.params.x, 0.5);
     let share = mix(moving, taa.still.x, trust);
     let blended = mix(clipped, centre, share);
-    return vec4f(fromBlend(fromYCoCg(blended)), depthNow);
+
+    // The smoothed depth: last frame's, moved by how far this surface's
+    // depth changed with the camera, then a fifth of this frame's (half
+    // where something in the 3x3 moves by itself). A sub-pixel trunk in
+    // every other frame then moves it about a tenth of the way, not all.
+    let pixelBefore = clamp(vec2i(beforeUv * size), vec2i(0), vec2i(size) - 1);
+    let carried = textureLoad(smoothDepth, pixelBefore, 0).r
+        + log(depthNow) - log(viewDepth(clamp(before.z / before.w, 0.0, 1.0)));
+    let depthShare = select(0.2, 0.5, moves != 0u);
+    let smoothed = mix(carried, log(depthNow), depthShare);
+    return Resolved(vec4f(fromBlend(fromYCoCg(blended)), depthNow), smoothed);
 }
 
 // The pixel less its four neighbours' mean, by taa.sharpen.x, in the

@@ -151,8 +151,9 @@ namespace
 		glm::vec4 shape;  // widest blur (half-size px), nearest focus, never blurred nearer than, 1: snap the focus
 		glm::vec4 size;   // half size, full size
 		glm::vec4 ramp;   // far sharp to (share of the focus), at least so many blocks past it, fully blurred at (times that), the focus's time (s)
+		glm::vec4 judge;  // x 1: the blur judged by the TAA's smoothed depth
 	};
-	static_assert(sizeof(DofUniforms) == 64, "must match dof.wgsl's DofUniforms");
+	static_assert(sizeof(DofUniforms) == 80, "must match dof.wgsl's DofUniforms");
 
 	// Milestone 14: sky.wgsl's SkyUniforms and BakeParams.
 	struct SkyUniforms
@@ -684,6 +685,10 @@ namespace
 		RenderPipeline taaCopyPipeline = nullptr;
 		Buffer taaUniformBuffer = nullptr;
 		Texture taaHistory[2] = {};
+		// The resolve's second target: the nearest depth round each pixel,
+		// smoothed over the frames (log distance), for the depth of field.
+		Texture taaDepth[2] = {};
+		TextureView taaDepthViews[2] = {};
 		TextureView taaHistoryViews[2] = {};
 		BindGroup taaResolveGroups[2] = {}; // [i] reads history i (draws 1 - i)
 		BindGroup taaCopyGroups[2] = {};    // [i] reads history i
@@ -708,7 +713,7 @@ namespace
 		TextureView dofViews[DofTextures] = {};
 		Texture dofFocus[2] = {};
 		TextureView dofFocusViews[2] = {};
-		BindGroup dofGroups[DofPasses][2] = {};
+		BindGroup dofGroups[DofPasses][2][2] = {}; // [pass][focus f][the TAA's smoothed depth s]
 		int dofFocusLatest = 0;       // the focus texture holding the last focus
 		bool dofActive = false;       // this frame
 		bool dofFocusValid = false;   // the latest focus is this camera's
@@ -1039,6 +1044,8 @@ namespace
 	bool ensureRayTargets(int width, int height);
 	bool ensureTaaTargets(int width, int height);
 	bool ensureDofTargets(int width, int height);
+	void fullscreenPassTargets(CommandEncoder encoder, std::initializer_list<TextureView> targets,
+		RenderPipeline pipeline, BindGroup group, const char *label, bool load = false);
 	void releaseDofTargets();
 	BindGroupLayoutEntry textureEntry(uint32_t binding, TextureSampleType type);
 	BindGroupLayoutEntry emptyEntry(uint32_t binding);
@@ -3108,8 +3115,9 @@ namespace
 		if (!w.taaActive || !w.taaResolvePipeline || !w.taaCopyPipeline) { return; }
 		const int from = w.taaLatest, to = 1 - w.taaLatest;
 		if (!w.taaResolveGroups[from] || !w.taaCopyGroups[to] || !w.taaHistoryViews[to]) { return; }
-		fullscreenPass(encoder, w.taaHistoryViews[to], false, w.taaResolvePipeline, w.taaResolveGroups[from],
-			"world taa resolve");
+		if (!w.taaDepthViews[to]) { return; }
+		fullscreenPassTargets(encoder, { w.taaHistoryViews[to], w.taaDepthViews[to] }, w.taaResolvePipeline,
+			w.taaResolveGroups[from], "world taa resolve");
 		fullscreenPass(encoder, w.gBufferViews[GColor], false, w.taaCopyPipeline, w.taaCopyGroups[to], "world taa copy");
 		w.taaLatest = to;
 		w.taaHistoryValid = true;
@@ -3119,7 +3127,7 @@ namespace
 
 	// A fullscreen pass into one or two targets.
 	void fullscreenPassTargets(CommandEncoder encoder, std::initializer_list<TextureView> targets,
-		RenderPipeline pipeline, BindGroup group, const char *label, bool load = false)
+		RenderPipeline pipeline, BindGroup group, const char *label, bool load)
 	{
 		RenderPassColorAttachment colors[2];
 		uint32_t count = 0;
@@ -3161,18 +3169,20 @@ namespace
 		if (!w.dofActive) { return; }
 		for (RenderPipeline p : w.dofPipelines) { if (!p) { return; } }
 		const int before = w.dofFocusLatest, now = 1 - w.dofFocusLatest;
-		for (auto &groups : w.dofGroups) { if (!groups[before] || !groups[now]) { return; } }
+		// The TAA's latest smoothed depth (recordTaa runs first).
+		const int d = w.taaLatest;
+		for (auto &groups : w.dofGroups) { if (!groups[before][d] || !groups[now][d]) { return; } }
 		TextureView *v = w.dofViews;
 		fullscreenPassTargets(encoder, { w.dofFocusViews[now] }, w.dofPipelines[World::DofFocus],
-			w.dofGroups[World::DofFocus][before], "world dof focus");
+			w.dofGroups[World::DofFocus][before][d], "world dof focus");
 		fullscreenPassTargets(encoder, { v[World::DofFarColor] }, w.dofPipelines[World::DofPrepare],
-			w.dofGroups[World::DofPrepare][now], "world dof prepare");
+			w.dofGroups[World::DofPrepare][now][d], "world dof prepare");
 		fullscreenPassTargets(encoder, { v[World::DofFarBlur] }, w.dofPipelines[World::DofGather],
-			w.dofGroups[World::DofGather][now], "world dof gather");
+			w.dofGroups[World::DofGather][now][d], "world dof gather");
 		fullscreenPassTargets(encoder, { v[World::DofFarFill] }, w.dofPipelines[World::DofFill],
-			w.dofGroups[World::DofFill][now], "world dof fill");
+			w.dofGroups[World::DofFill][now][d], "world dof fill");
 		fullscreenPassTargets(encoder, { w.gBufferViews[GColor] }, w.dofPipelines[World::DofComposite],
-			w.dofGroups[World::DofComposite][now], "world dof composite", true);
+			w.dofGroups[World::DofComposite][now][d], "world dof composite", true);
 		w.dofFocusLatest = now;
 		w.dofFocusValid = true;
 		dumpTexture(encoder, w.gBufferTextures[GColor], DumpKind::Scene, "depth-of-field",
@@ -4106,13 +4116,13 @@ namespace
 		}
 		for (TextureView *view : { &w.depthView, &w.peelDepthView, &w.peelColorView, &w.depthSampleView, &w.skyView,
 			&w.fxaaInputView, &w.hbaoView, &w.lastColorView, &w.lastPositionsView, &w.sunRaysView, &w.sunRaysBlurView,
-			&w.warpView, &w.taaHistoryViews[0], &w.taaHistoryViews[1] })
+			&w.warpView, &w.taaHistoryViews[0], &w.taaHistoryViews[1], &w.taaDepthViews[0], &w.taaDepthViews[1] })
 		{
 			if (*view) { view->release(); *view = nullptr; }
 		}
 		for (Texture *texture : { &w.depthTexture, &w.peelDepthTexture, &w.peelColorTexture, &w.skyTexture,
 			&w.fxaaInputTexture, &w.hbaoTexture, &w.lastColorTexture, &w.lastPositionsTexture, &w.sunRaysTexture,
-			&w.sunRaysBlurTexture, &w.warpTexture, &w.taaHistory[0], &w.taaHistory[1] })
+			&w.sunRaysBlurTexture, &w.warpTexture, &w.taaHistory[0], &w.taaHistory[1], &w.taaDepth[0], &w.taaDepth[1] })
 		{
 			if (*texture) { texture->destroy(); texture->release(); *texture = nullptr; }
 		}
@@ -5186,10 +5196,11 @@ namespace
 	{
 		ErrorScope scope("world taa resources");
 		w.taaUniformBuffer = makeUniformBuffer("world taa uniforms", sizeof(TaaUniforms));
-		const BindGroupLayoutEntry entries[6] = { uniformEntry(0, sizeof(TaaUniforms)),
+		const BindGroupLayoutEntry entries[7] = { uniformEntry(0, sizeof(TaaUniforms)),
 			textureEntry(1, TextureSampleType::UnfilterableFloat), textureEntry(2, TextureSampleType::Depth),
-			textureEntry(3, TextureSampleType::Float), samplerEntry(4), textureEntry(5, TextureSampleType::Uint) };
-		w.taaBindGroupLayout = makeLayout("world taa bind group layout", entries, 6);
+			textureEntry(3, TextureSampleType::Float), samplerEntry(4), textureEntry(5, TextureSampleType::Uint),
+			textureEntry(6, TextureSampleType::UnfilterableFloat) };
+		w.taaBindGroupLayout = makeLayout("world taa bind group layout", entries, 7);
 		const BindGroupLayoutEntry copyEntries[2] = { uniformEntry(0, sizeof(TaaUniforms)),
 			textureEntry(1, TextureSampleType::UnfilterableFloat) };
 		w.taaCopyBindGroupLayout = makeLayout("world taa copy bind group layout", copyEntries, 2);
@@ -5204,8 +5215,33 @@ namespace
 		ErrorScope scope("world taa");
 		w.taaPipelineLayout = createPipelineLayout("world taa pipeline layout", &w.taaBindGroupLayout, 1);
 		w.taaCopyPipelineLayout = createPipelineLayout("world taa copy pipeline layout", &w.taaCopyBindGroupLayout, 1);
-		w.taaResolvePipeline = fullscreenPipeline(module, "world taa resolve", "fs_resolve", TextureFormat::RGBA16Float,
-			w.taaPipelineLayout);
+		{
+			// Two targets: the history and the smoothed depth.
+			ColorTargetState targets[2] = { Default, Default };
+			targets[0].format = TextureFormat::RGBA16Float;
+			targets[1].format = TextureFormat::R16Float;
+			for (ColorTargetState &t : targets) { t.blend = nullptr; t.writeMask = ColorWriteMask::All; }
+			FragmentState fragment = Default;
+			fragment.module = module;
+			fragment.entryPoint = StringView("fs_resolve");
+			fragment.targetCount = 2;
+			fragment.targets = targets;
+			RenderPipelineDescriptor desc = Default;
+			desc.label = StringView("world taa resolve");
+			desc.layout = w.taaPipelineLayout;
+			desc.vertex.module = module;
+			desc.vertex.entryPoint = StringView("vs_fullscreen");
+			desc.primitive.topology = PrimitiveTopology::TriangleList;
+			desc.primitive.stripIndexFormat = IndexFormat::Undefined;
+			desc.primitive.frontFace = FrontFace::CCW;
+			desc.primitive.cullMode = CullMode::None;
+			desc.depthStencil = nullptr;
+			desc.fragment = &fragment;
+			desc.multisample.count = 1;
+			desc.multisample.mask = 0xFFFFFFFFu;
+			desc.multisample.alphaToCoverageEnabled = false;
+			w.taaResolvePipeline = wgpuDevice().createRenderPipeline(desc);
+		}
 		w.taaCopyPipeline = fullscreenPipeline(module, "world taa copy", "fs_copy", w.hdrFormat, w.taaCopyPipelineLayout);
 		const bool invalid = scope.failed();
 		module.release();
@@ -5223,11 +5259,16 @@ namespace
 			w.taaHistoryViews[i] = createTargetView(w.taaHistory[i], "world taa history view", TextureFormat::RGBA16Float,
 				TextureAspect::All, usage);
 			if (!w.taaHistoryViews[i]) { return false; }
+			w.taaDepth[i] = createTarget("world taa smoothed depth", TextureFormat::R16Float, usage, width, height);
+			if (!w.taaDepth[i]) { return false; }
+			w.taaDepthViews[i] = createTargetView(w.taaDepth[i], "world taa smoothed depth view", TextureFormat::R16Float,
+				TextureAspect::All, usage);
+			if (!w.taaDepthViews[i]) { return false; }
 		}
 		for (int i = 0; i < 2; i++)
 		{
-			BindGroupEntry entries[6];
-			for (uint32_t k = 0; k < 6; k++) { entries[k] = Default; entries[k].binding = k; }
+			BindGroupEntry entries[7];
+			for (uint32_t k = 0; k < 7; k++) { entries[k] = Default; entries[k].binding = k; }
 			entries[0].buffer = w.taaUniformBuffer;
 			entries[0].size = sizeof(TaaUniforms);
 			entries[1].textureView = w.gBufferViews[GColor];
@@ -5235,10 +5276,11 @@ namespace
 			entries[3].textureView = w.taaHistoryViews[i];
 			entries[4].sampler = w.postSampler;
 			entries[5].textureView = w.gBufferViews[GNormal]; // w: what moves by itself
+			entries[6].textureView = w.taaDepthViews[i];
 			BindGroupDescriptor desc = Default;
 			desc.label = StringView("world taa resolve bind group");
 			desc.layout = w.taaBindGroupLayout;
-			desc.entryCount = 6;
+			desc.entryCount = 7;
 			desc.entries = entries;
 			w.taaResolveGroups[i] = wgpuDevice().createBindGroup(desc);
 
@@ -5260,10 +5302,11 @@ namespace
 	{
 		ErrorScope scope("world dof resources");
 		w.dofUniformBuffer = makeUniformBuffer("world dof uniforms", sizeof(DofUniforms));
-		const BindGroupLayoutEntry entries[5] = { uniformEntry(0, sizeof(DofUniforms)),
+		const BindGroupLayoutEntry entries[6] = { uniformEntry(0, sizeof(DofUniforms)),
 			textureEntry(1, TextureSampleType::Float), textureEntry(2, TextureSampleType::Depth),
-			textureEntry(3, TextureSampleType::UnfilterableFloat), samplerEntry(4) };
-		w.dofBindGroupLayout = makeLayout("world dof bind group layout", entries, 5);
+			textureEntry(3, TextureSampleType::UnfilterableFloat), samplerEntry(4),
+			textureEntry(5, TextureSampleType::UnfilterableFloat) };
+		w.dofBindGroupLayout = makeLayout("world dof bind group layout", entries, 6);
 		if (!w.dofUniformBuffer || !w.dofBindGroupLayout) { return false; }
 		return !scope.failed();
 	}
@@ -5364,21 +5407,25 @@ namespace
 		{
 			for (int f = 0; f < 2; f++)
 			{
-				BindGroupEntry entries[5];
-				for (uint32_t k = 0; k < 5; k++) { entries[k] = Default; entries[k].binding = k; }
-				entries[0].buffer = w.dofUniformBuffer;
-				entries[0].size = sizeof(DofUniforms);
-				entries[1].textureView = reads[pass];
-				entries[2].textureView = w.depthSampleView;
-				entries[3].textureView = w.dofFocusViews[f];
-				entries[4].sampler = w.postSampler;
-				BindGroupDescriptor desc = Default;
-				desc.label = StringView("world dof bind group");
-				desc.layout = w.dofBindGroupLayout;
-				desc.entryCount = 5;
-				desc.entries = entries;
-				w.dofGroups[pass][f] = wgpuDevice().createBindGroup(desc);
-				if (!w.dofGroups[pass][f]) { return false; }
+				for (int d = 0; d < 2; d++)
+				{
+					BindGroupEntry entries[6];
+					for (uint32_t k = 0; k < 6; k++) { entries[k] = Default; entries[k].binding = k; }
+					entries[0].buffer = w.dofUniformBuffer;
+					entries[0].size = sizeof(DofUniforms);
+					entries[1].textureView = reads[pass];
+					entries[2].textureView = w.depthSampleView;
+					entries[3].textureView = w.dofFocusViews[f];
+					entries[4].sampler = w.postSampler;
+					entries[5].textureView = w.taaDepthViews[d];
+					BindGroupDescriptor desc = Default;
+					desc.label = StringView("world dof bind group");
+					desc.layout = w.dofBindGroupLayout;
+					desc.entryCount = 6;
+					desc.entries = entries;
+					w.dofGroups[pass][f][d] = wgpuDevice().createBindGroup(desc);
+					if (!w.dofGroups[pass][f][d]) { return false; }
+				}
 			}
 		}
 		w.dofFocusValid = false;
@@ -5387,9 +5434,12 @@ namespace
 
 	void releaseDofTargets()
 	{
-		for (auto &groups : w.dofGroups)
+		for (auto &byFocus : w.dofGroups)
 		{
-			for (BindGroup &g : groups) { if (g) { g.release(); g = nullptr; } }
+			for (auto &groups : byFocus)
+			{
+				for (BindGroup &g : groups) { if (g) { g.release(); g = nullptr; } }
+			}
 		}
 		for (int i = 0; i < World::DofTextures; i++)
 		{
@@ -6855,6 +6905,9 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		dof.shape = glm::vec4(0.5f * radius, 2.f, 1.5f, w.dofFocusValid ? 0.f : 1.f);
 		dof.size = glm::vec4((float)((width + 1) / 2), (float)((height + 1) / 2), (float)width, (float)height);
 		dof.ramp = glm::vec4(rampFromEnvironment, 0.25f);
+		// Judged by the TAA's smoothed depth while the TAA runs (it is
+		// written before the depth of field reads it).
+		dof.judge = glm::vec4(w.taaActive ? 1.f : 0.f, 0.f, 0.f, 0.f);
 		wgpuQueue().writeBuffer(w.dofUniformBuffer, 0, &dof, sizeof(dof));
 	}
 	else
