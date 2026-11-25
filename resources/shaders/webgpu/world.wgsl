@@ -266,3 +266,10 @@ fn fromLinear(c: vec3f) -> vec3f {
 fn packNormal(n: vec3f) -> vec4u {
     return vec4u(min(vec3u((n + 1.0) * 0.5 * 65536.0), vec3u(65535u)), 0u);
 }
+
+// The packed normal's w (2026-11-25): 1 where the surface moves by itself
+// (grass and leaves in the wind, blades, flowers, water, creatures, the
+// held item), 0 where only the camera moves it. The TAA (taa.wgsl) lets a
+// still pixel of what does not move by itself gather its jitter's frames
+// slowly, unclipped; the rest it clips to the colours round it as before.
+const movesByItself = 1u;

@@ -252,6 +252,10 @@ const halfDetailFlag = 2048u;
 // grass block (Chunk::bake's decals, orientations 88-91), darkened as the
 // grass top beside it is (grassDecalTint).
 const grassDecalFlag = 16384u;
+// Set by faceVertex (2026-11-25): the face moves by itself (the wind's
+// grass and leaves, water's waves, the far tufts), for the G-buffer's
+// movesByItself.
+const movesFlag = 16777216u;
 const grassDecalFirst = 88;
 // Half-detail water's surface: how much deeper than it is the water is
 // drawn, in half blocks (Chunk::bake), in flag bits 12-13 here.
@@ -709,6 +713,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         | select(0u, plantSpriteFlag, tuft || (orientation >= 6 && orientation < 10))
         | select(0u, halfDetailFlag, orientation >= halfDetailFirst && orientation < halfDetailFirst + 6)
         | select(0u, grassDecalFlag, orientation >= grassDecalFirst && orientation < grassDecalFirst + 4)
+        | select(0u, movesFlag, water || tuft || (orientation >= 6 && orientation < 16))
         | select(0u, ((u32(face.position.y) >> 26u) & 3u) << halfDetailExcessShift, water && orientation == halfDetailTop);
     out.blockPos = blockPosition;
     out.inBlock = shape;
@@ -1888,6 +1893,14 @@ fn waterColour(in: VertexOutput, s: Shaded, t: Texels, frontFacing: bool) -> vec
 
 // fboMain's targets, in defaultShader.frag's order, GL's fifth (the
 // roughness, out_materials) in the positions' alpha.
+// The G-buffer normal's w: movesByItself for what moves by itself. The
+// faces faceVertex flagged, the blades (vs_blade) and the plants' bush and
+// flowers (grass.wgsl's vs_bush and vs_flower: plantSpriteFlag).
+fn motionTag(in: VertexOutput) -> u32 {
+    let moves = (in.flags & (movesFlag | plantSpriteFlag)) != 0u || in.blade.x > 0.0;
+    return select(0u, movesByItself, moves);
+}
+
 struct GBuffer {
     @location(0) color: vec4f,      // HDR color, linear
     @location(1) position: vec4f,   // xyz view-space position (out_screenSpacePositions), w roughness
@@ -1915,6 +1928,7 @@ fn fs_main(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GBuffe
     if (u.shellColour.w != 0.0 && shellGround(in)) { out.color = vec4f(shellLayerColour(0u, in.relative), 1.0); }
     out.position = vec4f((u.view * vec4f(in.relative, 1.0)).xyz, s.roughness);
     out.normal = packNormal(s.normal);
+    out.normal.w = motionTag(in);
     out.bloom = vec4f(s.bloom, 0.0);
     return out;
 }
@@ -1950,6 +1964,7 @@ fn blendOutput(in: VertexOutput, s: Shaded, color: vec4f) -> BlendOutput {
     out.color = color;
     out.position = vec4f((u.view * vec4f(in.relative, 1.0)).xyz, s.roughness);
     out.normal = packNormal(s.normal);
+    out.normal.w = motionTag(in);
     out.bloom = vec4f(0.0);
     return out;
 }

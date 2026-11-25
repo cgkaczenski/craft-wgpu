@@ -2841,6 +2841,36 @@ and the bloom's last passes went uncounted. It takes 64 now. With
 everything counted, the AO reads 0.67 ms (0.35 before) and the bloom 0.50
 (0.40). Earlier sheets' "ao" and "bloom" columns were short by that much.
 
+**Still pixels (2026-11-25, snapshot `2026-11-25_04-36-38`).** The user
+saw jitter at the crosshair with the depth of field off: the far hill's
+steps behind it (51,79,-9, yaw 85.2, pitch -0.7, clear). They pulsed with
+the TAA on and held still with it off. A line thinner than a pixel is
+missed by every pixel round it in some of the jitter's eight frames; the
+clip then dropped it from the history, and it came back with the next
+frame that hit it. Now each pixel's G-buffer normal carries a tag in w
+(`movesByItself`): grass and leaves in the wind, blades, the bush and
+flowers, water, creatures and the held item. The history's alpha keeps the
+3x3's nearest depth. Where nothing in the 3x3 is tagged, the surface has
+moved under a tenth of a pixel (fading out by half a pixel), and last
+frame's depth there matches (2%, plus the 3x3's spread of depths, at most
+a quarter), the history is not clipped and takes 0.04 of each frame, so
+the eight frames average. A block placed or broken changes the depth and
+the clip comes back at once. While rain or snow falls (their streaks are
+in the HDR color over untagged surfaces) it is off. `OURCRAFT_TAA_STILL`
+sets the share (0: as before).
+
+At the snapshot's spot, still, 1920x1080, depth of field off, eight frames
+from frame 3000, the band behind the crosshair (x 900-1040, y 525-560):
+
+|                              | TAA off | TAA before | TAA now |
+| ---------------------------- | ------- | ---------- | ------- |
+| Mean change frame to frame   | 0.05    | 2.05       | 0.65    |
+| Pixels changing more than 10 | 0%      | 2.6%       | 0.02%   |
+| Largest change               | 2       | 53         | 18      |
+
+Moving the camera more than half a pixel a frame takes the same path as
+before. Not timed: it reads the 3x3's normals and one history texel more.
+
 **Depth of field (2026-11-25).** A gather bokeh after Sterna's "Practical
 Gather-based Bokeh Depth of Field" (GPU Zen), written for the game in
 `dof.wgsl`. The user chose "autofocus, far always soft" over a fixed far

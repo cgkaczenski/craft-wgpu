@@ -62,6 +62,7 @@ fn gBuffer(color: vec3f, relative: vec3f, normal: vec3f, packedLight: u32) -> GB
     out.color = vec4f(applyWeatherFog(color, relative, normal, lightLevels(packedLight).skyUnchanged), 1.0);
     out.position = vec4f((u.view * vec4f(relative, 1.0)).xyz, 0.9);
     out.normal = packNormal(normal);
+    out.normal.w = movesByItself; // creatures and items move, the held item with the view
     out.bloom = vec4f(0.0);
     return out;
 }

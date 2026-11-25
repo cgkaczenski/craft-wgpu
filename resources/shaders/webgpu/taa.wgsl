@@ -23,6 +23,19 @@
 // neighbourhood's mean and spread, in YCoCg), so an old colour that is not
 // near the pixel now is dropped instead of left as a ghost.
 //
+// A still pixel of what does not move by itself (2026-11-25): the clip
+// above made thin far things pulse with the jitter's eight frames. A line
+// thinner than a pixel (a far hill's step, behind the crosshair in snapshot
+// 2026-11-25_04-36-38) is missed by every pixel round it in some frames;
+// then the clip dropped it from the history, and it came back with the
+// next frame that hit it, so with a still camera it pulsed where the TAA
+// off drew it still. Where the surface has not moved on the screen, is not
+// tagged as moving by itself (the G-buffer normal's w) in the 3x3, and is
+// as far as the history's own depth (its alpha) says it was, nothing but
+// the jitter changes it: the history is not clipped there and takes a
+// smaller share of each frame, so the eight frames average. A block placed
+// or broken changes the depth, and the clip comes back at once.
+//
 // Colours are blended weighted by 1 / (1 + brightness after the exposure)
 // (Karis): about the average of the tone-mapped colours, so one bright
 // sample does not stay in a pixel as a flickering speck.
@@ -38,12 +51,18 @@ struct TaaUniforms {
     params: vec4f,
     // x how much fs_copy sharpens (0 none), yzw unused.
     sharpen: vec4f,
+    // x a still pixel's share of the blend (0: still pixels as the rest),
+    // y z the camera's near and far planes, w 1 when still pixels may gather
+    // (0 while rain or snow falls: their streaks are in the HDR color, over
+    // surfaces tagged as still).
+    still: vec4f,
 };
 @group(0) @binding(0) var<uniform> taa: TaaUniforms;
 @group(0) @binding(1) var current: texture_2d<f32>;  // the HDR color, or the history for fs_copy
 @group(0) @binding(2) var depth: texture_depth_2d;
 @group(0) @binding(3) var history: texture_2d<f32>;
 @group(0) @binding(4) var historySampler: sampler;   // linear, clamped
+@group(0) @binding(5) var normals: texture_2d<u32>;   // packed; w movesByItself
 
 struct PostOutput {
     @builtin(position) position: vec4f,
@@ -58,6 +77,13 @@ fn vs_fullscreen(@builtin(vertex_index) index: u32) -> PostOutput {
     out.position = vec4f(x, y, 0.0, 1.0);
     out.uv = vec2f(0.5 + 0.5 * x, 0.5 - 0.5 * y);
     return out;
+}
+
+// A depth (perspectiveRH_ZO, 0..1) as the distance along the view.
+fn viewDepth(d: f32) -> f32 {
+    let near = taa.still.y;
+    let far = taa.still.z;
+    return near * far / (far - d * (far - near));
 }
 
 fn maxOf(c: vec3f) -> f32 {
@@ -145,7 +171,9 @@ fn fs_resolve(in: PostOutput) -> @location(0) vec4f {
     var high = vec3f(-1e9);
     var centre = vec3f(0.0);
     var nearest = 1.0;
+    var farthest = 0.0;
     var nearestPixel = pixel;
+    var moves = 0u;
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let p = clamp(pixel + vec2i(x, y), vec2i(0), top);
@@ -157,19 +185,23 @@ fn fs_resolve(in: PostOutput) -> @location(0) vec4f {
             high = max(high, c);
             let d = textureLoad(depth, p, 0);
             if (d < nearest) { nearest = d; nearestPixel = p; }
+            farthest = max(farthest, d);
+            moves = max(moves, textureLoad(normals, p, 0).w);
         }
     }
     let now = fromBlend(fromYCoCg(centre));
-    if (taa.params.z < 0.5) { return vec4f(now, 1.0); }
+    // The history's alpha: the nearest depth round the pixel, along the view.
+    let depthNow = viewDepth(nearest);
+    if (taa.params.z < 0.5) { return vec4f(now, depthNow); }
 
     // Where this pixel's surface was last frame.
     let uv = (vec2f(pixel) + 0.5) / size;
     let ndc = vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, nearest, 1.0);
     let before = taa.reproject * ndc;
-    if (before.w <= 0.0) { return vec4f(now, 1.0); }
+    if (before.w <= 0.0) { return vec4f(now, depthNow); }
     let beforeNdc = before.xy / before.w;
     let beforeUv = vec2f(0.5 + 0.5 * beforeNdc.x, 0.5 - 0.5 * beforeNdc.y);
-    if (any(beforeUv < vec2f(0.0)) || any(beforeUv > vec2f(1.0))) { return vec4f(now, 1.0); }
+    if (any(beforeUv < vec2f(0.0)) || any(beforeUv > vec2f(1.0))) { return vec4f(now, depthNow); }
 
     // The history, clipped to the neighbourhood's mean +- its spread (and
     // never past its colours' own box).
@@ -179,14 +211,33 @@ fn fs_resolve(in: PostOutput) -> @location(0) vec4f {
     let boxLow = max(low, mean - reach * spread);
     let boxHigh = min(high, mean + reach * spread);
     let old = toYCoCg(toBlend(historyCatmullRom(beforeUv, size)));
-    let clipped = clipToBox(old, boxLow, boxHigh);
+    let moved = length((beforeUv - uv) * size);
+
+    // A still pixel of what does not move by itself: the history unclipped,
+    // fading to the clip as the pixel moves from a tenth of a pixel a frame
+    // to half. Its depth must match: where this frame's nearest surface was
+    // last frame (its depth in last frame's view: before is homogeneous,
+    // so z / w) against the history's nearest, within the 3x3's own spread
+    // of depths (on ground seen edge on the jitter moves the nearest by up
+    // to that, never past a quarter of the depth: the sky in the 3x3 would
+    // let anything through) and 2%.
+    var trust = 0.0;
+    if (taa.still.x > 0.0 && taa.still.w > 0.5 && moves == 0u) {
+        let top = vec2i(size) - 1;
+        let historyDepth = textureLoad(history, clamp(vec2i(beforeUv * size), vec2i(0), top), 0).a;
+        let depthBefore = viewDepth(clamp(before.z / before.w, 0.0, 1.0));
+        let tolerance = depthBefore * 0.02 + min(viewDepth(farthest) - depthNow, depthBefore * 0.25);
+        let same = abs(historyDepth - depthBefore) <= tolerance;
+        trust = select(0.0, 1.0 - smoothstep(0.1, 0.5, moved), same);
+    }
+    let clipped = mix(clipToBox(old, boxLow, boxHigh), old, trust);
 
     // A pixel that moved far keeps more of this frame: its history has
     // been resampled more often, and is softer.
-    let moved = length((beforeUv - uv) * size);
-    let share = clamp(taa.params.x + moved * 0.01, taa.params.x, 0.5);
+    let moving = clamp(taa.params.x + moved * 0.01, taa.params.x, 0.5);
+    let share = mix(moving, taa.still.x, trust);
     let blended = mix(clipped, centre, share);
-    return vec4f(fromBlend(fromYCoCg(blended)), 1.0);
+    return vec4f(fromBlend(fromYCoCg(blended)), depthNow);
 }
 
 // The pixel less its four neighbours' mean, by taa.sharpen.x, in the

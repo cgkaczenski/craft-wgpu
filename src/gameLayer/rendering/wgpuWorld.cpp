@@ -140,8 +140,9 @@ namespace
 		glm::mat4 reproject; // this frame's NDC to last frame's clip space, both unjittered
 		glm::vec4 params;    // x this frame's share, y exposure, z 1: history valid, w the clip's reach
 		glm::vec4 sharpen;   // x how much the copy sharpens
+		glm::vec4 still;     // x a still pixel's share (0 off), y z near and far planes, w 1: still pixels may gather
 	};
-	static_assert(sizeof(TaaUniforms) == 96, "must match taa.wgsl's TaaUniforms");
+	static_assert(sizeof(TaaUniforms) == 112, "must match taa.wgsl's TaaUniforms");
 
 	// dof.wgsl's DofUniforms (2026-11-25).
 	struct DofUniforms
@@ -689,6 +690,7 @@ namespace
 		int taaLatest = 0;                  // the history holding the last result
 		bool taaActive = false;             // this frame: jittered, and resolved in the composite
 		bool taaHistoryValid = false;       // the latest history is a frame of this camera
+		bool precipitationFalling = false;  // setPrecipitation's last call had rain or snow (the TAA's still pixels)
 		uint32_t taaFrame = 0;
 		glm::dmat4 taaPreviousViewProjection = glm::dmat4(1.0); // unjittered
 		glm::dvec3 taaPreviousCamera = {};
@@ -5184,10 +5186,10 @@ namespace
 	{
 		ErrorScope scope("world taa resources");
 		w.taaUniformBuffer = makeUniformBuffer("world taa uniforms", sizeof(TaaUniforms));
-		const BindGroupLayoutEntry entries[5] = { uniformEntry(0, sizeof(TaaUniforms)),
+		const BindGroupLayoutEntry entries[6] = { uniformEntry(0, sizeof(TaaUniforms)),
 			textureEntry(1, TextureSampleType::UnfilterableFloat), textureEntry(2, TextureSampleType::Depth),
-			textureEntry(3, TextureSampleType::Float), samplerEntry(4) };
-		w.taaBindGroupLayout = makeLayout("world taa bind group layout", entries, 5);
+			textureEntry(3, TextureSampleType::Float), samplerEntry(4), textureEntry(5, TextureSampleType::Uint) };
+		w.taaBindGroupLayout = makeLayout("world taa bind group layout", entries, 6);
 		const BindGroupLayoutEntry copyEntries[2] = { uniformEntry(0, sizeof(TaaUniforms)),
 			textureEntry(1, TextureSampleType::UnfilterableFloat) };
 		w.taaCopyBindGroupLayout = makeLayout("world taa copy bind group layout", copyEntries, 2);
@@ -5224,18 +5226,19 @@ namespace
 		}
 		for (int i = 0; i < 2; i++)
 		{
-			BindGroupEntry entries[5];
-			for (uint32_t k = 0; k < 5; k++) { entries[k] = Default; entries[k].binding = k; }
+			BindGroupEntry entries[6];
+			for (uint32_t k = 0; k < 6; k++) { entries[k] = Default; entries[k].binding = k; }
 			entries[0].buffer = w.taaUniformBuffer;
 			entries[0].size = sizeof(TaaUniforms);
 			entries[1].textureView = w.gBufferViews[GColor];
 			entries[2].textureView = w.depthSampleView;
 			entries[3].textureView = w.taaHistoryViews[i];
 			entries[4].sampler = w.postSampler;
+			entries[5].textureView = w.gBufferViews[GNormal]; // w: what moves by itself
 			BindGroupDescriptor desc = Default;
 			desc.label = StringView("world taa resolve bind group");
 			desc.layout = w.taaBindGroupLayout;
-			desc.entryCount = 5;
+			desc.entryCount = 6;
 			desc.entries = entries;
 			w.taaResolveGroups[i] = wgpuDevice().createBindGroup(desc);
 
@@ -6783,7 +6786,20 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			const char *env = std::getenv("OURCRAFT_TAA_SHARPEN");
 			return env ? (float)std::atof(env) : -1.f;
 		}();
+		// OURCRAFT_TAA_STILL: a still pixel's share of each frame (0.04:
+		// about 25 frames' worth, so the jitter's eight average; 0 treats
+		// still pixels as the rest, as before 2026-11-25).
+		static const float stillFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_TAA_STILL");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
 		TaaUniforms taa;
+		// Rain and snow are drawn into the HDR color over surfaces tagged
+		// as still: their streaks must not gather. (Last frame's weather:
+		// setPrecipitation comes after render.)
+		taa.still = glm::vec4(stillFromEnvironment >= 0.f ? std::min(stillFromEnvironment, 1.f) : 0.04f,
+			camera.closePlane, camera.farPlane, w.precipitationFalling ? 0.f : 1.f);
 		taa.sharpen = glm::vec4(sharpenFromEnvironment >= 0.f ? std::min(sharpenFromEnvironment, 1.f) : 0.5f, 0.f, 0.f, 0.f);
 		taa.reproject = glm::mat4(reproject);
 		taa.params = glm::vec4(blendFromEnvironment > 0.f ? glm::clamp(blendFromEnvironment, 0.01f, 1.f) : 0.1f,
@@ -8113,6 +8129,7 @@ namespace
 
 void setPrecipitation(const Precipitation &precipitation)
 {
+	w.precipitationFalling = precipitation.intensity > 0 && precipitation.size > 0;
 	w.precipitationPending = false;
 	w.precipitationColumns = 0;
 	w.weatherPending = false;
