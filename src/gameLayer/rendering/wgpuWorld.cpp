@@ -447,6 +447,11 @@ namespace
 		RenderPipeline shellPipeline = nullptr;
 		RenderPipeline shellEqualPipeline = nullptr;
 		RenderPipeline shellPrepassPipeline = nullptr;
+		// The turf (grass.wgsl's vs_turf): shells on the chunks' grass tops,
+		// to the horizon, from turfChunks.
+		RenderPipeline turfPipeline = nullptr;
+		RenderPipeline turfEqualPipeline = nullptr;
+		RenderPipeline turfPrepassPipeline = nullptr;
 		uint32_t shellLayers = 0;       // this frame's, 0: none
 		Buffer grassCellBuffer = nullptr;
 		uint64_t grassCellCapacity = 0; // in cells
@@ -822,6 +827,9 @@ namespace
 		std::map<uint32_t, uint32_t> freeRanges;
 		std::unordered_map<const Chunk *, ChunkRange> chunks;
 		std::unordered_map<const Chunk *, ChunkRange> transparentChunks;
+		// The turf: each chunk's grass tops (bladeGroundFlag, full detail or
+		// half), copied into ranges of their own in the same arena.
+		std::unordered_map<const Chunk *, ChunkRange> turfChunks;
 		uint64_t facesInUse = 0;
 
 		Texture depthTexture = nullptr;
@@ -878,6 +886,7 @@ namespace
 		uint64_t lastFacesDrawn = 0;
 		uint64_t lastHalfDetailFaces = 0;
 		uint64_t lastTuftFacesTrimmed = 0;
+		uint64_t lastTurfFaces = 0; // the turf's grass tops drawn in the last frame
 		uint64_t chunksWithTuftsOutOfOrder = 0; // roadmap P2: drawn whole, see setChunkFaces
 		uint64_t lastTransparentFacesDrawn = 0;
 		size_t lastVisibleChunks = 0;
@@ -1591,6 +1600,26 @@ namespace
 		const GrassTechniques &t = w.techniques;
 		return {std::min(t.bandFrom / w.grassRadius, 0.62f), std::min(t.bandTo / w.grassRadius, 0.95f)};
 	}
+	// The turf (grass.wgsl's vs_turf): on with the curved blades, and where
+	// it starts, the nearest of where a bare top's blades, a tuft's far card
+	// or (no cards) a tuft's blades start giving way (turfShare). turfFarFirstVertex and turfFarFrom: keep
+	// alike with grass.wgsl's.
+	constexpr uint32_t turfFarFirstVertex = 64;
+	// 0: every chunk draws every other layer, each walking two down
+	// (turfStrand); with the walk the seven looked no different.
+	constexpr double turfFarFrom = 0.0;
+	bool turfOn()
+	{
+		return w.techniques.turf && w.techniques.curvedBlades && w.grassRadius > 0.f && w.turfPrepassPipeline;
+	}
+	double turfStart()
+	{
+		const double bare = 0.62 * w.grassRadius;
+		// A tuft's turf comes in as its far card goes (u.grassFar), past
+		// the bare tops' start.
+		if (w.techniques.farCards && w.grassFar.y > 0.f) { return bare; }
+		return bandsOn() ? std::min(bare, (double)(bandShares().x * w.grassRadius)) : bare;
+	}
 	bool groupDrawsBlades(int g)
 	{
 		if (!bladeShape(g).blades) { return false; }
@@ -1808,6 +1837,27 @@ namespace
 		shells.targets = ColorTargets::GBufferMasked;
 		w.shellPrepassPipeline = createFacePipeline(module, shells);
 
+		// The turf: the chunks' grass tops as layers (vs_turf), the same
+		// three. Both sides (a layer is seen from below over a ledge).
+		FacePipelineDesc turf;
+		turf.label = "world turf";
+		turf.layout = w.transparentPipelineLayout;
+		turf.vertexEntry = "vs_turf";
+		turf.fragmentEntry = "fs_turf";
+		turf.cull = CullMode::None;
+		w.turfPipeline = createFacePipeline(module, turf);
+		turf.label = "world turf, depth Equal";
+		turf.depthCompare = CompareFunction::Equal;
+		turf.depthWrite = false;
+		w.turfEqualPipeline = createFacePipeline(module, turf);
+		turf.label = "world turf, depth prepass";
+		turf.layout = w.pipelineLayout;
+		turf.depthCompare = CompareFunction::Less;
+		turf.depthWrite = true;
+		turf.fragmentEntry = "fs_turfDepth";
+		turf.targets = ColorTargets::GBufferMasked;
+		w.turfPrepassPipeline = createFacePipeline(module, turf);
+
 		// Roadmap G0: the grass drawn again to count its fragments, with the
 		// prepasses' cuts and no depth (the shader compares with the
 		// scene's), into the HDR color with nothing written.
@@ -1887,6 +1937,7 @@ namespace
 			&& w.shadowPipelines[2] && w.bladePipeline && w.bladeEqualPipeline && w.bladePrepassPipeline && w.bladeShadowPipeline
 			&& w.bushPipeline && w.bushEqualPipeline && w.bushPrepassPipeline && w.bushShadowPipeline
 			&& w.shellPipeline && w.shellEqualPipeline && w.shellPrepassPipeline
+			&& w.turfPipeline && w.turfEqualPipeline && w.turfPrepassPipeline
 			&& w.bushCountPipeline && w.bladeCountPipeline && w.shellCountPipeline
 			&& w.flowerPipeline && w.flowerEqualPipeline && w.flowerPrepassPipeline && w.flowerShadowPipeline
 			&& w.flowerCountPipeline && !invalid;
@@ -5978,6 +6029,7 @@ namespace
 			&w.bladePipeline, &w.bladeEqualPipeline, &w.bladePrepassPipeline, &w.bladeShadowPipeline,
 			&w.bushPipeline, &w.bushEqualPipeline, &w.bushPrepassPipeline, &w.bushShadowPipeline,
 			&w.shellPipeline, &w.shellEqualPipeline, &w.shellPrepassPipeline,
+			&w.turfPipeline, &w.turfEqualPipeline, &w.turfPrepassPipeline,
 			&w.bushCountPipeline, &w.bladeCountPipeline, &w.shellCountPipeline,
 			&w.flowerPipeline, &w.flowerEqualPipeline, &w.flowerPrepassPipeline, &w.flowerShadowPipeline,
 			&w.flowerCountPipeline };
@@ -6185,6 +6237,20 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 	if (!wgpuDevice()) { return; }
 	placeFaces(w.chunks, chunk, faces);
 
+	// The turf's faces: the grass tops (flag bit 3 of the y's flag byte, bit
+	// 27 of the int: chunkFaces.wgsl's bladeGroundFlag), a cube's top
+	// (orientation 2) or a half-detail one's (84, halfDetailTop), copied.
+	{
+		std::vector<int> tops;
+		for (size_t i = 0; i + 3 < faces.size(); i += 4)
+		{
+			const int orientation = faces[i] & 0x1FFF;
+			if ((faces[i + 2] & (1 << 27)) == 0 || (orientation != 2 && orientation != 84)) { continue; }
+			tops.insert(tops.end(), faces.begin() + i, faces.begin() + i + 4);
+		}
+		placeFaces(w.turfChunks, chunk, tops);
+	}
+
 	// Roadmap P2: count the tufts at the end of the range. A face is four
 	// ints, the third the position's y with the flags byte on top; bit 2
 	// of it (bit 26 of the int) marks a tuft (chunkFaces.wgsl's
@@ -6226,6 +6292,7 @@ void removeChunk(const Chunk *chunk)
 	static const std::vector<int> none;
 	placeFaces(w.chunks, chunk, none);
 	placeFaces(w.transparentChunks, chunk, none);
+	placeFaces(w.turfChunks, chunk, none);
 	w.chunkLights.erase(chunk);
 }
 
@@ -6339,7 +6406,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			| (t.wideCopies ? 64u : 0u) | (t.sway ? 128u : 0u) | (t.curvedBlades ? 256u : 0u)
 			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u)
 			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u) | (t.flowers ? 8192u : 0u)
-			| (t.bladeCards ? 16384u : 0u) | (t.steadyBlades ? 32768u : 0u);
+			| (t.bladeCards ? 16384u : 0u) | (t.steadyBlades ? 32768u : 0u) | (t.farPaint ? 65536u : 0u)
+			| (t.turf && t.curvedBlades ? 131072u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.
@@ -6673,6 +6741,34 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		for (int i = 0; i < shadowCascades; i++) { w.lastShadowFaces[i] = 0; w.lastShadowChunks[i] = 0; }
 	}
 
+	// The turf's run: each visible chunk's grass tops, all seven layers
+	// near and every other one (firstVertex turfFarFirstVertex, each walking
+	// two layers down in turfStrand) once the whole chunk is past turfFarFrom.
+	// None for a chunk wholly inside where the blades still stand.
+	const uint32_t turfFirst = (uint32_t)w.drawArgs.size();
+	uint64_t turfFaces = 0;
+	if (turfOn())
+	{
+		const double start = turfStart() - 2.0;
+		for (Chunk *c : visibleChunks)
+		{
+			auto it = w.turfChunks.find(c);
+			if (it == w.turfChunks.end() || it->second.faceCount == 0) { continue; }
+			const double minX = c->data.x * CHUNK_SIZE, minZ = c->data.z * CHUNK_SIZE;
+			const double nx = std::max({minX - camera.position.x, camera.position.x - (minX + CHUNK_SIZE), 0.0});
+			const double nz = std::max({minZ - camera.position.z, camera.position.z - (minZ + CHUNK_SIZE), 0.0});
+			const double fx = std::max(std::abs(minX - camera.position.x), std::abs(minX + CHUNK_SIZE - camera.position.x));
+			const double fz = std::max(std::abs(minZ - camera.position.z), std::abs(minZ + CHUNK_SIZE - camera.position.z));
+			if (fx * fx + fz * fz < start * start) { continue; }
+			const bool far = nx * nx + nz * nz > turfFarFrom * turfFarFrom;
+			w.drawArgs.push_back(DrawArgs{ far ? 6u * 4u : 6u * 7u, it->second.faceCount, far ? turfFarFirstVertex : 0u,
+				it->second.firstFace });
+			turfFaces += it->second.faceCount;
+		}
+	}
+	const uint32_t turfCount = (uint32_t)w.drawArgs.size() - turfFirst;
+	w.lastTurfFaces = turfFaces;
+
 	const uint32_t drawCalls = opaqueCount * (depthPrepass ? 2 : 1) + (waterPeel ? 2 * peelCount : 0) + finalCount
 		+ shadowCount[0] + shadowCount[1] + shadowCount[2];
 
@@ -6987,6 +7083,21 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			drawRecords(pass, mode, 0, opaqueCount);
 		}
 		if (!grassApart) { shadeGrass(pass, bladesInPrepass); }
+		// The turf, after everything it can stand in front of: its depth,
+		// then lit where that is Equal; or lit as it goes without the
+		// prepass.
+		if (w.arena && turfCount)
+		{
+			if (depthPrepass)
+			{
+				DebugGroup group(pass, "turf: depth prepass");
+				bindFaces(pass, w.turfPrepassPipeline, false);
+				drawRecords(pass, mode, turfFirst, turfCount);
+			}
+			DebugGroup group(pass, depthPrepass ? "turf (depth Equal)" : "turf (depth Less)");
+			bindFaces(pass, depthPrepass ? w.turfEqualPipeline : w.turfPipeline, true);
+			drawRecords(pass, mode, turfFirst, turfCount);
+		}
 
 		// Dropped block items: opaque, so before the transparent passes (GL
 		// draws entities between its solid pass and the depth copy).
@@ -7816,7 +7927,11 @@ double gpuTimestampNsPerTick()
 
 void setGrassOwnPass(bool on) { w.grassOwnPass = on; }
 
-void setGrassTechniques(const GrassTechniques &techniques) { w.techniques = techniques; pickBushModel(); }
+void setGrassTechniques(const GrassTechniques &techniques)
+{
+	w.techniques = techniques;
+	pickBushModel();
+}
 void setGrassBushKeepFar(float share) { w.bushKeepFar = glm::clamp(share, 0.f, 1.f); }
 void setGrassFarCards(float fadeStart, float gone) { w.grassFar = glm::vec2(std::max(fadeStart, 0.f), std::max(gone, 0.f)); }
 
@@ -8156,7 +8271,7 @@ void shutdown()
 	{
 		std::cout << "WebGPU world last frame: " << w.lastDrawCalls << " draws of "
 			<< w.lastVisibleChunks << " visible chunks, " << w.lastFacesDrawn << " opaque and "
-			<< w.lastTransparentFacesDrawn << " transparent faces; arena "
+			<< w.lastTransparentFacesDrawn << " transparent faces, " << w.lastTurfFaces << " turf tops; arena "
 			<< w.chunks.size() << " + " << w.transparentChunks.size() << " chunks, " << w.facesInUse << " of " << w.arenaFaces << " faces used, "
 			<< w.freeRanges.size() << " free ranges; entities " << w.lastModelDraws << " model and "
 			<< w.lastItemDraws << " item draws, "
@@ -8355,6 +8470,9 @@ void shutdown()
 	if (w.shellPipeline) { w.shellPipeline.release(); w.shellPipeline = nullptr; }
 	if (w.shellEqualPipeline) { w.shellEqualPipeline.release(); w.shellEqualPipeline = nullptr; }
 	if (w.shellPrepassPipeline) { w.shellPrepassPipeline.release(); w.shellPrepassPipeline = nullptr; }
+	if (w.turfPipeline) { w.turfPipeline.release(); w.turfPipeline = nullptr; }
+	if (w.turfEqualPipeline) { w.turfEqualPipeline.release(); w.turfEqualPipeline = nullptr; }
+	if (w.turfPrepassPipeline) { w.turfPrepassPipeline.release(); w.turfPrepassPipeline = nullptr; }
 	if (w.bladePipelineLayout) { w.bladePipelineLayout.release(); w.bladePipelineLayout = nullptr; }
 	if (w.grassBindGroupLayout) { w.grassBindGroupLayout.release(); w.grassBindGroupLayout = nullptr; }
 	if (w.grassCellBuffer) { w.grassCellBuffer.release(); w.grassCellBuffer = nullptr; }

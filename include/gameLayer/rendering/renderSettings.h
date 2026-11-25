@@ -147,6 +147,16 @@ struct ShadingSettings
 	// player walks up; 0 fewer with distance (faster). On by default, as the
 	// newest grass work (2026-11-24). Only with curved blades.
 	int grassSteadyBlades = 1;
+	// Past the blades, the grass painted on the ground out to the view
+	// distance (GrassTechniques::farPaint): 1 on, 0 the grass tops' bare
+	// picture. On by default, as the newest grass work (2026-11-24). Only
+	// with curved blades.
+	int grassFarPaint = 1;
+	// The turf (GrassTechniques::turf): past the blades, shells on the grass
+	// tops as tall as the blades, out to the horizon, in place of the far
+	// cards and the paint: 1 on, 0 off. On by default, as the newest grass
+	// work (2026-11-24). Only with curved blades.
+	int grassTurf = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

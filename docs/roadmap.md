@@ -2545,6 +2545,166 @@ for test runs. It draws more blades in the middle and far bands (the
 tufts only out to the M8 hand-over, the bare tops to 0.95 of the reach);
 what that costs is not timed yet.
 
+**The far grass painted on the ground (2026-11-24).** From up high the
+grass ended in a ring: a bare top's short blades go by 0.95 of the reach
+(about 30 blocks at reach 32), past that the grass blocks showed their
+plain picture, and the far cards (on tufts only, to 128 blocks at Grass
+detail medium) stand upright, so from above they hardly cover the ground.
+Now, as the blades give way (`bladeBareShare`), a grass top is painted with
+what they look like from afar, out to the view distance, with no geometry
+(`grass.wgsl`'s `farPaintShare` and `farPaintColour`, called from
+`shade`; `GrassTechniques::farPaint`, switch bit 65536):
+- Per texel, on the blocks' grid: the clump standing there
+  (`bladeClumpAt`) in a blade's colours body to tip (green tops the plain
+  green tuft's, yellow and snowy their picture's), its warmer or cooler
+  shift, some dry straw, and between clumps the dark ground under them.
+  Where a pixel covers more than about a texel the pattern gives way to its
+  mean, which would otherwise shimmer.
+- Matched to the blades by measuring: from the bench with a temporary
+  "paint everywhere" shader and two presets (paint only, blades only), the
+  same views' mean colour. From above a field of blades is far darker than
+  its blades' colours (about 0.4 of the paint at first, in linear light,
+  with twice the spread), since most of what is seen is blades in the shade
+  of others; so each texel sees a blade somewhere from a sunlit tip down
+  into the clump, and the whole is scaled down. Green fields read warmer
+  than their colours. Last read: lawn from a hill, paint 115,95,54 against
+  blades 109,95,60 (sRGB means); meadow looking down 67,72,34 against
+  78,81,40.
+- Looking across a field the blades' sunlit sides are what is seen: with
+  the shade from above alone, the far yellow plain from the hill at
+  61,77,-1 read dark as soil against bright blades. The shade gives way as
+  the view flattens (`farPaintSteep`, `farPaintFlat`).
+- Lit as the far cards are (`farCardNormal`).
+- On by default; the "Grass painted far" setting switches it off, the bench
+  has a flag, a `farPaint` preset key and a built-in "Curved unpainted",
+  and `OURCRAFT_GRASS_FAR_PAINT=0|1` holds it for test runs. New bench
+  bookmarks for it: "Meadow from above", "Lawn from above" (50 blocks up)
+  and "Lawn from a hill" (20 up). Its cost is not timed; it adds only work
+  per pixel of grass top.
+
+Seen (1920x1080, test2Tmp, clear weather held but the HUD says cloudy):
+from 50 blocks over the lawn the grass now runs on into the fog with no
+ring and no seam where the blades end; from 20 blocks up the hand-over
+doesn't show; at eye level on the lawn nothing changes (the far ground is
+behind the blades); from the hill the far plains are the near blades' tan.
+
+The user then found the paint among the blade bands didn't look right
+beside the blades, and asked for grass with height instead: it now starts
+only past them (`farPaintShare` from 0.95 of the reach), and the turf below
+takes its place when on.
+
+**The turf: grass as tall as the blades to the horizon (2026-11-24).** The
+user wanted more bands past the blades stretching to the horizon, reading
+as the same height as the blades, and blending so no band is seen to
+change as the player walks. Shells from the chunks' grass tops
+(`grass.wgsl`'s `vs_turf`, `turfStrand`, `fs_turf`, `fs_turfDepth`;
+`GrassTechniques::turf`, switch bit 131072):
+- **What is drawn.** Every grass top open to the air (flag `bladeGroundFlag`,
+  full-detail tops and half-detail ones, orientation 2 or 84) is copied
+  into its own range when its chunk is baked (`turfChunks`), and drawn
+  again as seven layers above the top, up to a tuft blade's height (1.25)
+  on a tuft's block and a short blade's (0.6) on a bare one. One indirect
+  draw a chunk, past where the turf starts; a chunk wholly past 100 blocks
+  draws every other layer (`turfFarFirstVertex`), the even ones having thinned
+  out from 64 to 96 blocks a strand at a time, never the top. Every visible
+  chunk draws it: at the largest view it runs to the horizon.
+- **Strands.** Each layer is cut to strands a texel across on the world's
+  grid (so two blocks' strands meet with no seam at the block's edge), as
+  tall as a blade there would be: the clumps the blades grow in
+  (`bladeClumpAt`), thick in a clump and fewer between, and the patches.
+  Their colours root to tip are a blade's, with the same straw and hue
+  shifts; lit as the far cards are (`farCardNormal`). Where a pixel covers
+  several texels a strand is a square of 2 to 16 of them, so it doesn't
+  sparkle.
+- **Blending.** The turf comes in strand by strand where the blades leave
+  piece by piece, by the same distance: on a bare top as its blades go
+  (`bladeBareShare`, 0.62 to 0.95 of the reach), on a tuft as its far card
+  goes (`u.grassFar`, faceVertex's texel dissolve). The far cards stay: with
+  them off (the first try) the tall tufts from 24 blocks on were turf, and
+  the middle distance looked flatter and lighter than the grass. The
+  flowers carry on too: each of the blades' flower slots (the same chance,
+  kind and height, `turfFlower`) is a head four texels across in the turf,
+  coming in as the real flowers go.
+- **Matched by measuring.** The same view at the user's snapshot spot
+  (60,79,1, 1920x1080) with the blades drawn out to 120 blocks (turf, cards
+  and bands off) against the turf drawn from 5 blocks (reach 8, cards off),
+  row means across the meadow. The turf came out about 25% lighter near and
+  8% lighter and warmer 30 to 50 blocks out: it lacked the shade between
+  the blades and their sides. Now it darkens toward its foot
+  (`turfDeepShade`) and takes a measured tint (`turfMatch`); 30 to 50
+  blocks out it is within about 3% (rows 600 to 680: turf 123-128,
+  139-141, 88-99 against blades 118-128, 134-140, 86-104).
+- **Seen** (1920x1080, test2Tmp): walking down the snapshot hill, the
+  meadow runs on to the horizon with no ring and nothing moving with the
+  player; from 50 blocks over the lawn and from 20 up, grass to the fog
+  with no ring; along the river's steps each grass block's turf ends in a
+  ragged fringe at its edge. The user's picture of a lone grass block in
+  the path with a rim of another green (at the snapshot spot): the same
+  with turf and paint off. The path is a sixteenth lower, so the grass
+  block's side shows its green strip, in the picture's own green, while
+  the top is darkened under the blades (`grassGroundTint`,
+  `bladeGroundClumpCover`). Not the turf's or the paint's; still open.
+- **Cost, not timed.** The HUD read FPS 44 from 50 blocks over the lawn
+  (170 thousand turf tops drawn) and 49 from 20 up (179 thousand), against
+  60 before; at the snapshot spot 29 thousand. Ways down if a timed run
+  says so: fewer layers far out, or the turf only past the far cards.
+- On by default with the curved blades; the "Grass turf" setting switches
+  it off (then the paint, then bare ground past the blades), the bench has
+  a "Turf to the horizon" flag, a `turf` preset key and a built-in "Curved
+  no turf", and `OURCRAFT_GRASS_TURF=0|1` holds it for test runs.
+
+**The turf walked down the view (2026-11-24).** The user, hovering at
+60.2,78.5,1.25 in test2Tmp and moving back and forth: the turf's bands were
+clearly visible, the far turf had artifacts as they moved, and its depth
+was off. Seen in the same run (1920x1080): looking across the field each
+layer broke into wide dashes and the layers read as separate sheets.
+Two causes:
+- A strand's size came from the pixel's larger footprint, which across a
+  field is its size down the screen, many texels: the strands became
+  squares a block wide, dashes on screen. Now the size comes from the
+  pixel's size across the screen.
+- Edge on, the view crosses the layers far apart (a tuft's layers are 0.18
+  apart, so about 1.8 blocks across the ground at 6 degrees): each layer
+  showed strands a block or two from the last one's, so no strand was a
+  column. Now each layer's texel walks the view down to the next layer
+  (`turfStrand`, up to `turfSteps` strands, keeping to the block and half a
+  block round it) and takes the first strand tall enough there: columns,
+  with the right depth. Looking down the walk is one step, as before.
+With the walk every chunk draws four layers (each walking two down): the
+same look as seven. The flowers' noise is read only where a slot's flower
+could be. Colour measured again as before (rows 600 to 680: turf 122-129,
+142-145, 91-100 against blades 118-128, 134-140, 86-104), `turfMatch`
+lowered for the strands' tips the walk finds. In the user's run, three
+frames in a row moving back show no dashes and nothing jumping.
+Cost, not timed: the HUD read FPS 60 (the cap) at the user's spot and 32
+from 50 blocks over the lawn (44 before the walk, 60 before the turf),
+the same with four layers as seven.
+
+**Far flowers that blinked (2026-11-25).** The user, the same hover back
+and forth: the far flowers blinked. Two causes, seen in six frames in a row
+flying back (1920x1080):
+- A head showed in a pixel only on the layer whose height it reached, so
+  as the layer in front of a pixel changed with the view, the head came and
+  went. Now each layer finds a head where the view crosses the head's
+  height under it (`turfFlower`, along the walk's heading, the cells that
+  stretch crosses), so every layer finds the same heads in the same places,
+  drawn in front of the strands as the blades' flowers stand out of them.
+- A far head is a part of a pixel: it took the whole pixel it fell in. Now
+  it mixes in by how much of the pixel it covers (the pixel's box on the
+  layer from the screen derivatives, `TurfPixel`), twice that share
+  (`turfFlowerStandOut`) to keep them as plain as the blades' flowers.
+Measured in the meadow rows 560 to 640 (flower-coloured pixels still there,
+within a pixel, the next frame): about 65% before, about 77% now, with more
+of them shown. What is left is the turf's own shimmer: strands under a
+pixel wide, with no temporal anti-aliasing in the renderer.
+
+The rim the user saw round a lone grass block in the path was not the
+block's side: it is the grass's edge laid on the path beside it
+(`Chunk::bake`'s decals, `grassDecal/`), in the picture's own green while
+the grass top beside it is darkened under the grass. Now the decals take
+the same tint and about the top edge's shade (`grassDecalTint`, flag
+`grassDecalFlag` from orientations 88-91), and the patch reads as one.
+
 #### M9. Grass that parts where the player walks
 
 S4's trampled grass with curved blades: a small buffer of the player's

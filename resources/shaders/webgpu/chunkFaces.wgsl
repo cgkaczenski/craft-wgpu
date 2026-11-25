@@ -248,6 +248,11 @@ const plantSpriteFlag = 1024u;
 // A half-detail face (roadmap P1): the LOD1 rows, two blocks a side, its
 // inBlock -0.5..1.5. Set here, past the flags byte.
 const halfDetailFlag = 2048u;
+// Set here, past the flags byte: the grass's edge laid on a block beside a
+// grass block (Chunk::bake's decals, orientations 88-91), darkened as the
+// grass top beside it is (grassDecalTint).
+const grassDecalFlag = 16384u;
+const grassDecalFirst = 88;
 // Half-detail water's surface: how much deeper than it is the water is
 // drawn, in half blocks (Chunk::bake), in flag bits 12-13 here.
 const halfDetailExcessShift = 12u;
@@ -703,6 +708,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     out.flags = flags | select(0u, topOfCubeFlag, orientation == 2)
         | select(0u, plantSpriteFlag, tuft || (orientation >= 6 && orientation < 10))
         | select(0u, halfDetailFlag, orientation >= halfDetailFirst && orientation < halfDetailFirst + 6)
+        | select(0u, grassDecalFlag, orientation >= grassDecalFirst && orientation < grassDecalFirst + 4)
         | select(0u, ((u32(face.position.y) >> 26u) & 3u) << halfDetailExcessShift, water && orientation == halfDetailTop);
     out.blockPos = blockPosition;
     out.inBlock = shape;
@@ -1053,6 +1059,8 @@ fn farCardNormal() -> vec3f {
 }
 
 fn sunFacing(in: VertexOutput) -> vec3f {
+    // The turf (grass.wgsl's vs_turf) as the far cards: by the time of day.
+    if (isTurf(in)) { return farCardNormal(); }
     // Roadmap G3: a curved blade by its own (rounded) normal, turned to the
     // sun's side, as light through the blade lights both of its faces, and
     // half way to straight up: no line through the camera, as either face
@@ -1158,11 +1166,15 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
         let pattern = clamp(dot(albedo, luma) / max(dot(mean, luma), 0.001), 0.6, 1.6);
         albedo = mix(albedo, grassRootColour * pattern, groundTint);
     }
+    albedo = grassDecalTint(in, albedo);
     let rootFade = grassRootFade(in);
     if (rootFade > 0.0) { albedo = mix(albedo, grassRootColour, rootFade * 0.9); }
     // The shade under the blades: roadmap M5's, by the clumps, or the
     // dither's whole texels at bladeGroundShade.
     albedo = bladeGroundShadeOf(in, albedo);
+    // Past the blades, the grass painted on the ground (farPaintColour).
+    let farPaint = farPaintShare(in);
+    if (farPaint > 0.0) { albedo = mix(albedo, farPaintColour(in, t.footprint), farPaint); }
     // Under the shells the top is their layer 0: their colour, at the root.
     if (in.shell.x == 0.0 && shellGround(in)) { albedo = u.shellColour.rgb * shellOcclusion(0.0); }
 
@@ -1202,6 +1214,9 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
     var N = applyNormalMap(in.normal, normalTexel, frontFacing);
     // A far card's light is the time of day's alone, not its sway's.
     if (isBladeCard(in)) { N = farCardNormal(); }
+    // The painted far grass is lit as the far cards are.
+    if (farPaint > 0.0) { N = normalize(mix(N, farCardNormal(), farPaint)); }
+    if (isTurf(in)) { N = farCardNormal(); }
     // Water's surface (a face that looks up) tilts by its waves instead;
     // the ones too small for this pixel roughen it.
     var waveHeight = 0.0;

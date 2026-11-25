@@ -662,6 +662,17 @@ namespace wgpuWorld
 		// bands' grassCurved* counts, faster but seen as grass growing in
 		// front of the player. Only with curvedBlades.
 		bool steadyBlades = true;
+		// Past the blades' reach, the grass tops painted with what the curved
+		// blades look like from afar (grass.wgsl's farPaintColour), out to
+		// the view distance, so from up high the grass has no edge. No
+		// geometry. Only with curvedBlades.
+		bool farPaint = true;
+		// The turf: shells on the chunks' grass tops from where the blades
+		// give way out to the horizon, as tall as the blades (grass.wgsl's
+		// vs_turf). It takes the far cards' place (setGrassTechniques turns
+		// farCards off) and the paint's (the ground under it keeps the
+		// roots' colour). Only with curvedBlades.
+		bool turf = true;
 	};
 	void setGrassTechniques(const GrassTechniques &techniques);
 	// The share of the near bush's cards kept in the far band (1 keeps

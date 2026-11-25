@@ -73,6 +73,7 @@ const grassSwitchClumpShade = 4096u; // roadmap M5: the ground's shade follows t
 const grassSwitchFlowers = 8192u;   // roadmap M6: flowers and seed heads among the blades (flowerVertex, flowerColour)
 const grassSwitchBladeCards = 16384u; // roadmap M7: the far cards pictured from the curved blades (bladeCardFace, bladeColour, sunFacing)
 const grassSwitchSteadyBlades = 32768u; // a cell's curved blades the same at every distance (curvedCount)
+const grassSwitchFarPaint = 65536u;  // the far grass painted on the ground past the blades (farPaintShare, farPaintColour)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // Roadmap M2: the blade kinds' table (bladeShapeTable and the rest),
@@ -294,7 +295,9 @@ fn bladeGroundClumpCover(in: VertexOutput, at: vec2f, relative: vec2f) -> f32 {
     // The bare tops' hand-over under a tuft too: with the bands (roadmap
     // M8) the far cards stand there from nearer, and the ground shows
     // between their blades as it does between the curved blades'.
-    let shown = 1.0 - bladeBareShare(length(relative));
+    var shown = 1.0 - bladeBareShare(length(relative));
+    // Under the turf, as under the blades, to the horizon.
+    if (grassSwitch(grassSwitchTurf) && grassSwitch(grassSwitchCurved)) { shown = 1.0; }
     if (shown <= 0.0) { return 0.0; }
     let bare = select(0.0, 0.85, u.grass.w > 0.0);
     var cover = select(0.0, 1.0, u.grass.w > 0.0);
@@ -351,6 +354,107 @@ fn bladeGroundShadeOf(in: VertexOutput, albedo: vec3f) -> vec3f {
     return flattened * (1.0 - clamp(dark, 0.0, 0.94));
 }
 
+// ---- The far grass painted on the ground (2026-11-24) ----------------------
+// Past the blades' reach a grass top was the block's bare picture, so from up
+// high the grass ended in a ring about 30 blocks out (reach 32), and the far
+// cards, standing upright, hardly cover the ground seen from above. Instead
+// the top is painted with what the curved blades look like from afar, out
+// to the view distance, with no geometry: a few hashes a pixel of grass top.
+// - Each texel (16 a block, on the blocks' grid, as bladeGroundShadeOf) takes
+//   the colour of the clump standing there (bladeClumpAt): a blade's colour
+//   between its body and its tip (bladeColour's), lighter or darker as the
+//   blades and clumps are, the clump's warmer or cooler shift, a few dry
+//   blades' straw (more where the patches are thin). Between the clumps the
+//   ground under the blades shows, dark (bladeGroundShadeOf's gaps).
+// - Green tops take the plain green tuft's colours; yellow and snowy tops
+//   their own picture's mean, as their blades keep their own texel's colour.
+// - It comes in as the blades give way (bladeBareShare, the hand-over the
+//   bare tops' blades and the ground's shade both use), so the two meet.
+// - Where a pixel covers more than a texel or so (the texels' footprint), the
+//   pattern gives way to its mean, which would shimmer otherwise.
+// Lit as the far cards are (farCardNormal), by the time of day.
+// A field of blades is far darker than its blades' colours (measured from
+// above at the test2 lawn and meadow, blades only against paint only: about
+// 0.4 of it in linear light, and twice the spread), as most of what is seen
+// is blades in the shade of others and the ground between them. So each
+// texel sees a blade somewhere from its sunlit tip down to deep in the
+// clump (farPaintDeep), and farPaintLight brings the whole to the blades'.
+const farPaintGapCover = 0.3; // between the clumps, blades lean over the gap
+const farPaintDeep = 0.1;     // the darkest a texel deep in the grass is
+const farPaintSunlit = 0.35;  // the share of texels that see a tip in the sun
+const farPaintLight = 0.5;    // the whole, to the measured blades, looking down
+// Looking across a field (the eye low over it) the blades' sunlit sides are
+// what is seen, not the shade between them: from the hill at 61,77,-1 the far
+// plain read as dark as soil against bright blades. So the shade gives way
+// as the view flattens: farPaintLight where the eye looks down at the ground
+// more steeply than farPaintSteep (the sine of the angle), none below
+// farPaintFlat.
+const farPaintSteep = 0.6;
+const farPaintFlat = 0.15;
+// The green field's blades read warmer than their colours (their tips,
+// the dry ones and the seed heads among them): measured the same way.
+const farPaintGreenWarm = vec3f(1.3, 0.95, 0.85);
+fn farPaintShare(in: VertexOutput) -> f32 {
+    if (!grassSwitch(grassSwitchFarPaint) || !grassSwitch(grassSwitchCurved)) { return 0.0; }
+    // Under the turf the ground keeps the roots' colour instead.
+    if (grassSwitch(grassSwitchTurf)) { return 0.0; }
+    if ((in.flags & bladeGroundFlag) == 0u || in.normal.y < 0.5 || u.grass.x <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
+    if ((in.flags & tuftAboveFlag) == 0u && u.grass.w <= 0.0) { return 0.0; }
+    // Only past the blades' bands (the user, 2026-11-24: painted among the
+    // blades it didn't look right): from where the bare tops' blades are
+    // gone (0.95 of the reach), over a quarter of the reach.
+    let start = u.grass.x * 0.95;
+    return smoothstep(start, start + u.grass.x * 0.25, length(in.relative.xz));
+}
+fn farPaintColour(in: VertexOutput, footprint: f32) -> vec3f {
+    let steep = smoothstep(farPaintFlat, farPaintSteep, abs(normalize(in.relative).y));
+    let light = mix(1.0, farPaintLight, steep);
+    // Looking across, less of the ground between the clumps is seen, and
+    // the texels deep in the clumps are fewer.
+    let deepest = mix(0.5, farPaintDeep, steep);
+    let gapCover = mix(0.75, farPaintGapCover, steep);
+    let here = vec2f(in.blockPos.xz) + in.inBlock.xz;
+    let texel = vec2i(floor((here + 0.5) * 16.0));
+    let at = (vec2f(texel) + 0.5) / 16.0 - 0.5;
+    let mean = toLinear(pictureMean(in.layer).rgb);
+    let green = pictureGreen(mean);
+    let lush = smoothstep(0.25, 0.75, bladePatch(at));
+
+    // The blades' colours, as bladeColour gives them.
+    let body = mix(mean, mix(cardColour, grassSpriteMean, 0.5) * farPaintGreenWarm, green);
+    let tip = body * mix(vec3f(1.2, 1.2, 1.1), vec3f(1.3, 1.45, 1.1), green);
+    let straw = mix(mean * vec3f(1.12, 1.05, 0.85), bladeStraw, green);
+    let dryShare = mix(0.15, 0.02, lush);
+    // The ground between them: the roots' colour (or the picture's), in the
+    // blades' shade.
+    let gap = mix(mean, grassRootColour, green) * (1.0 - bladeGroundGap) * mix(1.0, 0.75, green);
+    // The pattern's mean (below): a blade halfway up, at the deep shade's
+    // mean, over about 0.55 of the ground.
+    let deepMean = farPaintSunlit * 0.875 + (1.0 - farPaintSunlit) * mix(deepest, 1.0, 1.0 / 3.0);
+    let blades = mix(mix(body, tip, 0.5), straw, dryShare) * deepMean;
+    let average = mix(gap, blades, mix(gapCover, 1.0, 0.35)) * mix(0.92, 1.0, lush) * light;
+    let detail = 1.0 - smoothstep(1.0 / 16.0, 4.0 / 16.0, footprint);
+    if (detail <= 0.0) { return average; }
+
+    let clump = bladeClumpAt(at);
+    let own = bladeHash(vec3i(texel.x, 70003, texel.y), 0u);
+    let more = bladeHash(vec3i(texel.x, 70013, texel.y), 1u);
+    let d = length(at - clump.centre) / curvedClumpSpacing + (own.x - 0.5) * 0.2;
+    let stand = 1.0 - smoothstep(0.25, mix(0.5, 0.7, clump.r.x), d);
+    var blade = mix(body, tip, own.y) * mix(0.88, 1.12, clump.r.y) * mix(0.93, 1.07, own.z);
+    if (own.w < dryShare) { blade = straw * mix(0.9, 1.25, own.y); }
+    let shift = (clump.hue - 0.5) * 2.0 + (own.z - 0.5) * 0.5;
+    blade = max(blade * vec3f(1.0 + 0.12 * shift, 1.0, 1.0 - 0.2 * shift), vec3f(0.0));
+    // How deep in the grass this texel sees: some a tip in the sun
+    // (farPaintSunlit), the rest down into the clump's shade, darker the
+    // deeper.
+    let deep = select(mix(deepest, 1.0, more.x * more.x), mix(0.75, 1.0, more.y), more.z < farPaintSunlit);
+    blade *= deep;
+    let shown = select(0.0, 1.0, more.w < mix(gapCover, 1.0, stand));
+    let patterned = mix(gap, blade, shown) * mix(0.92, 1.0, lush) * light;
+    return mix(average, patterned, detail);
+}
+
 // The colour grass roots and the ground between them share (linear): a dark
 // olive, about the near card clump's own green in its shade. The ground
 // under grass takes it (grassGroundTint) and the cards fade to it at their
@@ -374,9 +478,34 @@ fn grassGroundTint(in: VertexOutput) -> f32 {
     if ((in.flags & bladeGroundFlag) == 0u || !grassSwitch(grassSwitchGroundTint)) { return 0.0; }
     if ((in.flags & tuftAboveFlag) != 0u) { return 1.0; }
     if (u.grass.x <= 0.0 || u.grass.w <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
+    // Under the turf, as under the blades, to the horizon.
+    if (grassSwitch(grassSwitchTurf) && grassSwitch(grassSwitchCurved)) { return 1.0; }
     let cell = in.blockPos + vec3i(0, 1, 0);
     let cellRelative = vec3f(cell - u.positionInt.xyz) - u.positionFloat.xyz;
     return 1.0 - bladeBareShare(length(cellRelative.xz));
+}
+
+// The grass's edge laid on a path or dirt top beside a grass block
+// (grassDecalFlag): recoloured and shaded as that grass top is under the
+// grass (grassGroundTint, and about what bladeGroundShadeOf leaves at a
+// top's edge), or it is a rim of the picture's own green round a darker top.
+// Its texels' light and dark kept against its picture's mean.
+const grassDecalShade = 0.65;       // bladeGroundShadeOf at a bare top's edge, on average
+fn grassDecalTint(in: VertexOutput, albedo: vec3f) -> vec3f {
+    if ((in.flags & grassDecalFlag) == 0u || !grassSwitch(grassSwitchGroundTint)) { return albedo; }
+    var tint = 1.0;
+    if (!(grassSwitch(grassSwitchTurf) && grassSwitch(grassSwitchCurved))) {
+        if (u.grass.x <= 0.0 || u.grass.w <= 0.0 || u.grass.z <= 0.0) { return albedo; }
+        let cell = in.blockPos + vec3i(0, 1, 0);
+        let cellRelative = vec3f(cell - u.positionInt.xyz) - u.positionFloat.xyz;
+        tint = 1.0 - bladeBareShare(length(cellRelative.xz));
+    }
+    let mean = toLinear(pictureMean(in.layer).rgb);
+    tint *= pictureGreen(mean);
+    if (tint <= 0.0) { return albedo; }
+    let luma = vec3f(0.2126, 0.7152, 0.0722);
+    let pattern = clamp(dot(albedo, luma) / max(dot(mean, luma), 0.001), 0.6, 1.6);
+    return mix(albedo, grassRootColour * pattern * grassDecalShade, tint);
 }
 
 // A picture's mean colour: its 1x1 mip (wgpuWorld's blockTextureLevels),
@@ -1539,6 +1668,404 @@ fn fs_shell(in: VertexOutput) -> GBuffer {
     var out: GBuffer;
     out.color = vec4f(applyFog(in, lit), 1.0);
     if (u.shellColour.w != 0.0) { out.color = vec4f(shellLayerColour(u32(round(in.shell.y)), in.relative), 1.0); }
+    out.position = vec4f((u.view * vec4f(in.relative, 1.0)).xyz, s.roughness);
+    out.normal = packNormal(s.normal);
+    out.bloom = vec4f(s.bloom, 0.0);
+    return out;
+}
+
+// ---- Turf: the grass to the horizon (2026-11-24) ---------------------------
+// Past the blades the grass used to end (the bare tops' blades go by 0.95 of
+// the reach; the tufts' far cards were flat upright pictures). The turf is
+// shells, as above, but drawn from the chunks' own grass tops (wgpuWorld's
+// turfChunks: every top with bladeGroundFlag, full detail or half), so it
+// needs no list of cells and reaches the horizon. A top is drawn again as
+// layers up to the blades' height (a tuft's top to a tuft's, a bare top to
+// the short grass's), each cut to strands a texel across (16 a block, on the
+// world's grid, so the strands of two blocks meet). Seen from afar a few
+// layers merge into grass with a ragged top as tall as the blades, which
+// hides what is behind it as they do.
+// Blending into the blades:
+// - It comes in where they go, by the same share (bladeCellShare; on a
+//   tuft, where its far card goes): each strand at its own turn, as each
+//   piece of a blade or texel of a card leaves at its own, so neither band
+//   is seen to end.
+// - A strand's height comes from the clumps the blades grow in
+//   (bladeClumpAt) and their patches, as a blade's does, and its colours
+//   from root to tip are a blade's (bladeColour's), lit as the far cards are
+//   (farCardNormal), so the turf stands where the blades stood.
+// - The ground under it keeps the roots' colour and the clumps' shade, as
+//   under the blades (grassGroundTint, bladeGroundClumpCover).
+// Each layer's texel walks the view down to the next layer (turfStrand), so
+// seen across the field the strands are columns, not sheets edge on. A
+// chunk wholly past turfFarFrom draws every other layer, each walking two
+// layers down (wgpuWorld picks by the chunk's distance: firstVertex
+// turfFarFirstVertex): the same turf, half the layers. Where a pixel covers
+// several texels across the screen the strands are made of more of them (a
+// square of 2, 4, 8 or 16 a side), so they don't sparkle.
+const grassSwitchTurf = 131072u;
+const turfLayers = 7u;               // above the top; layer 0 is the top itself
+const turfFarFirstVertex = 64u;      // keep alike with wgpuWorld's turfFarFirstVertex and turfFarFrom
+const turfTuftHeight = 1.25;         // the tallest tuft blade (bladeVertex: 0.95 * 1.3)
+const turfBareHeight = 0.6;          // the tallest short blade (0.45 * 1.3)
+const turfDeepShade = 0.45;          // the light at the turf's foot, to 1 at its top
+// Measured (2026-11-24, test2's meadow at 1920x1080): the turf 30 to 50
+// blocks out against the curved blades drawn that far, row by row; the
+// turf's tips seen edge on came out warmer and lighter, the more so once
+// the walk (turfStrand) found the strands' tips across the field.
+const turfMatch = vec3f(0.69, 0.72, 0.86);
+
+fn isTurf(in: VertexOutput) -> bool { return in.shell.z < -0.5 && in.blade.x == 0.0; }
+
+// How far the turf has come in `away` blocks out: on a bare top as far as
+// its blades have gone; on a tuft as far as the far card standing for its
+// blades has gone (faceVertex dissolves it texel by texel, u.grassFar.x to
+// .y), or its blades where there are no cards.
+fn turfShare(away: f32, tuft: bool) -> f32 {
+    if (!grassSwitch(grassSwitchTurf) || !grassSwitch(grassSwitchCurved) || u.grass.x <= 0.0) { return 0.0; }
+    if (tuft && grassSwitch(grassSwitchFarCards) && u.grassFar.y > 0.0) {
+        return smoothstep(u.grassFar.x, u.grassFar.y, away);
+    }
+    return bladeCellShare(away, tuft);
+}
+
+@vertex
+fn vs_turf(@builtin(vertex_index) vertexIndex: u32, face: FaceInput) -> VertexOutput {
+    // Six vertices a layer, as vs_shell's, the top layer first: near, the
+    // seven layers; far (from turfFarFirstVertex), every other one of them.
+    let far = vertexIndex >= turfFarFirstVertex;
+    let index = select(vertexIndex, vertexIndex - turfFarFirstVertex, far);
+    let step = index / 6u;
+    let layer = select(turfLayers - step, turfLayers - 2u * step, far);
+    let corner = u32(clamp(i32(index % 6u) - 1, 0, 3));
+    var out = faceVertex(corner, face, false);
+    let hidden = bladeHidden;
+    if ((out.flags & bladeGroundFlag) == 0u || layer == 0u || layer > turfLayers) { out.position = hidden; return out; }
+    let tuft = (out.flags & tuftAboveFlag) != 0u;
+    let away = length(vec2f(out.blockPos.xz - u.positionInt.xz) - u.positionFloat.xz);
+    let share = turfShare(away, tuft);
+    if (share <= 0.0) { out.position = hidden; return out; }
+
+    let h = f32(layer) / f32(turfLayers);
+    let lift = h * select(turfBareHeight, turfTuftHeight, tuft);
+    out.relative.y += lift;
+    out.inBlock.y += lift;
+    out.position = psxSnap(u.viewProjection * vec4f(out.relative, 1.0));
+    out.normal = vec3f(0.0, 1.0, 0.0);
+    // Not the ground: shade leaves a strand's colour alone.
+    out.flags = out.flags & (tuftAboveFlag | halfDetailFlag);
+    out.blade = vec4f(0.0);
+    // z: -1 a near chunk's layer, -2 a far one's (every other layer drawn).
+    out.shell = vec4f(h, f32(layer), select(-1.0, -2.0, far), share);
+    return out;
+}
+
+// The strand at a cell of the turf's grid (`size` texels a side): x its
+// height as a share of the layers' height (0: none there), yzw what its
+// colour takes (turfStrandColour). Of the clumps the cheaper of two nearby
+// lookups (turfStrand's `near` and `far`), whichever has its centre nearer.
+struct TurfCell {
+    s: f32,
+    r: vec4f,
+    clump: BladeClump,
+    lush: f32,
+}
+fn turfCell(cellCoord: vec2f, size: f32, a: BladeClump, b: BladeClump, lush: f32, tuft: bool, share: f32,
+        tallest: f32) -> TurfCell {
+    var out: TurfCell;
+    out.s = 0.0;
+    let at = (cellCoord + 0.5) * size / 16.0 - 0.5;
+    let r = bladeHash(vec3i(i32(cellCoord.x), 70021 + i32(size), i32(cellCoord.y)), 3u);
+    let da = length(at - a.centre);
+    let db = length(at - b.centre);
+    var clump = a;
+    if (db < da) { clump = b; }
+    // Thick in a clump, fewer between; and only as far as the blades have
+    // gone (`share`).
+    let d = min(da, db) / curvedClumpSpacing;
+    let stand = 1.0 - smoothstep(0.25, mix(0.5, 0.7, clump.r.x), d);
+    if (r.y > mix(0.45, 0.95, stand) || r.z >= share) { return out; }
+    // As tall as a blade there would be (bladeVertex's heights), as a share
+    // of the layers' height.
+    out.s = select(mix(0.2, 0.45, r.x), mix(0.45, 0.95, r.x), tuft) * mix(0.7, 1.3, clump.r.x)
+        * mix(0.85, 1.0, lush) / tallest;
+    out.r = r;
+    out.clump = clump;
+    out.lush = lush;
+    return out;
+}
+
+// A layer's texel: the colour (linear) in rgb of the first strand the view
+// meets going down from this layer to the next one drawn under it (one
+// layer's height near, two in a far chunk: in.shell.z), with a 1; a 0 where
+// it meets none. Looking down that is the strand at the texel; looking
+// across the field the way down is long, and walking it makes each strand
+// a column, where the layers alone were sheets seen edge on, the strands on
+// each a block or two from the last one's. The walk keeps to the block and
+// half a block round it (the next block may not be grass); what it leaves
+// the layers under catch. `footprint`: a pixel's size across the screen,
+// which picks the strands' size (a texel, or a square of 2 to 16 where a
+// pixel covers more); its size down the screen is the walk's to cover.
+const turfSteps = 6u;                // the most strands a layer's walk looks at
+const turfWalkMargin = 0.5;          // blocks round the block the walk may go
+// A pixel of a turf layer on the ground: its middle, and half its size along
+// x and z (from the screen derivatives of where it lies on the layer).
+struct TurfPixel {
+    at: vec2f,
+    extent: vec2f,
+}
+fn turfPixel(in: VertexOutput) -> TurfPixel {
+    let dx = dpdx(in.inBlock.xz);
+    let dy = dpdy(in.inBlock.xz);
+    var p: TurfPixel;
+    p.at = vec2f(in.blockPos.xz) + in.inBlock.xz;
+    p.extent = 0.5 * (abs(dx) + abs(dy));
+    return p;
+}
+
+// The way down from a layer to the next one drawn under it: across the
+// ground `run` blocks along `heading`, losing `fall` of the height share a
+// block (0 looking up or straight down: no walk), `slab` the share between
+// the two layers.
+struct TurfWalk {
+    run: f32,
+    heading: vec2f,
+    fall: f32,
+    slab: f32,
+}
+fn turfWalk(in: VertexOutput, h: f32, tallest: f32) -> TurfWalk {
+    var w: TurfWalk;
+    let view = normalize(in.relative);
+    let flat = length(view.xz);
+    w.slab = select(1.0, 2.0, in.shell.z < -1.5) / f32(turfLayers);
+    w.run = 0.0;
+    w.heading = vec2f(0.0);
+    w.fall = 0.0;
+    if (view.y < -1e-4 && flat > 1e-4) {
+        w.heading = view.xz / flat;
+        w.fall = -view.y / flat / tallest;
+        w.run = min(h, w.slab) / w.fall;
+        // Out of the block and the margin round it.
+        let p = in.inBlock.xz;
+        let edge = 0.5 + turfWalkMargin;
+        let outX = select((edge - p.x) / w.heading.x, (-edge - p.x) / w.heading.x, w.heading.x < 0.0);
+        let outZ = select((edge - p.y) / w.heading.y, (-edge - p.y) / w.heading.y, w.heading.y < 0.0);
+        if (abs(w.heading.x) > 1e-4) { w.run = min(w.run, outX); }
+        if (abs(w.heading.y) > 1e-4) { w.run = min(w.run, outZ); }
+        w.run = max(w.run, 0.0);
+    }
+    return w;
+}
+
+fn turfStrand(in: VertexOutput, footprint: f32, pixel: TurfPixel) -> vec4f {
+    let tuft = (in.flags & tuftAboveFlag) != 0u;
+    let tallest = select(turfBareHeight, turfTuftHeight, tuft);
+    let here = vec2f(in.blockPos.xz) + in.inBlock.xz;
+    let size = clamp(exp2(round(log2(max(footprint * 16.0, 1.0)))), 1.0, 16.0);
+    let h = in.shell.x;
+    let mean = toLinear(pictureMean(in.layer).rgb);
+    let green = pictureGreen(mean);
+    let walk = turfWalk(in, h, tallest);
+
+    // The first strand the walk meets, and in front of it a flower's head
+    // if the view crosses one under this layer (where it crosses the head's
+    // height), as the blades' flowers stand out of them. A head mixes in by
+    // how much of the pixel it covers; with no strand behind it, it is drawn
+    // where it covers most of it.
+    let strand = turfStrandMet(in, walk, here, size, h, tallest, tuft, mean, green);
+    let flower = turfFlower(in, walk, pixel, h, tallest, tuft, green < 0.5);
+    let flowerFirst = flower.cover > 0.0;
+    if (strand.a >= 0.0) {
+        return vec4f(select(strand.rgb, mix(strand.rgb, flower.colour, flower.cover), flowerFirst), 1.0);
+    }
+    if (flowerFirst && flower.cover >= 0.5) { return vec4f(flower.colour, 1.0); }
+    return vec4f(0.0);
+}
+
+// The walk itself (turfStrand's): the colour of the first strand met, and
+// how far along the walk (blocks), or -1 in `a` for none.
+fn turfStrandMet(in: VertexOutput, walk: TurfWalk, here: vec2f, size: f32, h: f32, tallest: f32, tuft: bool,
+        mean: vec3f, green: f32) -> vec4f {
+    let run = walk.run;
+    let heading = walk.heading;
+    let steps = u32(clamp(ceil(run * 16.0 / size), 1.0, f32(turfSteps)));
+    let a = bladeClumpAt(here);
+    var b = a;
+    if (run > 0.25 * curvedClumpSpacing) { b = bladeClumpAt(here + heading * run); }
+    let lush = smoothstep(0.25, 0.75, bladePatch(here + heading * run * 0.5));
+    for (var i = 0u; i < steps; i++) {
+        let along = run * f32(i) / f32(steps);
+        let at = here + heading * along;
+        let height = h - along * walk.fall;
+        let cell = turfCell(floor((at + 0.5) * 16.0 / size), size, a, b, lush, tuft, in.shell.w, tallest);
+        if (cell.s >= height) {
+            return vec4f(turfStrandColour(cell, floor((at + 0.5) * 16.0 / size), size, height, mean, green), along);
+        }
+    }
+    return vec4f(0.0, 0.0, 0.0, -1.0);
+}
+
+// A strand's colour where the view meets it, `height` up the layers: a
+// blade's colours root to tip (bladeColour's), by how far up the strand.
+fn turfStrandColour(cell: TurfCell, cellCoord: vec2f, size: f32, height: f32, mean: vec3f, green: f32) -> vec3f {
+    let more = bladeHash(vec3i(i32(cellCoord.x), 70031 + i32(size), i32(cellCoord.y)), 4u);
+    let body = mix(mean, mix(cardColour, grassSpriteMean, 0.5), green);
+    let root = mix(mean * 0.4, grassRootColour, green);
+    let tip = body * mix(vec3f(1.2, 1.2, 1.1), vec3f(1.3, 1.45, 1.1), green);
+    let along = clamp(height / max(cell.s, 0.001), 0.0, 1.0);
+    var colour = mix(root, body, smoothstep(0.0, 0.4, along));
+    colour = mix(colour, tip, smoothstep(0.45, 1.0, along));
+    if (more.x < mix(0.15, 0.02, cell.lush)) {
+        let straw = mix(mean * vec3f(1.12, 1.05, 0.85), bladeStraw, green);
+        colour = mix(straw * 0.45, straw * 1.25, along);
+    }
+    let shift = (cell.clump.hue - 0.5) * 2.0 + (more.y - 0.5) * 0.5;
+    colour *= vec3f(1.0 + 0.12 * shift, 1.0, 1.0 - 0.2 * shift) * mix(0.88, 1.12, cell.clump.r.y)
+        * mix(0.93, 1.07, more.z);
+    // Deeper in the turf less of the sky reaches: the blades' own sides and
+    // the shade between them, which the turf's layers, all facing up
+    // (farCardNormal), would otherwise lose, and it would look lighter than
+    // the blades it carries on from.
+    colour *= mix(turfDeepShade, 1.0, height) * turfMatch;
+    return max(colour, vec3f(0.0));
+}
+
+// The flowers among the blades (flowerVertex) carried on in the turf: the
+// same slots of each cell (the block above the top), the same chance, kind
+// and height, and each comes in as the blades' flowers go (bladeBareShare,
+// as they do), so the meadow keeps its flowers past them. A head is four
+// texels across (a daisy's spread), met where the view crosses its height
+// (TurfWalk's heading, from every layer above it), so it is in the same
+// place whichever layer is in front; `cover` is how much of the pixel it covers (TurfPixel),
+// which the caller mixes in. The patches' noise is the cell's middle's, near
+// enough to the flower's own spot.
+const turfFlowerStandOut = 2.0;
+const turfFlowerColours = array<vec3f, 4>(
+    vec3f(0.74, 0.72, 0.58),   // daisy: build_flowers.py's petal white, a little of its centre
+    vec3f(0.80, 0.51, 0.02),   // buttercup: its yellow
+    vec3f(0.20, 0.08, 0.49),   // bellflower: its purple
+    vec3f(0.51, 0.37, 0.16));  // seed head: its tan seeds
+struct TurfFlowerHit {
+    colour: vec3f,
+    cover: f32,   // how much of the pixel the head covers, 0 none
+    along: f32,   // where along the walk the view crosses it (blocks)
+}
+fn turfFlower(in: VertexOutput, walk: TurfWalk, pixel: TurfPixel, h: f32, tallest: f32, tuft: bool,
+        yellow: bool) -> TurfFlowerHit {
+    var hit: TurfFlowerHit;
+    hit.cover = 0.0;
+    let kinds = u32(u.flowerSetup.x);
+    if (kinds == 0u || !grassSwitch(grassSwitchFlowers)) { return hit; }
+    let share = bladeBareShare(length(in.relative.xz));
+    if (share <= 0.0) { return hit; }
+    let headRadius = 2.0 / 16.0;
+    // The pixel on the layer, as a box round its middle (to half a block).
+    let ext = min(pixel.extent, vec2f(0.5));
+    let reach = max(ext.x, ext.y) + headRadius;
+    // Where on the view's way down the heads can be: between the lowest
+    // and the highest a flower stands (u.flowerKinds' heights, scaled as
+    // below), under this layer. Every layer looks along the same way, so
+    // whichever is in front finds the same heads in the same places.
+    var lowest = 1e9;
+    var highest = 0.0;
+    for (var k = 0u; k < min(kinds, 4u); k++) {
+        lowest = min(lowest, u.flowerKinds[k].z * 0.85 * 0.9);
+        highest = max(highest, u.flowerKinds[k].z * select(1.0, 1.3, tuft));
+    }
+    lowest /= tallest;
+    highest /= tallest;
+    if (lowest > h) { return hit; }
+    var near = 0.0;
+    var far = 0.0;
+    if (walk.fall > 0.0) {
+        near = max(h - highest, 0.0) / walk.fall;
+        far = min((h - lowest) / walk.fall, near + 3.0);
+    }
+    let start = pixel.at + walk.heading * near;
+    let end = pixel.at + walk.heading * far;
+    // The cells that stretch crosses: its first block, its middle's, its last.
+    let blocks = array<vec2f, 3>(floor(start + 0.5), floor(0.5 * (start + end) + 0.5), floor(end + 0.5));
+    for (var c = 0u; c < 3u; c++) {
+        let block = blocks[c];
+        if (c == 1u && all(block == blocks[0])) { continue; }
+        if (c == 2u && (all(block == blocks[0]) || all(block == blocks[1]))) { continue; }
+        let cell = vec3i(i32(block.x), in.blockPos.y + 1, i32(block.y));
+        let centre = vec2f(cell.xz);
+        // The patches' noise only once a slot could hold a flower near the
+        // walk (most have none: the slots' spots are checked first).
+        var chance = -1.0;
+        var lush = 0.0;
+        for (var slot = 0u; slot < 3u; slot++) {
+            let r = bladeHash(cell, 8101u + slot);
+            if (r.z >= 0.405) { continue; } // the most chance there is, below
+            let world = centre + (r.xy - 0.5) * 0.86;
+            // Near that stretch at all?
+            let toward = clamp(dot(world - start, walk.heading), 0.0, far - near);
+            if (length(world - (start + walk.heading * toward)) >= reach) { continue; }
+            if (chance < 0.0) {
+                let field = smoothstep(0.42, 0.78, bladeNoise(centre * 0.13 + vec2f(17.3, 5.1)));
+                lush = smoothstep(0.25, 0.75, bladePatch(centre));
+                chance = (0.025 + 0.38 * field) * mix(0.45, 1.0, lush);
+                if (yellow) { chance *= 0.6; }
+            }
+            if (r.z >= chance) { continue; }
+            if (bladeHash(cell, 8311u + slot).x >= share) { continue; }
+            let r2 = bladeHash(cell, 8209u + slot);
+            let flowerKinds = max(min(kinds, flowerKindSeedHead), 1u);
+            let wander = vec2f(bladeNoise(world * 0.21), bladeNoise(world * 0.21 + vec2f(9.7, 3.3))) - 0.5;
+            let coarse = vec2i(floor((world + wander * 7.0) / 7.0));
+            let main = u32(bladeHash(vec3i(coarse.x, 911, coarse.y), 0u).x * f32(flowerKinds));
+            var kind = select(u32(r.w * f32(flowerKinds)), main, r2.x < 0.6);
+            if (r2.y < mix(0.2, 0.06, lush)) { kind = flowerKindSeedHead; }
+            if (yellow) { kind = select(flowerKindButtercup, flowerKindSeedHead, r.w < 0.55); }
+            kind = min(kind, kinds - 1u);
+            let scale = select(mix(0.85, 1.0, r2.w), mix(1.1, 1.3, r2.w), tuft) * mix(0.9, 1.0, lush);
+            let top = max(u.flowerKinds[kind].z, 0.05) * scale / tallest;
+            // Where the view crosses the head's height, under this layer.
+            if (top > h) { continue; }
+            var along = 0.0;
+            if (walk.fall > 0.0) { along = (h - top) / walk.fall; }
+            let at = pixel.at + walk.heading * along;
+            // How much of the pixel the head covers: a far head is a part
+            // of one pixel, not all of whichever pixel it falls in.
+            let overlap = max(min(at + ext, world + headRadius) - max(at - ext, world - headRadius), vec2f(0.0));
+            // Twice its share (turfFlowerStandOut): the blades' heads stand
+            // out more than their size, catching the light.
+            let cover = clamp(turfFlowerStandOut * overlap.x * overlap.y / max(4.0 * ext.x * ext.y, 1e-6), 0.0, 1.0);
+            if (cover <= 0.0 || (hit.cover > 0.0 && along >= hit.along)) { continue; }
+            hit.colour = turfFlowerColours[min(kind, 3u)];
+            hit.cover = cover;
+            hit.along = along;
+        }
+    }
+    return hit;
+}
+
+@fragment
+fn fs_turfDepth(in: VertexOutput) {
+    let across = min(length(dpdx(in.relative)), length(dpdy(in.relative)));
+    if (turfStrand(in, across, turfPixel(in)).a < 0.5) { discard; }
+}
+
+@fragment
+fn fs_turf(in: VertexOutput) -> GBuffer {
+    let footprint = max(length(dpdx(in.relative)), length(dpdy(in.relative)));
+    let strand = turfStrand(in, min(length(dpdx(in.relative)), length(dpdy(in.relative))), turfPixel(in));
+    if (strand.a < 0.5) { discard; }
+    var t: Texels;
+    t.albedo = vec4f(fromLinear(strand.rgb), 1.0);
+    t.normalMap = vec3f(0.5, 0.5, 1.0);
+    t.material = vec3f(0.05, 0.0, 0.0);
+    t.ao = 1.0;
+    t.water.p = vec2f(0.0);
+    t.water.dx = vec2f(0.0);
+    t.water.dy = vec2f(0.0);
+    t.footprint = footprint;
+    let s = shade(in, t, true);
+    var lit = s.color;
+    if (!lobeView()) { lit = reflectSurface(in, s).color; }
+    var out: GBuffer;
+    out.color = vec4f(applyFog(in, lit), 1.0);
     out.position = vec4f((u.view * vec4f(in.relative, 1.0)).xyz, s.roughness);
     out.normal = packNormal(s.normal);
     out.bloom = vec4f(s.bloom, 0.0);

@@ -62,6 +62,8 @@ namespace
 		float bandFrom = 24.f;
 		float bandTo = 29.5f;
 		int steady = 1;        // a cell's curved blades the same at every distance (0: fewer far, seen growing in)
+		int farPaint = 1;      // past the blades, the grass painted on the ground (0: the tops' bare picture)
+		int turf = 1;          // past the blades, shells on the grass tops to the horizon (0: far cards, then paint)
 		float reach = 22;      // Renderer::grassRadius
 		float density = 1;     // Renderer::grassDensity
 		float clumps = 1;      // Renderer::grassClumps
@@ -99,7 +101,8 @@ namespace
 			{"bladeLight", nullptr, &p.bladeLight}, {"clumpShade", nullptr, &p.clumpShade},
 			{"flowers", nullptr, &p.flowers}, {"bladeCards", nullptr, &p.bladeCards},
 			{"bands", nullptr, &p.bands}, {"bandFrom", &p.bandFrom, nullptr}, {"bandTo", &p.bandTo, nullptr},
-			{"steady", nullptr, &p.steady},
+			{"steady", nullptr, &p.steady}, {"farPaint", nullptr, &p.farPaint},
+			{"turf", nullptr, &p.turf},
 			{"reach", &p.reach, nullptr}, {"density", &p.density, nullptr}, {"clumps", &p.clumps, nullptr},
 			{"wind", &p.wind, nullptr}, {"still", nullptr, &p.still}, {"prepass", nullptr, &p.prepass},
 			{"viewDistance", nullptr, &p.viewDistance}, {"lodStrength", nullptr, &p.lodStrength},
@@ -145,6 +148,10 @@ namespace
 			{"Lawn eye level", {179.5, 71.0, -25.5}, 90.f, -13.5f, "test2"},
 			{"Lawn looking down", {179.5, 71.0, -25.5}, 90.f, -60.f, "test2"},
 			{"Lawn horizon", {179.5, 71.0, -25.5}, 90.f, -2.f, "test2"},
+			// High over the meadow (2026-11-24): where the far grass ends.
+			{"Meadow from above", {40.5, 120.0, 40.5}, 75.9f, -25.f, "test2"},
+			{"Lawn from above", {179.5, 120.0, -25.5}, 90.f, -25.f, "test2"},
+			{"Lawn from a hill", {179.5, 92.0, -25.5}, 90.f, -22.f, "test2"},
 		};
 	}
 
@@ -276,9 +283,20 @@ namespace
 		Preset clump48 = clump32;
 		clump48.name = "Clump 48";
 		clump48.reach = 48;
+		// The grass tops past the blades left bare (2026-11-24), to set
+		// beside "Curved blades" (whose far grass is painted on the ground).
+		Preset curvedUnpainted = curved;
+		curvedUnpainted.name = "Curved unpainted";
+		curvedUnpainted.farPaint = 0;
+		curvedUnpainted.turf = 0;
+		// Without the turf (2026-11-24): the far cards, then the paint, to set
+		// beside "Curved blades" (whose far grass is the turf).
+		Preset curvedNoTurf = curved;
+		curvedNoTurf.name = "Curved no turf";
+		curvedNoTurf.turf = 0;
 		return {cards, blades, none, shells, cards48, curved, blades32, cards32, bare, onlyBush, onlyBlades, onlyShells, onlyFar, onlyTint,
 			onlyShade, mixed, untrimmed, sixteen, sixteen48, clump32, curvedPlain, curvedOneKind, curvedNoLight, curvedChecker,
-			curvedNoFlowers, curvedOldFar, curvedAll, curved48, curvedAll48, clump48};
+			curvedNoFlowers, curvedOldFar, curvedAll, curved48, curvedAll48, clump48, curvedUnpainted, curvedNoTurf};
 	}
 
 	struct Tile
@@ -1062,6 +1080,8 @@ void update(Renderer &renderer)
 			t.bandFrom = std::max(p.bandFrom, 0.f);
 			t.bandTo = std::max(p.bandTo, 0.f);
 			t.steadyBlades = p.steady != 0;
+			t.farPaint = p.farPaint != 0;
+			t.turf = p.turf != 0;
 		}
 		else
 		{
@@ -1129,6 +1149,23 @@ void update(Renderer &renderer)
 			}();
 			t.steadyBlades = (steadyFromEnvironment >= 0 ? steadyFromEnvironment
 				: getShadingSettings().grassSteadyBlades) != 0;
+			// The Grass painted far setting; OURCRAFT_GRASS_FAR_PAINT=0|1
+			// holds it for test runs.
+			static const int farPaintFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_FAR_PAINT");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.farPaint = (farPaintFromEnvironment >= 0 ? farPaintFromEnvironment
+				: getShadingSettings().grassFarPaint) != 0;
+			// The Grass turf setting; OURCRAFT_GRASS_TURF=0|1 holds it for
+			// test runs.
+			static const int turfFromEnvironment = []()
+			{
+				const char *env = std::getenv("OURCRAFT_GRASS_TURF");
+				return env ? std::atoi(env) : -1;
+			}();
+			t.turf = (turfFromEnvironment >= 0 ? turfFromEnvironment : getShadingSettings().grassTurf) != 0;
 			// The Grass style setting: 0 the low-poly mesh clump through the
 			// bush's path (roadmap M0), 1 curved blades in place of the bush
 			// everywhere (G3), 2 the card bush. OURCRAFT_GRASS_STYLE=0|1|2
@@ -1326,6 +1363,8 @@ void panel(Renderer &renderer)
 	flag("Far cards from the blades (M7)", b.current.bladeCards);
 	flag("Bands: blades near, cards beyond (M8)", b.current.bands);
 	flag("Steady blade count (none grow in)", b.current.steady);
+	flag("Far grass painted on the ground", b.current.farPaint);
+	flag("Turf to the horizon", b.current.turf);
 	if (b.current.bands)
 	{
 		ImGui::SliderFloat("Tufts' hand-over from", &b.current.bandFrom, 0.f, 48.f, "%.1f blocks");

@@ -227,6 +227,18 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		&getShadingSettings().grassSteadyBlades, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
 		"Steady: no grass grows in as you walk up to it. Thin far is faster, but blades grow in front of you. Only with curved blades.");
 
+	programData.ui.menuRenderer.Text("Grass painted far: the grass carried on to the horizon, painted on the ground...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass painted far: ", "OFF|ON",
+		&getShadingSettings().grassFarPaint, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Off: past the blades the grass blocks show their plain tops, and from up high the grass ends in a ring. Only with curved blades.");
+
+	programData.ui.menuRenderer.Text("Grass turf: the grass carried on to the horizon as tall as the blades...",
+		Colors_White);
+	programData.ui.menuRenderer.toggleOptions("Grass turf: ", "OFF|ON",
+		&getShadingSettings().grassTurf, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Comes in as the blades and far cards go, in the painted grass's place. Off: painted or bare ground past them. Only with curved blades.");
+
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
 
@@ -987,6 +999,8 @@ void saveShadingSettings()
 	SET_INT(grassSunGlow);
 	SET_INT(grassBands);
 	SET_INT(grassSteadyBlades);
+	SET_INT(grassFarPaint);
+	SET_INT(grassTurf);
 	// Saved as grassStyleV2 (2026-11-22): the newest grass work is the
 	// default, so a value saved before curved blades became it is left
 	// behind and everyone opens on the default once.
@@ -1057,6 +1071,8 @@ void loadShadingSettings()
 		GET_INT(grassSunGlow);
 		GET_INT(grassBands);
 		GET_INT(grassSteadyBlades);
+		GET_INT(grassFarPaint);
+		GET_INT(grassTurf);
 		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
@@ -1811,6 +1827,8 @@ void ShadingSettings::normalize()
 	grassSunGlow = glm::clamp(grassSunGlow, 0, 1);
 	grassBands = glm::clamp(grassBands, 0, 1);
 	grassSteadyBlades = glm::clamp(grassSteadyBlades, 0, 1);
+	grassFarPaint = glm::clamp(grassFarPaint, 0, 1);
+	grassTurf = glm::clamp(grassTurf, 0, 1);
 	grassStyle = glm::clamp(grassStyle, 0, 2);
 	vsync = glm::clamp(vsync, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);
