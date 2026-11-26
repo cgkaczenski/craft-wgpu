@@ -68,6 +68,11 @@ struct ShadingSettings
 	// The horizon fog: how thick, 0 (only the world's edge fades into the
 	// sky) to 1 (the fog starts close by).
 	float horizonFog = 0.4f;
+	// Sunlit leaves (2026-11-26): how much a leaf block's sides catch the
+	// sun, as a canopy of leaves facing every way does, 0 (as a stone
+	// block's: at noon only the tops) to 1. Without it, trees' sides are in
+	// shade all through the middle of the day.
+	float sunlitLeaves = 0.6f;
 	int bloom = 1;
 
 	int SSR = 1;
@@ -247,16 +252,19 @@ struct ShadingSettings
 	float gradeMidtoneAmount = 0;
 	float gradeHighlightAmount = 0;
 	float gradeSaturation = 1;           // 0 grey .. 2
-	// Color boost and pop color (2026-11-25, the presets set them too):
-	// color boost -1..1 changes the saturation of the dull colors and
-	// leaves the vivid ones (Resolve's Color Boost); the pop color's hue
-	// (only its hue counts) is made more saturated by gradePopAmount
-	// (0..1: up to three times), over gradePopWidth degrees of hue, the
-	// rest alone (one point of Resolve's Hue vs Sat curve).
+	// Color boost and the pop colors (2026-11-25, the presets set them
+	// too): color boost -1..1 changes the saturation of the dull colors and
+	// leaves the vivid ones (Resolve's Color Boost); each of three pop
+	// colors' hue (only its hue counts) is made more saturated by its
+	// amount (0..1: up to three times), over its width in degrees of hue,
+	// the rest alone (one point of Resolve's Hue vs Sat curve each). The
+	// first is saved under the names it had when there was one
+	// (gradePopColor, gradePopAmount, gradePopWidth), the others as
+	// gradePop2Color and so on.
 	float gradeColorBoost = 0;
-	glm::vec3 gradePopColor = glm::vec3(1.f, 0.25f, 0.15f);
-	float gradePopAmount = 0;
-	float gradePopWidth = 50;            // degrees of hue, 10..180
+	glm::vec3 gradePopColor[3] = {glm::vec3(1.f, 0.25f, 0.15f), glm::vec3(0.2f, 0.5f, 1.f), glm::vec3(0.6f, 0.3f, 1.f)};
+	float gradePopAmount[3] = {0, 0, 0};
+	float gradePopWidth[3] = {50, 50, 50}; // degrees of hue, 10..180
 	// Density (2026-11-25, the presets set it too): colors darkened by how
 	// saturated they are, as on film stock; greys and white stay, a pure
 	// color loses up to half its brightness at 1. 0..1.
@@ -281,6 +289,12 @@ struct ShadingSettings
 	float gradeHueShift[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 	float gradeHueSat[8] = {1, 1, 1, 1, 1, 1, 1, 1};
 	float gradeHueLum[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+	// See through haze (2026-11-26): the pop colors and hue curves read each
+	// pixel's color as it is without the distance haze (the fog toward the
+	// sky), and change it under the haze, so a far red tree pops as a near
+	// one does. 0 off: they read the hazed color, as before. (An int, not a
+	// bool: the settings compare by their bytes.)
+	int gradeThroughHaze = 1;
 
 	void normalize();
 

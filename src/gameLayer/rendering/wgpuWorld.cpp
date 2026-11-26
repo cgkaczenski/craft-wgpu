@@ -85,7 +85,7 @@ namespace
 		glm::vec4 planes;        // x near, y far, z crack frame, w exposure
 		glm::mat4 view;          // Camera::getViewMatrix, for G-buffer positions
 		glm::vec4 sunDirection;  // xyz toward the sun or moon; w GL's u_baseAmbientExtra
-		glm::vec4 sunLightColor; // rgb
+		glm::vec4 sunLightColor; // rgb, w how much leaves' sides catch the sun
 		glm::vec4 ambientColor;  // rgb
 		glm::ivec4 lightParams;  // x sky light intensity, y point lights, z shadows setting, w SSR
 		glm::mat4 shadowMatrices[3]; // camera-relative to each cascade's clip space, 0..1 deep
@@ -279,13 +279,20 @@ namespace
 		glm::vec4 shadowTint;  // rgb each range's hue push (zero brightness)
 		glm::vec4 midtoneTint;
 		glm::vec4 highlightTint;
-		glm::vec4 gradePop;    // the pop color: hue direction (xy), half width (radians), saturation added
+		glm::vec4 gradePop[3]; // the pop colors: hue direction (xy), half width (radians), saturation added
 		glm::vec4 grainTone;   // the grain by tone: shadows, midtones, highlights, size in pixels
 		glm::vec4 film;        // the print film curve, halation, its reach (pixels at 1080 lines), its threshold
 		glm::vec4 hueCurves[6]; // hue vs hue (radians), vs saturation, vs brightness (stops): 8 points each
 		glm::vec4 hueCurvesOn; // xyz 1 where each curve is not flat
+		// Seeing through the haze (gradeLook's clearColor): the depth to a
+		// camera-relative position, the world's fog terms (Uniforms'), and
+		// x 1 when on, y the camera's height in the world.
+		glm::mat4 inverseViewProjection;
+		glm::vec4 fogParams;
+		glm::vec4 horizonFog;
+		glm::vec4 haze;
 	};
-	static_assert(sizeof(PostUniforms) == 640, "must match post.wgsl's PostUniforms");
+	static_assert(sizeof(PostUniforms) == 784, "must match post.wgsl's PostUniforms");
 
 	// Milestone 16: bloom.wgsl's BloomUniforms.
 	struct BloomUniforms
@@ -4268,17 +4275,19 @@ namespace
 		// (And the world's depth, for the sharpening by distance.)
 		auto postGroup = [&](TextureView sourceView, const char *label)
 		{
-			BindGroupEntry postEntries[4];
-			for (uint32_t i = 0; i < 4; i++) { postEntries[i] = Default; postEntries[i].binding = i; }
+			BindGroupEntry postEntries[5];
+			for (uint32_t i = 0; i < 5; i++) { postEntries[i] = Default; postEntries[i].binding = i; }
 			postEntries[0].buffer = w.postUniformBuffer;
 			postEntries[0].size = sizeof(PostUniforms);
 			postEntries[1].textureView = sourceView;
 			postEntries[2].sampler = w.postSampler;
 			postEntries[3].textureView = w.depthSampleView;
+			// The sky behind the world, for seeing through the haze.
+			postEntries[4].textureView = w.skyView;
 			BindGroupDescriptor postDesc = Default;
 			postDesc.label = StringView(label);
 			postDesc.layout = w.postBindGroupLayout;
-			postDesc.entryCount = 4;
+			postDesc.entryCount = 5;
 			postDesc.entries = postEntries;
 			return wgpuDevice().createBindGroup(postDesc);
 		};
@@ -4605,8 +4614,8 @@ namespace
 		w.postSampler = wgpuDevice().createSampler(samplerDesc);
 		if (!w.postUniformBuffer || !w.postSampler) { return false; }
 
-		BindGroupLayoutEntry entries[4];
-		for (uint32_t i = 0; i < 4; i++)
+		BindGroupLayoutEntry entries[5];
+		for (uint32_t i = 0; i < 5; i++)
 		{
 			entries[i] = Default;
 			entries[i].binding = i;
@@ -4627,9 +4636,14 @@ namespace
 		entries[3].texture.sampleType = TextureSampleType::Depth;
 		entries[3].texture.viewDimension = TextureViewDimension::_2D;
 		entries[3].texture.multisampled = false;
+		// The sky behind the world (the look sees through the haze; read by
+		// textureLoad).
+		entries[4].texture.sampleType = TextureSampleType::UnfilterableFloat;
+		entries[4].texture.viewDimension = TextureViewDimension::_2D;
+		entries[4].texture.multisampled = false;
 		BindGroupLayoutDescriptor layoutDesc = Default;
 		layoutDesc.label = StringView("world post bind group layout");
-		layoutDesc.entryCount = 4;
+		layoutDesc.entryCount = 5;
 		layoutDesc.entries = entries;
 		w.postBindGroupLayout = wgpuDevice().createBindGroupLayout(layoutDesc);
 		if (!w.postBindGroupLayout) { return false; }
@@ -6971,7 +6985,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	uniforms.planes = glm::vec4(camera.closePlane, camera.farPlane, 0.f, lighting.exposure);
 	uniforms.view = camera.getViewMatrix();
 	uniforms.sunDirection = glm::vec4(lighting.sunDirection, lighting.baseAmbientExtra);
-	uniforms.sunLightColor = glm::vec4(lighting.sunLightColor, 0.f);
+	// w: how much leaf blocks' sides catch the sun (chunkFaces.wgsl's sunFacing).
+	uniforms.sunLightColor = glm::vec4(lighting.sunLightColor, lighting.sunlitLeaves);
 	uniforms.ambientColor = glm::vec4(lighting.ambientColor, 0.f);
 	uniforms.lightParams = glm::ivec4(lighting.skyLightIntensity,
 		(int)std::min<size_t>(w.frameLights.size(), (size_t)std::max(lighting.maxLights, 0)),
@@ -7205,12 +7220,26 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	post.shadowTint = glm::vec4(lighting.gradeShadowTint, 0.f);
 	post.midtoneTint = glm::vec4(lighting.gradeMidtoneTint, 0.f);
 	post.highlightTint = glm::vec4(lighting.gradeHighlightTint, 0.f);
-	post.gradePop = lighting.gradePop;
+	for (int i = 0; i < 3; i++) { post.gradePop[i] = lighting.gradePop[i]; }
 	post.grainTone = lighting.grainTone;
 	for (int i = 0; i < 6; i++) { post.hueCurves[i] = lighting.hueCurves[i]; }
 	post.hueCurvesOn = lighting.hueCurvesOn;
 	post.film = glm::vec4(lighting.gradeFilm.x, lighting.psx ? 0.f : lighting.gradeFilm.y, lighting.gradeFilm.z,
 		std::max(lighting.gradeFilm.w, 0.1f));
+	// The pop colors and hue curves read each pixel's color as it is
+	// without the distance haze (the world's applyFog), so only where
+	// that fog is: not under water, nor with one part of the light shown
+	// alone (both drawn without it), nor when nothing would use it.
+	post.inverseViewProjection = glm::inverse(uniforms.viewProjection);
+	post.fogParams = uniforms.fogParams;
+	post.horizonFog = uniforms.horizonFog;
+	{
+		const bool selective = lighting.gradePop[0].w > 0.f || lighting.gradePop[1].w > 0.f
+			|| lighting.gradePop[2].w > 0.f || lighting.hueCurvesOn != glm::vec4(0.f);
+		const bool hazeOn = lighting.gradeThroughHaze && selective && lighting.gradeCurve.w > 0.5f
+			&& !lighting.underWater && uniforms.lightDebug.x == 0.f;
+		post.haze = glm::vec4(hazeOn ? 1.f : 0.f, (float)camera.position.y, 0.f, 0.f);
+	}
 	wgpuQueue().writeBuffer(w.postUniformBuffer, 0, &post, sizeof(post));
 	// The last pass (fs_fxaa): FXAA, the sharpening, or both.
 	w.fxaa = fxaaOn || sharpen;

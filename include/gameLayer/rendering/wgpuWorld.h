@@ -463,10 +463,10 @@ namespace wgpuWorld
 		glm::vec3 gradeShadowTint = {0, 0, 0};
 		glm::vec3 gradeMidtoneTint = {0, 0, 0};
 		glm::vec3 gradeHighlightTint = {0, 0, 0};
-		// The pop color: xy its hue's direction (cos, sin of the hue
-		// angle), z half its width in radians, w the saturation added at
-		// its hue (0..2; 0 none).
-		glm::vec4 gradePop = {1, 0, 0.436f, 0};
+		// The three pop colors, each: xy its hue's direction (cos, sin of
+		// the hue angle), z half its width in radians, w the saturation
+		// added at its hue (0..2; 0 none).
+		glm::vec4 gradePop[3] = {{1, 0, 0.436f, 0}, {1, 0, 0.436f, 0}, {1, 0, 0.436f, 0}};
 		// Film: x the print film curve (0..1), y halation (0..1), z
 		// halation's reach in pixels at 1080 lines, w the exposed light it
 		// starts from.
@@ -476,6 +476,11 @@ namespace wgpuWorld
 		// stops, -1..1); and x, y, z 1 where each curve is not flat.
 		glm::vec4 hueCurves[6] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 1, 1}, {1, 1, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 0}};
 		glm::vec4 hueCurvesOn = {0, 0, 0, 0};
+		// The pop colors and hue curves read each pixel's color without the
+		// distance haze, and change it under the haze.
+		bool gradeThroughHaze = true;
+		// How much leaf blocks' sides catch the sun (ShadingSettings::sunlitLeaves).
+		float sunlitLeaves = 0.6f;
 		// Milestone G2: the screen effects running this frame
 		// (postModifiers::current()); saturation is already in `saturation`.
 		postModifiers::PostLook screenEffects;

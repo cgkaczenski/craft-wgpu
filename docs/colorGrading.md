@@ -165,16 +165,46 @@ Amounts of 0.05 to 0.3 are normal. The 0.6 shown above is very strong. Shadow co
 
 **Warmth** and **Green-magenta** are the look's own white balance: they are added to the balance section's temperature and tint, so the look can be warm while your balance stays correct. **Look saturation** goes from 0 (black and white) to 2. Muted looks sit around 0.6 to 0.9 and vivid ones at 1.1 to 1.35.
 
-### Color boost and pop color
+### Color boost and pop colors
 
-| Pop color off / on (red-orange 0.6, Dense film preset) |
+| Pop color 1 off / on (red-orange 0.6, Dense film preset) |
 |---|
 | ![](colorGrading/dense-film-pop.jpg) |
 
 - **Color boost** (-1 to 1) changes the saturation of the *dull* colors only. Each pixel is judged by how colorful it already is: left mutes the dull colors toward grey while the vivid ones keep most of theirs, right makes the dull ones richer. At -1 a pure color keeps all of its saturation, a half-saturated one half. It is DaVinci Resolve's **Color Boost**.
-- **Pop color** makes one hue more saturated and leaves the rest alone. Pick the hue with the swatch (only its hue matters) and set how much: 1 makes that hue three times as saturated. **Pop width** is how wide a band of hues around it takes the pop: full at its hue, fading to none half the width either side (50 degrees by default; the color wheel is 360). It is one point raised on Resolve's **Hue vs Sat** curve.
+- **Pop color 1, 2 and 3** each make one hue more saturated and leave the rest alone. Pick the hue with the swatch (only its hue matters) and set how much: 1 makes that hue three times as saturated. Each has its own **width**: how wide a band of hues around it takes the pop, full at its hue and fading to none half the width either side (50 degrees by default; the color wheel is 360). Where two bands overlap, both add. Each is one point raised on Resolve's **Hue vs Sat** curve. They start as red-orange, blue and purple, all at 0. The presets use the first one only and set the other two to 0.
 
-Together they give the look where everything is a little muted and one or two colors stand out: turn Color boost or Look saturation down, then pop the color you care about (red flowers, a sunset's orange, the sea's blue).
+Together they give the look where everything is a little muted and a few colors stand out: turn Color boost or Look saturation down, then pop the colors you care about (red flowers, a sunset's orange, the sea's blue).
+
+| Dense film as it comes (left, pop 1 red-orange) and with pop 2 blue and pop 3 purple at 0.6 (right) |
+|---|
+| ![](colorGrading/pop-colors.jpg) |
+
+On the right the sky and the water turn deep blue and the purple flowers more vivid, while the grass stays as muted as before.
+
+![The three pop colors in the panel](colorGrading/panel-pop-colors.jpg)
+
+#### See through haze
+
+| The far red trees with See through haze off (top) and on (bottom): pop 1 red at 1, width 60, pop 2 blue at 1 |
+|---|
+| ![](colorGrading/see-through-haze.jpg) |
+
+Far away, the world fades into the sky's color (the distance haze). That moves a far color's hue toward the sky's and dulls it: a red tree 30 blocks off is about 28 degrees nearer magenta and half as saturated as one close by, so it falls outside a red pop color's band and stays dull.
+
+**See through haze** (on by default, just above Reset look) fixes that. For each pixel the game works out how much haze is in front of it (from its distance and height, the same sums the world's fog uses), takes the haze back out to find the color underneath, and judges the hue there. The pop is then applied to that color *under* the haze, and the haze stays in front: a far red tree is as red as a near one, seen through the same mist. The haze itself is treated as the sky beside it, so a blue pop deepens the sky and the fog toward it together and the horizon shows no line. Up close, where there is no haze, nothing changes. The hue curves work the same way.
+
+Turn it off and the pop colors and hue curves judge the color as it is on the screen, haze included, which is how they worked before. It only undoes the distance haze, not the weather's fog (snow, heavy rain), and it is off under water.
+
+#### Trees at noon (Sunlit leaves)
+
+| Noon (day time 0.25), Dense film with a red pop: Sunlit leaves 0, as before (left), and 0.6 (right) |
+|---|
+| ![](colorGrading/sunlit-leaves.jpg) |
+
+A pop color can only boost the color that is there. At noon the sun stands overhead, and a block's sides take no direct sun, so the sides of the trees you look at were in shade: dark red, and the bright noon haze pushed them toward magenta, outside a red pop's band. In the afternoon the low sun lit those sides and the reds popped, so the trees looked duller at noon than later in the day.
+
+**Sunlit leaves** (the game's graphics settings, next to Horizon fog; 0.6 by default) lights leaf blocks as the clumps of leaves they are rather than flat walls: some leaf on every side faces the sun. At 0.6, with the sun straight overhead, a leaf block's side takes half the sun its top does, and its shadows and sky light follow. A side facing the sun is as before, one facing away stays in shade. At 0 leaves are lit as stone is. It changes every tree, not only the red ones, and nothing else.
 
 ### Density
 
@@ -197,10 +227,10 @@ Open **Hue curves** in the Look section for three curves, DaVinci Resolve's Hue 
 ![The three curves in the panel](colorGrading/panel-hue-curves.jpg)
 
 - **Hue vs hue** turns those colors toward a neighboring hue, up to 60 degrees: up moves them to the right along the strip (red toward orange, green toward cyan), down to the left (green toward yellow). Above, the grass turns olive and autumnal.
-- **Hue vs saturation** multiplies those colors' saturation: 0 grey, 1 as is, 2 twice. Above, the grass goes grey-green while the purple flowers and the sky keep their color. It is the Pop color control with a point at every hue.
+- **Hue vs saturation** multiplies those colors' saturation: 0 grey, 1 as is, 2 twice. Above, the grass goes grey-green while the purple flowers and the sky keep their color. It is like the pop colors with a point at every hue.
 - **Hue vs brightness** darkens or brightens those colors: -1 half as bright, 1 twice, at full color. The duller a color, the less it changes, and greys never do. Above, a darker blue sky, like a polarizing filter.
 
-Each reads the pixel's hue before any of them changes it. Greys, black and white have no hue and are never changed. The presets leave the curves flat; choosing one flattens them.
+Each reads the pixel's hue before any of them changes it. Greys, black and white have no hue and are never changed. Like the pop colors, they read far colors through the haze (see **See through haze** above). The presets leave the curves flat; choosing one flattens them.
 
 Uses: keep grass from going neon (green's saturation down a little), make a sky deeper (blue's brightness down), warm the greens toward yellow for late summer, or mute everything but one color with Hue vs saturation.
 
@@ -344,7 +374,7 @@ What they do, in order, and where it is in ourCraft:
 | (Not a step in the video, but the "density" they talk about.) Saturated colors darker, as on film | **Density** 0.4 | New. Their curve steps give density in the tones; this gives it in the colors. |
 | (Their second look, "35 mm film", whose steps aren't shown.) Print stock's curve and halation | **Print film** 0.5, **Halation** 0.5 | New. What film emulations usually add; see [Print film and halation](#print-film-and-halation). |
 | **Color Boost -2**: mute the dull colors | **Color boost** -0.5, **Look saturation** 0.85 | Color boost is new. |
-| **Hue vs Sat**: eyedrop red and raise it, so one color pops while the rest stay muted | **Pop color** red-orange, 0.6, width 60 | New. |
+| **Hue vs Sat**: eyedrop red and raise it, so one color pops while the rest stay muted ("one or two colors") | **Pop color 1** red-orange, 0.6, width 60; pops 2 and 3 for more colors | New. |
 | **Grain**: medium size, opacity up, much less in the midtones, more in the shadows and highlights | **Film grain** 0.4; **Grain by tone**: shadows 1.2, midtones 0.3, highlights 1, size 2 | Grain by tone is new. Resolve's grain "texture" control has no match; the size does most of that. |
 | More grain on close-up lenses, less on wide ones | nothing | The game's camera is one lens. |
 
@@ -360,13 +390,13 @@ The trunks (mid grey) are cleaner on the right, while the sky and the dark soil 
 
 With Exposure 1.4 the picture is brighter and paler, the opposite of dense. Leave the exposure where the balance puts it.
 
-To make it yours: pick **Dense film**, then try **Pop color** on the color you care most about (blue for the sea, green to keep the grass lively), and add the grain from the table. The preset's colors are muted against the saved settings' base adjustments (vibrance 1.56), which are very colorful; with plainer base settings, Look saturation 0.95 to 1 may suit it better.
+To make it yours: pick **Dense film**, then use **Pop colors 2 and 3** on the other colors you care about (blue for the sea, green to keep the grass lively), and add the grain from the table. The preset's colors are muted against the saved settings' base adjustments (vibrance 1.56), which are very colorful; with plainer base settings, Look saturation 0.95 to 1 may suit it better.
 
 What it can't do yet: **gamut compression** (keeping very saturated light from clipping to flat color).
 
 ## For scripted screenshots
 
-`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 8 Dense film). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time. A hue curve's point is `hue`, `sat` or `lum` and the color's name: `OURCRAFT_CC="satGreen=0.6,lumBlue=-0.5,hueYellow=10"` (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Magenta). `OURCRAFT_F6_SCROLL=640` (pixels) scrolls the F6 panel that far down and opens its folded parts, for a picture of the panel. The Dense film recipe with its grain: `OURCRAFT_CC="preset=8,grain=0.4,grainShadows=1.2,grainMidtones=0.3,grainHighlights=1,grainSize=2"`.
+`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 8 Dense film). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time. A hue curve's point is `hue`, `sat` or `lum` and the color's name: `OURCRAFT_CC="satGreen=0.6,lumBlue=-0.5,hueYellow=10"` (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Magenta). A pop color is `pop` (or `pop1`), `pop2` or `pop3` followed by `Amount`, `Width`, `R`, `G` or `B`: `OURCRAFT_CC="preset=8,pop2Amount=0.6,pop3Amount=0.6"`. `throughHaze=0` turns See through haze off. `OURCRAFT_F6_SCROLL=640` (pixels) scrolls the F6 panel that far down and opens its folded parts, for a picture of the panel. The Dense film recipe with its grain: `OURCRAFT_CC="preset=8,grain=0.4,grainShadows=1.2,grainMidtones=0.3,grainHighlights=1,grainSize=2"`.
 
 ## Credits
 

@@ -83,10 +83,10 @@ struct PostUniforms {
     shadowTint: vec4f,
     midtoneTint: vec4f,
     highlightTint: vec4f,
-    // The pop color (gradeLook): xy its hue's direction (cos, sin of the
-    // hue angle, hueDirection's), z half the band of hues it covers in
-    // radians, w the saturation added at its hue (0..2).
-    gradePop: vec4f,
+    // The three pop colors (gradeLook), each: xy its hue's direction (cos,
+    // sin of the hue angle, hueDirection's), z half the band of hues it
+    // covers in radians, w the saturation added at its hue (0..2).
+    gradePop: array<vec4f, 3>,
     // The film grain by tone: x shadows, y midtones, z highlights (0..2
     // each), w the specks' size in pixels.
     grainTone: vec4f,
@@ -100,6 +100,15 @@ struct PostUniforms {
     // (stops); hueCurvesOn xyz 1 where each is not flat.
     hueCurves: array<vec4f, 6>,
     hueCurvesOn: vec4f,
+    // Seeing through the haze (clearColor below): the depth to a camera-
+    // relative position, the world's fog terms (world.wgsl's Uniforms:
+    // fogParams x its distance, y its density, z under water, w rain;
+    // horizonFog x where it is whole, y where it starts), and haze x 1 when
+    // on, y the camera's height in the world.
+    inverseViewProjection: mat4x4f,
+    fogParams: vec4f,
+    horizonFog: vec4f,
+    haze: vec4f,
 };
 @group(0) @binding(0) var<uniform> post: PostUniforms;
 @group(0) @binding(1) var source: texture_2d<f32>;
@@ -107,6 +116,9 @@ struct PostUniforms {
 // The world's depth (perspectiveRH_ZO's 0..1, 1 the sky), at the render
 // scale's size; only the sharpening reads it.
 @group(0) @binding(3) var sceneDepth: texture_depth_2d;
+// The sky behind the world (the sky pass's target, what the world's fog
+// goes toward), at the world's size; only seeing through the haze reads it.
+@group(0) @binding(4) var skyColor: texture_2d<f32>;
 // Milestone G3: the splats' textures, only bound for the tone mapper (FXAA's
 // pipeline layout has group 0 alone). Both straight over the screen, v down.
 @group(1) @binding(0) var waterDropsTexture: texture_2d<f32>; // waterLensDirt.png: soft round drops
@@ -453,8 +465,12 @@ fn hueCurveAt(curve: i32, hue: f32) -> f32 {
         + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t);
 }
 
-fn gradeLook(colorIn: vec3f, halation: f32) -> vec3f {
-    if (post.gradeCurve.w < 0.5) { return colorIn; }
+// The look in four parts: the tones (gradeTones: halation, the curve, the
+// levels, the range tints), the saturation (gradeSaturation: the
+// saturation and the color boost), what acts on some hues alone
+// (gradeByHue: the pop colors and the hue curves), and the film's last
+// steps (gradeFilmFinish: the print film curve and density).
+fn gradeTones(colorIn: vec3f, halation: f32) -> vec3f {
     // Halation happens in the camera, so first: the red-orange fringe on
     // the picture before it is graded.
     var color = clamp(colorIn + vec3f(1.0, 0.3, 0.08) * 0.8 * post.film.y * halation, vec3f(0.0), vec3f(1.0));
@@ -473,26 +489,41 @@ fn gradeLook(colorIn: vec3f, halation: f32) -> vec3f {
     let shadows = (1.0 - luma) * (1.0 - luma);
     let highlights = luma * luma;
     let midtones = 1.0 - shadows - highlights;
-    color += luma * (post.shadowTint.rgb * shadows + post.midtoneTint.rgb * midtones
+    return color + luma * (post.shadowTint.rgb * shadows + post.midtoneTint.rgb * midtones
         + post.highlightTint.rgb * highlights);
-    // The saturation, then the color boost by how dull each pixel's color
-    // is (HSV's saturation: 0 grey .. 1 a pure color), so at -1 dull colors
-    // go nearly grey while vivid ones keep most of theirs; then the pop
-    // color's hue, more saturated by how near the pixel's hue is (fading
-    // to none half the band away).
+}
+
+// The saturation, then the color boost by how dull each pixel's color is
+// (HSV's saturation: 0 grey .. 1 a pure color), so at -1 dull colors go
+// nearly grey while vivid ones keep most of theirs.
+fn gradeSaturation(color: vec3f) -> vec3f {
     var saturation = post.gradeCurve.z;
     let top = max(color.r, max(color.g, color.b));
     let own = select(0.0, (top - min(color.r, min(color.g, color.b))) / top, top > 1e-4);
     saturation *= max(1.0 + post.gradeCurve.x * (1.0 - own), 0.0);
-    if (post.gradePop.w > 0.0) {
+    return mix(vec3f(dot(color, lumaWeights)), color, saturation);
+}
+
+fn gradeByHue(colorIn: vec3f) -> vec3f {
+    var color = colorIn;
+    // Each pop color's hue more saturated by how near the pixel's hue is
+    // (fading to none half the band away; where two bands overlap, both
+    // add).
+    if (post.gradePop[0].w > 0.0 || post.gradePop[1].w > 0.0 || post.gradePop[2].w > 0.0) {
         let hue = hueDirection(color);
         let size = length(hue);
         if (size > 1e-4) {
-            let angle = acos(clamp(dot(hue / size, post.gradePop.xy), -1.0, 1.0));
-            saturation *= 1.0 + post.gradePop.w * (1.0 - smoothstep(0.0, post.gradePop.z, angle));
+            var added = 0.0;
+            for (var i = 0; i < 3; i++) {
+                let pop = post.gradePop[i];
+                if (pop.w > 0.0) {
+                    let angle = acos(clamp(dot(hue / size, pop.xy), -1.0, 1.0));
+                    added += pop.w * (1.0 - smoothstep(0.0, pop.z, angle));
+                }
+            }
+            color = mix(vec3f(dot(color, lumaWeights)), color, 1.0 + added);
         }
     }
-    color = mix(vec3f(dot(color, lumaWeights)), color, saturation);
     // The hue curves, each read at the pixel's hue before any of them
     // changes it. Hue vs hue turns the color about the grey axis (greys
     // have no hue and stay); hue vs saturation multiplies its saturation;
@@ -520,6 +551,11 @@ fn gradeLook(colorIn: vec3f, halation: f32) -> vec3f {
             }
         }
     }
+    return color;
+}
+
+fn gradeFilmFinish(colorIn: vec3f) -> vec3f {
+    var color = colorIn;
     // The print film curve last of the tones, as the print is the last
     // step on film (a colorist grades under the print).
     if (post.film.x > 0.0) {
@@ -535,6 +571,49 @@ fn gradeLook(colorIn: vec3f, halation: f32) -> vec3f {
         color *= 1.0 - 0.5 * post.gradeCurve.y * colorful;
     }
     return clamp(color, vec3f(0.0), vec3f(1.0));
+}
+
+// What the haze hides, for the look's hue-picked parts (gradeLook's
+// `haze`): the display colors of the pixel as it is without the distance
+// haze (clear) and of the sky behind it (sky), and how much of the
+// world's color the haze kept (keep, 1 none of the haze); `on` false where
+// there is no haze to see through (the sky itself, or seeing through is
+// off).
+struct Haze {
+    clear: vec3f,
+    sky: vec3f,
+    keep: f32,
+    on: bool,
+};
+
+// The look. The pop colors and hue curves pick colors by their hue, and
+// the distance haze (the world's fog toward the sky's color) moves far
+// colors' hue toward the sky's and dulls them, so a far red tree would
+// be outside red's band. Seeing through the haze, they are judged on the
+// two colors the haze mixes, the world's own (clear) and the sky's, each
+// changed as it would be alone, and the changes mixed back as the haze
+// mixes the colors: a far red tree's red pops under the haze, and the
+// haze itself as the sky beside it does, so the fogged horizon still
+// meets the sky without a line. Without haze (keep 1) this is the
+// same as changing the pixel itself.
+fn gradeLook(colorIn: vec3f, halation: f32, haze: Haze) -> vec3f {
+    if (post.gradeCurve.w < 0.5) { return colorIn; }
+    var color = gradeSaturation(gradeTones(colorIn, halation));
+    if (haze.on) {
+        let clear = gradeSaturation(gradeTones(haze.clear, halation));
+        let sky = gradeSaturation(gradeTones(haze.sky, halation));
+        // The clear color's share of the pixel as it is on the screen
+        // (after the tone mapper and the tones, the haze's mix is no
+        // longer by `keep` exactly): how far the pixel is from the sky
+        // toward the clear color.
+        let apart = clear - sky;
+        let gap = dot(apart, apart);
+        let share = select(haze.keep, clamp(dot(color - sky, apart) / gap, 0.0, 1.0), gap > 1e-5);
+        color += share * (gradeByHue(clear) - clear) + (1.0 - share) * (gradeByHue(sky) - sky);
+    } else {
+        color = gradeByHue(color);
+    }
+    return gradeFilmFinish(color);
 }
 
 // Film grain's noise: soft specks `size` pixels across (value noise on a
@@ -873,6 +952,76 @@ fn psxColour(color: vec3f, uv: vec2f) -> vec3f {
     return floor(eightBit / step) / (256.0 / step - 1.0);
 }
 
+// ---- Seeing through the haze ----------------------------------------------
+//
+// The world's distance haze, as chunkFaces.wgsl's computeFog and
+// horizonFogAmount have it (keep the three alike): how much of a surface's
+// own color is left at `distance` blocks and `height` in the world, the
+// rest the sky's color behind it (applyFog's mix). The weather's fog is
+// not undone (it is white, and hides hues rather than moving them).
+fn hazeHorizon(distance: f32) -> f32 {
+    let end = post.horizonFog.x;
+    let start = min(post.horizonFog.y, end - 1.0);
+    let t = clamp((distance - start) / (end - start), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+fn hazeKeep(distance: f32, height: f32) -> f32 {
+    let rain = post.fogParams.w;
+    let density = post.fogParams.y * (1.0 - rain * 0.115);
+    let airDensity = max(height / 10.0, 6.0);
+    let eyeBrightnessSmooth = 120.0;
+    var near = 1.0;
+    if (density > 0.0) {
+        let d = pow(distance * 0.8, 0.85);
+        let thick = mix(airDensity, 6.0, rain);
+        let tmult = rain;
+        let haze = (2.625 + rain * 3.4) / exp(-60.0 / 10.0 / density) * exp(-airDensity / density)
+            * (1.0 - exp(-pow(d, 2.712) * thick / density / (6000.0 - tmult * tmult * 2000.0) / 13.0)) / thick;
+        near = 1.0 - pow(clamp(haze, 0.0, 1.0), 1.0 - rain * 0.63)
+            * clamp((eyeBrightnessSmooth / 255.0 - 2.0 / 16.0) * 4.0, 0.0, 1.0);
+    }
+    return (1.0 - hazeHorizon(distance)) * near;
+}
+
+// The HDR color to display values, as fs_toneMap takes the scene: exposure
+// (and the lens's shade), the color correction, GL's adjustments, the
+// tone mapper, the sRGB curve.
+fn toDisplayValues(hdr: vec3f, shade: f32) -> vec3f {
+    return toDisplay(tonemap(adjustColor(colorCorrect(hdr * post.grade.x * shade))));
+}
+
+// The pixel at uv without the haze, and the sky's color behind it, as
+// display values (gradeLook's Haze). The haze mixed the world's color
+// toward the sky's by 1 - keep, so the world's own is the sky's plus the
+// difference over keep; where the haze kept little (the far fog's edge,
+// keep below 0.1), only part of it is undone, so as not to blow up the
+// last bits of noise into a color.
+fn hazeAt(uv: vec2f, scene: vec3f, shade: f32) -> Haze {
+    var haze: Haze;
+    haze.keep = 1.0;
+    haze.on = false;
+    haze.clear = vec3f(0.0);
+    haze.sky = vec3f(0.0);
+    if (post.haze.x < 0.5) { return haze; }
+    let depthSize = vec2i(textureDimensions(sceneDepth));
+    let depth = textureLoad(sceneDepth, clamp(vec2i(uv * vec2f(depthSize)), vec2i(0), depthSize - 1), 0);
+    // The sky is not behind haze.
+    if (depth >= 1.0) { return haze; }
+    let clip = post.inverseViewProjection * vec4f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, depth, 1.0);
+    let relative = clip.xyz / clip.w;
+    let keep = hazeKeep(length(relative), post.haze.y + relative.y);
+    if (keep >= 0.999) { return haze; }
+    let skySize = vec2i(textureDimensions(skyColor));
+    let sky = textureLoad(skyColor, clamp(vec2i(uv * vec2f(skySize)), vec2i(0), skySize - 1), 0).rgb;
+    let clear = max(sky + (scene - sky) / max(keep, 0.1), vec3f(0.0));
+    haze.keep = keep;
+    haze.on = true;
+    haze.clear = toDisplayValues(clear, shade);
+    haze.sky = toDisplayValues(sky, shade);
+    return haze;
+}
+
 @fragment
 fn fs_toneMap(in: PostOutput) -> @location(0) vec4f {
     let psx = post.psx.x != 0.0;
@@ -919,7 +1068,7 @@ fn fs_toneMap(in: PostOutput) -> @location(0) vec4f {
     color = toDisplay(color);
     var halation = 0.0;
     if (post.film.y > 0.0 && !psx) { halation = halationFringe(uv, scene); }
-    color = gradeLook(color, halation);
+    color = gradeLook(color, halation, hazeAt(uv, scene, lens.shade));
     color = screenEffects(color, uv);
     color = bloodOver(color, uv) + vec3f(lens.glint);
     // Film grain: soft grey specks, a new pattern 24 times a second (film's

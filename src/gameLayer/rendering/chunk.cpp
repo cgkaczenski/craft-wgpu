@@ -707,6 +707,10 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 
 				pushFlagsLightAndPosition(*currentVector, position, 0, isInWater,
 					sunLight, torchLight, aoShape);
+				// A leaf block's face: bit 14 of the position's y (0-255, so
+				// free; chunkFaces.wgsl's leafFlag), so its sides catch the
+				// sun as a canopy's do (sunFacing).
+				if (isAnyLeaves(b.getType())) { (*currentVector)[currentVector->size() - 2] |= (1 << 14); }
 
 				// Ground that grass blades stand on (Renderer's
 				// findGrassCells): flag bit 3 on the top of a grass block
@@ -878,6 +882,8 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 				//todo idea instead of is whater type flag why not just look for the texture id maybe?
 				pushFlagsLightAndPosition(*currentVector, position, type == BlockTypes::water, isInWater,
 					sunLight, torchLight, aoShape);
+				// A leaf block's face, as full detail marks it.
+				if (isAnyLeaves(type)) { (*currentVector)[currentVector->size() - 2] |= (1 << 14); }
 
 				// A grass top: the ground the near grass is tinted on
 				// (chunkFaces.wgsl's grassGroundTint), so half detail meets

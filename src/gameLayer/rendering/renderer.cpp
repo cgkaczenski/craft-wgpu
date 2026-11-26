@@ -2460,6 +2460,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	wgpuWorld::Lighting lighting;
 	lighting.sunDirection = mainLightPosition;
 	lighting.sunLightColor = sunLightColor;
+	lighting.sunlitLeaves = glm::clamp(getShadingSettings().sunlitLeaves, 0.f, 1.f);
 	lighting.ambientColor = ambientColor;
 	lighting.skyLightIntensity = skyLightIntensity;
 	lighting.baseAmbientExtra = adaptiveExposure.bonusAmbient;

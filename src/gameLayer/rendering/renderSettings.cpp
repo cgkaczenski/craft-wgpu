@@ -343,6 +343,11 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		&getShadingSettings().horizonFog,
 		0, 1, Colors_White, programData.ui.buttonTexture, Colors_Gray,
 		programData.ui.buttonTexture, Colors_White);
+	// How much leaf blocks' sides catch the sun (0: only their tops at noon).
+	programData.ui.menuRenderer.sliderFloat("Sunlit leaves",
+		&getShadingSettings().sunlitLeaves,
+		0, 1, Colors_White, programData.ui.buttonTexture, Colors_Gray,
+		programData.ui.buttonTexture, Colors_White);
 	//programData.menuRenderer.EndMenu();
 
 
@@ -992,6 +997,7 @@ void saveShadingSettings()
 	data.setFloat("exposureV2", shadingSettings.exposure);
 	SET_FLOAT(fogGradient);
 	SET_FLOAT(horizonFog);
+	SET_FLOAT(sunlitLeaves);
 
 
 	SET_FLOAT(toneMapSaturation);
@@ -1066,10 +1072,15 @@ void saveShadingSettings()
 	SET_FLOAT(gradeHighlightAmount);
 	SET_FLOAT(gradeSaturation);
 	SET_FLOAT(gradeColorBoost);
-	SET_VEC3(gradePopColor);
-	SET_FLOAT(gradePopAmount);
-	SET_FLOAT(gradePopWidth);
+	for (int i = 0; i < 3; i++)
+	{
+		const std::string name = i == 0 ? "gradePop" : "gradePop" + std::to_string(i + 1);
+		data.setRawData((name + "Color").c_str(), &shadingSettings.gradePopColor[i][0], sizeof(glm::vec3));
+		data.setFloat((name + "Amount").c_str(), shadingSettings.gradePopAmount[i]);
+		data.setFloat((name + "Width").c_str(), shadingSettings.gradePopWidth[i]);
+	}
 	SET_FLOAT(gradeDensity);
+	SET_INT(gradeThroughHaze);
 	SET_FLOAT(gradePrintFilm);
 	SET_FLOAT(gradeHalation);
 	SET_FLOAT(gradeHalationSize);
@@ -1210,8 +1221,7 @@ void loadShadingSettings()
 		getChannels("gradeHighlightsRGB", "gradeHighlights", shadingSettings.gradeHighlights);
 		for (auto [key, value] : {std::pair<const char *, glm::vec3 *>{"gradeShadowColor", &shadingSettings.gradeShadowColor},
 			{"gradeMidtoneColor", &shadingSettings.gradeMidtoneColor},
-			{"gradeHighlightColor", &shadingSettings.gradeHighlightColor},
-			{"gradePopColor", &shadingSettings.gradePopColor}})
+			{"gradeHighlightColor", &shadingSettings.gradeHighlightColor}})
 		{
 			data.getRawDataPointer(key, rawData, dataSize);
 			if (dataSize == sizeof(glm::vec3)) { memcpy(&(*value)[0], rawData, dataSize); }
@@ -1221,9 +1231,16 @@ void loadShadingSettings()
 		GET_FLOAT(gradeHighlightAmount);
 		GET_FLOAT(gradeSaturation);
 		GET_FLOAT(gradeColorBoost);
-		GET_FLOAT(gradePopAmount);
-		GET_FLOAT(gradePopWidth);
+		for (int i = 0; i < 3; i++)
+		{
+			const std::string name = i == 0 ? "gradePop" : "gradePop" + std::to_string(i + 1);
+			data.getRawDataPointer((name + "Color").c_str(), rawData, dataSize);
+			if (dataSize == sizeof(glm::vec3)) { memcpy(&shadingSettings.gradePopColor[i][0], rawData, dataSize); }
+			data.getFloat((name + "Amount").c_str(), shadingSettings.gradePopAmount[i]);
+			data.getFloat((name + "Width").c_str(), shadingSettings.gradePopWidth[i]);
+		}
 		GET_FLOAT(gradeDensity);
+		GET_INT(gradeThroughHaze);
 		GET_FLOAT(gradePrintFilm);
 		GET_FLOAT(gradeHalation);
 		GET_FLOAT(gradeHalationSize);
@@ -1248,6 +1265,7 @@ void loadShadingSettings()
 		GET_FLOAT(bloomMultiplier);
 		GET_FLOAT(fogGradient);
 		GET_FLOAT(horizonFog);
+		GET_FLOAT(sunlitLeaves);
 
 	}
 
@@ -1944,6 +1962,7 @@ void ShadingSettings::normalize()
 	exposure = glm::clamp(exposure, -2.f, 2.f);
 	fogGradient = glm::clamp(fogGradient, 0.f, 100.f);
 	horizonFog = glm::clamp(horizonFog, 0.f, 1.f);
+	sunlitLeaves = glm::clamp(sunlitLeaves, 0.f, 1.f);
 
 
 	toneMapSaturation = glm::clamp(toneMapSaturation, 0.f, 2.f);
@@ -1972,10 +1991,14 @@ void ShadingSettings::normalize()
 	gradeHighlightAmount = glm::clamp(gradeHighlightAmount, 0.f, 1.f);
 	gradeSaturation = glm::clamp(gradeSaturation, 0.f, 2.f);
 	gradeColorBoost = glm::clamp(gradeColorBoost, -1.f, 1.f);
-	gradePopColor = glm::clamp(gradePopColor, glm::vec3(0.f), glm::vec3(1.f));
-	gradePopAmount = glm::clamp(gradePopAmount, 0.f, 1.f);
-	gradePopWidth = glm::clamp(gradePopWidth, 10.f, 180.f);
+	for (int i = 0; i < 3; i++)
+	{
+		gradePopColor[i] = glm::clamp(gradePopColor[i], glm::vec3(0.f), glm::vec3(1.f));
+		gradePopAmount[i] = glm::clamp(gradePopAmount[i], 0.f, 1.f);
+		gradePopWidth[i] = glm::clamp(gradePopWidth[i], 10.f, 180.f);
+	}
 	gradeDensity = glm::clamp(gradeDensity, 0.f, 1.f);
+	gradeThroughHaze = gradeThroughHaze ? 1 : 0;
 	gradePrintFilm = glm::clamp(gradePrintFilm, 0.f, 1.f);
 	gradeHalation = glm::clamp(gradeHalation, 0.f, 1.f);
 	gradeHalationSize = glm::clamp(gradeHalationSize, 2.f, 40.f);

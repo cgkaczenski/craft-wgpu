@@ -256,6 +256,9 @@ const grassDecalFlag = 16384u;
 // grass and leaves, water's waves, the far tufts), for the G-buffer's
 // movesByItself.
 const movesFlag = 16777216u;
+// A leaf block's face (Chunk::bake sets bit 14 of the position's y; past
+// the flags byte): its sides catch the sun as a canopy's do (sunFacing).
+const leafFlag = 32768u;
 const grassDecalFirst = 88;
 // Half-detail water's surface: how much deeper than it is the water is
 // drawn, in half blocks (Chunk::bake), in flag bits 12-13 here.
@@ -655,7 +658,8 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     let aboveY = (u32(face.position.y) >> 8u) & 0xFFu;
     // (On water only the flag byte's two low bits are flags.)
     let flags = (u32(face.position.y >> 24) & select(0xFFu, 0x3u, water))
-        | select(select(0u, tuftAboveFlag, (aboveY & 0x80u) != 0u), aboveY << 16u, water);
+        | select(select(0u, tuftAboveFlag, (aboveY & 0x80u) != 0u)
+            | select(0u, leafFlag, (aboveY & 0x40u) != 0u), aboveY << 16u, water);
 
     let corner = stripToCorner[vertexIndex];
     let facePosition = vec3f(blockPosition);
@@ -1130,7 +1134,25 @@ fn sunFacing(in: VertexOutput) -> vec3f {
         return normalize(vec3f(0.0, 1.0, 0.0) + toSun);
     }
     if (isGrass(in)) { return vec3f(0.0, 1.0, 0.0); }
+    if (isLeafFace(in)) { return leafSunNormal(in.normal); }
     return in.normal;
+}
+
+// A leaf block is a clump of leaves facing every way, not a flat wall: the
+// sun lights some of the leaves on any side it reaches. So a leaf face
+// takes the sun as if it were turned toward it by sunLightColor.w (0..1):
+// at 0.6 a side with the sun straight overhead takes half of what the top
+// does, where a stone block's side takes none; a side facing the sun stays
+// as it is, one facing away stays dark. Its shadows and its ambient
+// light's shade (computeAmbient) go by the same, so at noon the sides
+// of the trees are not all in shade.
+fn isLeafFace(in: VertexOutput) -> bool {
+    return (in.flags & leafFlag) != 0u && in.blade.x == 0.0;
+}
+
+fn leafSunNormal(n: vec3f) -> vec3f {
+    let toward = n + u.sunDirection.xyz * u.sunLightColor.w;
+    return select(n, normalize(toward), dot(toward, toward) > 1e-6);
 }
 
 // Water's surface between its waves, and its reflectance looking straight
@@ -1338,6 +1360,8 @@ fn shade(in: VertexOutput, t: Texels, frontFacing: bool) -> Shaded {
     let blockLights = pointLights(levels, in.blockPos, in.inBlock, m.metallic, m.roughness, V, albedo, N, F0, caustics);
     var sunN = N;
     if (isGrass(in)) { sunN = sunNormal; }
+    // A leaf face's own texels' bumps, turned toward the sun as the face is.
+    if (isLeafFace(in)) { sunN = leafSunNormal(N); }
     let sunLobes = sunLight(levels, m.metallic, m.roughness, V, albedo, sunN, F0, ao, shadow, caustics);
     let sun = lobesTotal(sunLobes);
     let direct = lobesSum(blockLights, sunLobes);

@@ -23,6 +23,7 @@ struct Uniforms {
     // mainLightPosition); w GL's u_baseAmbientExtra.
     sunDirection: vec4f,
     // GL's u_sunLightColor and u_ambientColor, from the time of day.
+    // sunLightColor.w: how much leaf blocks' sides catch the sun (sunFacing).
     sunLightColor: vec4f,
     ambientColor: vec4f,
     // x GL's u_skyLightIntensity (0-15, the time of day's sky light), y the

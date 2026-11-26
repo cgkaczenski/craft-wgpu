@@ -131,9 +131,11 @@ namespace
 
 	bool sameLook(const ShadingSettings &s, const Look &b)
 	{
-		const bool samePop = near(s.gradePopAmount, b.popAmount) && (b.popAmount <= 0.f
-			|| (near(s.gradePopWidth, b.popWidth) && near(s.gradePopColor.r, b.popColor.r)
-				&& near(s.gradePopColor.g, b.popColor.g) && near(s.gradePopColor.b, b.popColor.b)));
+		// The presets have one pop color, the first; the other two off.
+		const bool samePop = near(s.gradePopAmount[0], b.popAmount) && (b.popAmount <= 0.f
+			|| (near(s.gradePopWidth[0], b.popWidth) && near(s.gradePopColor[0].r, b.popColor.r)
+				&& near(s.gradePopColor[0].g, b.popColor.g) && near(s.gradePopColor[0].b, b.popColor.b)))
+			&& near(s.gradePopAmount[1], 0.f) && near(s.gradePopAmount[2], 0.f);
 		const bool sameHalation = near(s.gradeHalation, b.halation)
 			&& (b.halation <= 0.f || (near(s.gradeHalationSize, b.halationSize)
 				&& near(s.gradeHalationThreshold, b.halationThreshold)));
@@ -225,9 +227,17 @@ void applyPreset(ShadingSettings &s, int preset)
 	s.gradeHighlightAmount = l.highlightAmount;
 	s.gradeSaturation = l.saturation;
 	s.gradeColorBoost = l.colorBoost;
-	s.gradePopColor = l.popColor;
-	s.gradePopAmount = l.popAmount;
-	s.gradePopWidth = l.popWidth;
+	// The first pop color the preset's; the other two off, as they come.
+	const ShadingSettings d;
+	for (int i = 0; i < 3; i++)
+	{
+		s.gradePopColor[i] = d.gradePopColor[i];
+		s.gradePopAmount[i] = 0;
+		s.gradePopWidth[i] = d.gradePopWidth[i];
+	}
+	s.gradePopColor[0] = l.popColor;
+	s.gradePopAmount[0] = l.popAmount;
+	s.gradePopWidth[0] = l.popWidth;
 	s.gradeDensity = l.density;
 	s.gradePrintFilm = l.printFilm;
 	s.gradeHalation = l.halation;
@@ -266,11 +276,16 @@ void gradeUniforms(const ShadingSettings &s, wgpuWorld::Lighting &lighting)
 	// The pop color: its hue's direction and half its band (none for a
 	// grey swatch, which has no hue).
 	const float colorBoost = glm::clamp(s.gradeColorBoost, -1.f, 1.f);
-	const glm::vec2 popHue = hueDirection(glm::clamp(s.gradePopColor, glm::vec3(0.f), glm::vec3(1.f)));
-	const float popLength = glm::length(popHue);
-	const float popAmount = popLength > 1e-3f ? glm::clamp(s.gradePopAmount, 0.f, 1.f) : 0.f;
-	lighting.gradePop = glm::vec4(popLength > 1e-3f ? popHue / popLength : glm::vec2(1.f, 0.f),
-		glm::radians(glm::clamp(s.gradePopWidth, 10.f, 180.f)) * 0.5f, popAmount * 2.f);
+	float popAmount = 0.f; // the most of the three
+	for (int i = 0; i < 3; i++)
+	{
+		const glm::vec2 popHue = hueDirection(glm::clamp(s.gradePopColor[i], glm::vec3(0.f), glm::vec3(1.f)));
+		const float popLength = glm::length(popHue);
+		const float amount = popLength > 1e-3f ? glm::clamp(s.gradePopAmount[i], 0.f, 1.f) : 0.f;
+		lighting.gradePop[i] = glm::vec4(popLength > 1e-3f ? popHue / popLength : glm::vec2(1.f, 0.f),
+			glm::radians(glm::clamp(s.gradePopWidth[i], 10.f, 180.f)) * 0.5f, amount * 2.f);
+		popAmount = std::max(popAmount, amount);
+	}
 	const float density = glm::clamp(s.gradeDensity, 0.f, 1.f);
 	const float printFilm = glm::clamp(s.gradePrintFilm, 0.f, 1.f);
 	const float halation = glm::clamp(s.gradeHalation, 0.f, 1.f);
@@ -287,6 +302,7 @@ void gradeUniforms(const ShadingSettings &s, wgpuWorld::Lighting &lighting)
 	const bool hueOn = !flatCurve(s.gradeHueShift, 0.f), satOn = !flatCurve(s.gradeHueSat, 1.f),
 		lumOn = !flatCurve(s.gradeHueLum, 0.f);
 	lighting.hueCurvesOn = glm::vec4(hueOn ? 1.f : 0.f, satOn ? 1.f : 0.f, lumOn ? 1.f : 0.f, 0.f);
+	lighting.gradeThroughHaze = s.gradeThroughHaze != 0;
 	const bool on = hueOn || satOn || lumOn || printFilm > 0.f || halation > 0.f || colorBoost != 0.f || popAmount > 0.f || density > 0.f || toe != glm::vec3(0.f) || shoulder != glm::vec3(0.f) || lift != glm::vec3(0.f)
 		|| gammaExponent != glm::vec3(1.f) || gain != glm::vec3(1.f)
 		|| saturation != 1.f || lighting.gradeShadowTint != glm::vec3(0.f)
@@ -345,6 +361,22 @@ void applyTestOverrides(ShadingSettings &s)
 			else if (name == "lum" + color) { s.gradeHueLum[i] = value; curveSet = true; }
 		}
 		if (curveSet) { continue; }
+		// The pop colors: "pop" (or "pop1"), "pop2", "pop3", then Amount,
+		// Width, R, G or B: "popAmount", "pop2R".
+		if (name.compare(0, 3, "pop") == 0)
+		{
+			std::string rest = name.substr(3);
+			int pop = 0;
+			if (!rest.empty() && rest[0] >= '1' && rest[0] <= '3') { pop = rest[0] - '1'; rest = rest.substr(1); }
+			bool popSet = true;
+			if (rest == "Amount") { s.gradePopAmount[pop] = value; }
+			else if (rest == "Width") { s.gradePopWidth[pop] = value; }
+			else if (rest == "R") { s.gradePopColor[pop].r = value; }
+			else if (rest == "G") { s.gradePopColor[pop].g = value; }
+			else if (rest == "B") { s.gradePopColor[pop].b = value; }
+			else { popSet = false; }
+			if (popSet) { continue; }
+		}
 		if (name == "on") { s.colorCorrection = value != 0.f ? 1 : 0; }
 		else if (name == "temperature") { s.ccTemperature = value; }
 		else if (name == "tint") { s.ccTint = value; }
@@ -384,16 +416,14 @@ void applyTestOverrides(ShadingSettings &s)
 		else if (name == "highlightB") { s.gradeHighlightColor.b = value; }
 		else if (name == "lookSaturation") { s.gradeSaturation = value; }
 		else if (name == "colorBoost") { s.gradeColorBoost = value; }
-		else if (name == "popAmount") { s.gradePopAmount = value; }
-		else if (name == "popWidth") { s.gradePopWidth = value; }
+
 		else if (name == "density") { s.gradeDensity = value; }
+		else if (name == "throughHaze") { s.gradeThroughHaze = value != 0.f ? 1 : 0; }
 		else if (name == "printFilm") { s.gradePrintFilm = value; }
 		else if (name == "halation") { s.gradeHalation = value; }
 		else if (name == "halationSize") { s.gradeHalationSize = value; }
 		else if (name == "halationThreshold") { s.gradeHalationThreshold = value; }
-		else if (name == "popR") { s.gradePopColor.r = value; }
-		else if (name == "popG") { s.gradePopColor.g = value; }
-		else if (name == "popB") { s.gradePopColor.b = value; }
+
 		else { std::printf("OURCRAFT_CC: no setting called %s\n", name.c_str()); }
 	}
 }
@@ -812,12 +842,20 @@ void panel()
 			"Saturation for the dull colors only: left mutes them toward grey,\n"
 			"right makes them richer. Vivid colors keep theirs (at -1 a pure\n"
 			"color keeps all of it, a half-saturated one half).");
-		hueRange("Pop color", s.gradePopColor, s.gradePopAmount,
-			"Makes the swatch's hue more saturated (1: three times), the rest\n"
-			"alone. With Color boost or saturation down, that one color pops.");
-		slider("Pop width", &s.gradePopWidth, 10.f, 180.f, 50.f, "%.0f degrees",
-			"How wide a band of hues around the pop color takes it: full\n"
-			"at its hue, fading to none half this many degrees either side.");
+		for (int i = 0; i < 3; i++)
+		{
+			const ShadingSettings d;
+			const std::string color = "Pop color " + std::to_string(i + 1);
+			const std::string width = "Pop " + std::to_string(i + 1) + " width";
+			hueRange(color.c_str(), s.gradePopColor[i], s.gradePopAmount[i],
+				"Makes the swatch's hue more saturated (1: three times), the rest\n"
+				"alone. With Color boost or saturation down, these colors pop.\n"
+				"Three pop colors, each its own hue and width; where two bands\n"
+				"overlap, both add.");
+			slider(width.c_str(), &s.gradePopWidth[i], 10.f, 180.f, d.gradePopWidth[i], "%.0f degrees",
+				"How wide a band of hues around this pop color takes it: full\n"
+				"at its hue, fading to none half this many degrees either side.");
+		}
 		slider("Density", &s.gradeDensity, 0.f, 1.f, 0.f, "%.3f",
 			"Darkens colors by how saturated they are, as on film stock: greys\n"
 			"and white stay, a pure color loses up to half its brightness at 1.\n"
@@ -851,6 +889,18 @@ void panel()
 				"1 twice, at full color; the duller the color the less, greys stay.");
 			if (ImGui::SmallButton("Flatten all three")) { flattenCurves(s); }
 			ImGui::TreePop();
+		}
+		{
+			bool throughHaze = s.gradeThroughHaze != 0;
+			if (ImGui::Checkbox("See through haze", &throughHaze)) { s.gradeThroughHaze = throughHaze ? 1 : 0; }
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("The pop colors and hue curves judge each pixel's hue as it is\n"
+					"without the distance haze, and change it under the haze. Far\n"
+					"away the haze turns reds toward the sky's color and dulls them,\n"
+					"so without this a far red tree is outside its pop color's band.\n"
+					"Off: they judge the hazed color, so far colors pop less or not at all.");
+			}
 		}
 		if (ImGui::Button("Reset look")) { applyPreset(s, 0); }
 

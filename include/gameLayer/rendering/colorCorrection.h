@@ -27,7 +27,9 @@ namespace wgpuWorld { struct Lighting; }
 // Sat), density (saturated colors darker, as on film), the print film
 // curve, halation, hue curves (hue vs hue, saturation and brightness at
 // eight hues), and the film grain by tone (shadows, midtones, highlights)
-// and size.
+// and size. The pop colors (three since 2026-11-26) and hue curves judge
+// far pixels' hue with the distance haze taken out and change the color
+// under it (See through haze, on by default).
 //
 // F6 (fn+F6 on a Mac) opens an ImGui panel over the running game with these
 // and the existing grading (tone mapper, saturation, vibrance, gamma, lift,
@@ -72,12 +74,14 @@ namespace colorCorrection
 	// in the list, so put it first), warmth, lookTint, lookContrast, toe,
 	// shoulder, shadows, midtones, highlights, shadowAmount, midtoneAmount,
 	// highlightAmount, shadowR/G/B, midtoneR/G/B, highlightR/G/B (the
-	// ranges' hues), lookSaturation, colorBoost, popAmount, popWidth,
-	// popR/G/B (the pop color's hue), density, printFilm, halation,
+	// ranges' hues), lookSaturation, colorBoost, the three pop colors
+	// (pop or pop1, pop2, pop3, then Amount, Width, R, G or B:
+	// "popAmount=0.6", "pop2R=0.2"), density, printFilm, halation,
 	// halationSize, halationThreshold, the hue curves' points hue<Color>,
 	// sat<Color>, lum<Color> (Red, Orange, Yellow, Green, Cyan, Blue,
-	// Purple, Magenta: "satGreen=0.6"); the grain by tone: grainShadows,
-	// grainMidtones, grainHighlights, grainSize.
+	// Purple, Magenta: "satGreen=0.6"), throughHaze (0 or 1: the pop
+	// colors and hue curves see through the distance haze); the grain by
+	// tone: grainShadows, grainMidtones, grainHighlights, grainSize.
 	// The per-channel ones (exposure, brightness, contrast, midpoint,
 	// lookContrast, toe, shoulder, shadows, midtones, highlights) set all
 	// three channels by the name alone, one with R, G or B after it:
