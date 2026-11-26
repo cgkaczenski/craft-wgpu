@@ -298,8 +298,12 @@ namespace
 	struct BloomUniforms
 	{
 		glm::vec4 params; // exposure, threshold, multiplier, lens dirt glare
+		// x 1: the plain sky kept out of the glow (Lighting::skyGlowOnWorld
+		// off), y the sky's own glow put back onto the sky alone (the blur's
+		// gain over a wide even area).
+		glm::vec4 sky;
 	};
-	static_assert(sizeof(BloomUniforms) == 16, "must match bloom.wgsl's BloomUniforms");
+	static_assert(sizeof(BloomUniforms) == 32, "must match bloom.wgsl's BloomUniforms");
 
 	// GL's three skies, each a cubemap of 128x128 faces.
 	enum SkyKind { DaySky, TwilightSky, NightSky, SkyKinds };
@@ -673,7 +677,12 @@ namespace
 		BindGroup colorSourceGroup = nullptr;
 		BindGroup bloomSourceGroup = nullptr;
 		BindGroup bloomApplyGroup = nullptr;
-		TextureView boundApplyViews[4] = {};           // what bloomApplyGroup names (not owned)
+		TextureView boundApplyViews[5] = {};           // what bloomApplyGroup names (not owned)
+		// The filter's group, in the apply's layout (2026-11-26): the HDR
+		// color as its source, with the depth and the sky's own copy, so the
+		// plain sky can be kept out of the glow.
+		BindGroup bloomFilterGroup = nullptr;
+		TextureView boundFilterViews[5] = {};
 		// The exposure's average: rgba16float, level 0 half the surface,
 		// down to 1x1 (GL's glGenerateMipmap of fboMain.color), then that
 		// texel copied into a mappable buffer and read a few frames later.
@@ -3036,20 +3045,23 @@ namespace
 	// ends in) and the lens dirt, black when it is missing. (The hit and
 	// water dirt were here too; milestone G3 moved them to the tone map's
 	// splats.)
-	BindGroup bloomApplyGroup(TextureView bloomView)
+	// A group in the apply's layout: `source` (binding 1), the lens dirt,
+	// the god rays, the depth and the sky's own copy; kept in `group` and
+	// remade when its views change.
+	BindGroup applyLayoutGroup(TextureView source, BindGroup &group, TextureView (&bound)[5], const char *label)
 	{
-		TextureView views[4] = { bloomView, nullptr, w.sunRaysBlurView, w.depthSampleView };
+		TextureView views[5] = { source, nullptr, w.sunRaysBlurView, w.depthSampleView, w.skyView };
 		views[1] = w.dirtTextures[0] ? wgpuTextureView(w.dirtTextures[0]) : nullptr;
 		if (!views[1]) { views[1] = w.blackView; }
-		if (!views[2] || !views[3]) { return nullptr; }
-		if (w.bloomApplyGroup && std::equal(std::begin(views), std::end(views), std::begin(w.boundApplyViews)))
+		if (!views[0] || !views[2] || !views[3] || !views[4]) { return nullptr; }
+		if (group && std::equal(std::begin(views), std::end(views), std::begin(bound)))
 		{
-			return w.bloomApplyGroup;
+			return group;
 		}
-		if (w.bloomApplyGroup) { w.bloomApplyGroup.release(); w.bloomApplyGroup = nullptr; }
+		if (group) { group.release(); group = nullptr; }
 
-		BindGroupEntry entries[7];
-		for (uint32_t i = 0; i < 7; i++) { entries[i] = Default; entries[i].binding = i; }
+		BindGroupEntry entries[8];
+		for (uint32_t i = 0; i < 8; i++) { entries[i] = Default; entries[i].binding = i; }
 		entries[0].buffer = w.bloomUniformBuffer;
 		entries[0].size = sizeof(BloomUniforms);
 		entries[1].textureView = views[0];
@@ -3057,15 +3069,25 @@ namespace
 		entries[3].textureView = views[1];
 		entries[4].sampler = w.dirtSampler;
 		entries[5].textureView = views[2]; // milestone 18: the god rays
-		entries[6].textureView = views[3]; // and the depth
+		entries[6].textureView = views[3]; // the depth
+		entries[7].textureView = views[4]; // and the sky's own copy (2026-11-26)
 		BindGroupDescriptor desc = Default;
-		desc.label = StringView("world bloom apply bind group");
+		desc.label = StringView(label);
 		desc.layout = w.bloomApplyBindGroupLayout;
-		desc.entryCount = 7;
+		desc.entryCount = 8;
 		desc.entries = entries;
-		w.bloomApplyGroup = wgpuDevice().createBindGroup(desc);
-		std::copy(std::begin(views), std::end(views), std::begin(w.boundApplyViews));
-		return w.bloomApplyGroup;
+		group = wgpuDevice().createBindGroup(desc);
+		std::copy(std::begin(views), std::end(views), std::begin(bound));
+		return group;
+	}
+
+	// The apply's group: the blurred bloom (whichever buffer the sequence
+	// ends in) and the lens dirt, black when it is missing. (The hit and
+	// water dirt were here too; milestone G3 moved them to the tone map's
+	// splats.)
+	BindGroup bloomApplyGroup(TextureView bloomView)
+	{
+		return applyLayoutGroup(bloomView, w.bloomApplyGroup, w.boundApplyViews, "world bloom apply bind group");
 	}
 
 	// GL's bloom, pass for pass: the bright pixels added into the G-buffer's
@@ -3079,7 +3101,10 @@ namespace
 		w.bloomLast = -1;
 		if (!w.bloom || w.blurViews[0].empty() || w.blurViews[1].empty()) { return; }
 
-		fullscreenPass(encoder, w.gBufferViews[GBloom], true, w.bloomFilterPipeline, w.colorSourceGroup,
+		BindGroup filter = applyLayoutGroup(w.gBufferViews[GColor], w.bloomFilterGroup, w.boundFilterViews,
+			"world bloom filter bind group");
+		if (!filter) { return; }
+		fullscreenPass(encoder, w.gBufferViews[GBloom], true, w.bloomFilterPipeline, filter,
 			"world bloom filter");
 		dumpTexture(encoder, w.gBufferTextures[GBloom], DumpKind::Linear, "bloom-bright",
 			"Bloom filter: the pixels bright enough to glow");
@@ -4763,8 +4788,8 @@ namespace
 
 		// Uniforms, one source, its sampler; the apply adds three dirt
 		// textures and their sampler.
-		BindGroupLayoutEntry entries[7];
-		for (uint32_t i = 0; i < 7; i++)
+		BindGroupLayoutEntry entries[8];
+		for (uint32_t i = 0; i < 8; i++)
 		{
 			entries[i] = Default;
 			entries[i].binding = i;
@@ -4785,7 +4810,8 @@ namespace
 			}
 			else
 			{
-				// 6: milestone 18's depth, the rest color textures.
+				// 6: milestone 18's depth, the rest color textures (7: the
+				// sky's own copy, 2026-11-26).
 				entries[i].texture.sampleType = i == 6 ? TextureSampleType(TextureSampleType::Depth)
 					: TextureSampleType(TextureSampleType::Float);
 				entries[i].texture.viewDimension = TextureViewDimension::_2D;
@@ -4798,7 +4824,7 @@ namespace
 		layoutDesc.entries = entries;
 		w.bloomBindGroupLayout = wgpuDevice().createBindGroupLayout(layoutDesc);
 		layoutDesc.label = StringView("world bloom apply bind group layout");
-		layoutDesc.entryCount = 7;
+		layoutDesc.entryCount = 8;
 		w.bloomApplyBindGroupLayout = wgpuDevice().createBindGroupLayout(layoutDesc);
 		if (!w.bloomBindGroupLayout || !w.bloomApplyBindGroupLayout) { return false; }
 		return !scope.failed();
@@ -4854,7 +4880,9 @@ namespace
 			return wgpuDevice().createRenderPipeline(desc);
 		};
 		const PipelineLayout layout = w.bloomPipelineLayout;
-		w.bloomFilterPipeline = pass("world bloom filter", "fs_filter", w.hdrFormat, true, layout, nullptr);
+		// The filter reads the depth and the sky too: the apply's layout.
+		w.bloomFilterPipeline = pass("world bloom filter", "fs_filter", w.hdrFormat, true,
+			w.bloomApplyPipelineLayout, nullptr);
 		w.bloomDownPipeline = pass("world bloom down", "fs_down", w.hdrFormat, false, layout, nullptr);
 		w.bloomTentPipeline = pass("world bloom copy", "fs_tent", w.hdrFormat, false, layout, nullptr);
 		w.bloomUpPipeline = pass("world bloom up", "fs_tent", w.hdrFormat, true, layout, nullptr);
@@ -4985,6 +5013,8 @@ namespace
 	{
 		if (w.bloomApplyGroup) { w.bloomApplyGroup.release(); w.bloomApplyGroup = nullptr; }
 		std::fill(std::begin(w.boundApplyViews), std::end(w.boundApplyViews), nullptr);
+		if (w.bloomFilterGroup) { w.bloomFilterGroup.release(); w.bloomFilterGroup = nullptr; }
+		std::fill(std::begin(w.boundFilterViews), std::end(w.boundFilterViews), nullptr);
 		for (BindGroup *group : { &w.colorSourceGroup, &w.bloomSourceGroup })
 		{
 			if (*group) { group->release(); *group = nullptr; }
@@ -7248,6 +7278,19 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	BloomUniforms bloom;
 	bloom.params = glm::vec4(lighting.bloomExposure, std::max(lighting.bloomThreshold, 1e-6f),
 		lighting.bloomMultiplier, glm::clamp(lighting.lensDirtGlare, 0.f, 1.f));
+	{
+		// OURCRAFT_SKY_GLOW_GAIN: the sky's own glow put back (50: the
+		// blur's gain over a wide even area, measured 2026-11-26 so the sky
+		// matches the old one's through the middle of the screen at
+		// 1920x1080; 1.33 a level summed over 8 levels would say 36).
+		static const float gainFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SKY_GLOW_GAIN");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
+		bloom.sky = glm::vec4(lighting.skyGlowOnWorld ? 0.f : 1.f,
+			gainFromEnvironment >= 0.f ? gainFromEnvironment : 50.f, 0.f, 0.f);
+	}
 	wgpuQueue().writeBuffer(w.bloomUniformBuffer, 0, &bloom, sizeof(bloom));
 	w.bloom = lighting.bloom;
 	w.dirtTextures[0] = lighting.lensDirtTexture;

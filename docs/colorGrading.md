@@ -172,7 +172,7 @@ Amounts of 0.05 to 0.3 are normal. The 0.6 shown above is very strong. Shadow co
 | ![](colorGrading/dense-film-pop.jpg) |
 
 - **Color boost** (-1 to 1) changes the saturation of the *dull* colors only. Each pixel is judged by how colorful it already is: left mutes the dull colors toward grey while the vivid ones keep most of theirs, right makes the dull ones richer. At -1 a pure color keeps all of its saturation, a half-saturated one half. It is DaVinci Resolve's **Color Boost**.
-- **Pop color 1, 2 and 3** each make one hue more saturated and leave the rest alone. Pick the hue with the swatch (only its hue matters) and set how much: 1 makes that hue three times as saturated. Each has its own **width**: how wide a band of hues around it takes the pop, full at its hue and fading to none half the width either side (50 degrees by default; the color wheel is 360). Where two bands overlap, both add. Each is one point raised on Resolve's **Hue vs Sat** curve. They start as red-orange, blue and purple, all at 0. The presets use the first one only and set the other two to 0.
+- **Pop color 1, 2 and 3** each make one hue more saturated and leave the rest alone. Pick the hue with the swatch (only its hue matters) and set how much: 1 makes that hue three times as saturated. Each has its own **width**: how wide a band of hues around it takes the pop, full at its hue and fading to none half the width either side (50 degrees by default; the color wheel is 360). Where two bands overlap, both add. Each is one point raised on Resolve's **Hue vs Sat** curve. They start as red-orange, blue and purple, all at 0. The presets use the first one only and set the other two to 0, except **Muted, vivid accents**, which uses all three.
 
 Together they give the look where everything is a little muted and a few colors stand out: turn Color boost or Look saturation down, then pop the colors you care about (red flowers, a sunset's orange, the sea's blue).
 
@@ -230,7 +230,9 @@ Open **Hue curves** in the Look section for three curves, DaVinci Resolve's Hue 
 - **Hue vs saturation** multiplies those colors' saturation: 0 grey, 1 as is, 2 twice. Above, the grass goes grey-green while the purple flowers and the sky keep their color. It is like the pop colors with a point at every hue.
 - **Hue vs brightness** darkens or brightens those colors: -1 half as bright, 1 twice, at full color. The duller a color, the less it changes, and greys never do. Above, a darker blue sky, like a polarizing filter.
 
-Each reads the pixel's hue before any of them changes it. Greys, black and white have no hue and are never changed. Like the pop colors, they read far colors through the haze (see **See through haze** above). The presets leave the curves flat; choosing one flattens them.
+Each reads the pixel's hue before any of them changes it. Greys, black and white have no hue and are never changed. Like the pop colors, they read far colors through the haze (see **See through haze** above). The presets leave Hue vs hue and Hue vs luminance flat, and choosing one flattens them. Hue vs saturation is flat in all but **Muted, vivid accents**, which sets its own points.
+
+**Muted world, a few vivid colors.** Turn the Look's **Saturation** down to mute everything evenly (0.45 is about half), then raise the Hue vs saturation points of the colors you want back. Each point multiplies, so a point at 2 on top of 0.45 brings that color back to about full. Keep the points under the world's dull colors (orange and yellow for dirt, dry grass and sand) at or below 1. On the test2 plains the leaves sit at about 346 degrees (between magenta and red), the grass at 94 (between yellow and green), dirt and dry grass at 43 (between orange and yellow), the water at 187 (cyan) and the sky at 210 (between cyan and blue). Grass and dirt are only 50 degrees apart, so the yellow point between them stays at 1: higher greens the dirt, lower dulls the grass. That is the **Muted, vivid accents** preset, with three pop colors on top: pink-red on the leaves (346 degrees), yellow-green on the grass (80) and a little blue. The curve alone leaves the leaves and grass short of vivid; the pops take them the rest of the way.
 
 Uses: keep grass from going neon (green's saturation down a little), make a sky deeper (blue's brightness down), warm the greens toward yellow for late summer, or mute everything but one color with Hue vs saturation.
 
@@ -270,6 +272,7 @@ The left column is the meadow and the right is the dry plain by the sea, so each
 | **Vivid**: more color and contrast, slightly brighter middle | ![](colorGrading/preset6-meadow.jpg) | ![](colorGrading/preset6-plain.jpg) |
 | **Black and white**: no color, a stronger S-curve | ![](colorGrading/preset7-meadow.jpg) | ![](colorGrading/preset7-plain.jpg) |
 | **Dense film**: highlights held down, deeper shadows, dull colors muted, density 0.4, warm reds and oranges popping, print film's curve and a red halation ([the recipe](#recipe-rich-dense-film)) | ![](colorGrading/preset8-meadow.jpg) | ![](colorGrading/preset8-plain.jpg) |
+| **Muted, vivid accents**: the world muted to about half, then **Hue vs saturation** turns the red trees, grass, water and sky back up while dirt, dry grass, sand and stone stay a soft grey-brown; a little contrast and density | (no picture yet) | (no picture yet) |
 
 What is in each (warmth / contrast, toe, shoulder / shadows, midtones, highlights / colors with their amounts / saturation):
 
@@ -283,6 +286,7 @@ What is in each (warmth / contrast, toe, shoulder / shadows, midtones, highlight
 | Vivid | +0.05 | 0.3, 0.1, 0.15 | 0, 0.08, 0.03 | none | 1.35 |
 | Black and white | 0 | 0.35, 0.15, 0.1 | 0, 0, 0 | none | 0 |
 | Dense film | +0.05 | 0, 0.4, -0.25 | -0.03, 0.08, -0.05 | none; color boost -0.5, pop red-orange 0.6 (width 60), density 0.4, print film 0.5, halation 0.5 (size 10, from 0.3) | 0.85 |
+| Muted, vivid accents | 0 | 0.12, 0, 0 | 0, 0, 0 | none; density 0.25; Hue vs saturation red 2, orange 0.8, yellow 1, green 2, cyan 2, blue 1.6, purple 1, magenta 1.6; pops pink-red 0.7, blue 0.19, yellow-green 1 (width 50 each) | 0.45 |
 
 ## How to grade, step by step
 
@@ -396,7 +400,7 @@ What it can't do yet: **gamut compression** (keeping very saturated light from c
 
 ## For scripted screenshots
 
-`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 8 Dense film). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time. A hue curve's point is `hue`, `sat` or `lum` and the color's name: `OURCRAFT_CC="satGreen=0.6,lumBlue=-0.5,hueYellow=10"` (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Magenta). A pop color is `pop` (or `pop1`), `pop2` or `pop3` followed by `Amount`, `Width`, `R`, `G` or `B`: `OURCRAFT_CC="preset=8,pop2Amount=0.6,pop3Amount=0.6"`. `throughHaze=0` turns See through haze off. `OURCRAFT_F6_SCROLL=640` (pixels) scrolls the F6 panel that far down and opens its folded parts, for a picture of the panel. The Dense film recipe with its grain: `OURCRAFT_CC="preset=8,grain=0.4,grainShadows=1.2,grainMidtones=0.3,grainHighlights=1,grainSize=2"`.
+`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 9 Muted, vivid accents). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time. A hue curve's point is `hue`, `sat` or `lum` and the color's name: `OURCRAFT_CC="satGreen=0.6,lumBlue=-0.5,hueYellow=10"` (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Magenta). A pop color is `pop` (or `pop1`), `pop2` or `pop3` followed by `Amount`, `Width`, `R`, `G` or `B`: `OURCRAFT_CC="preset=8,pop2Amount=0.6,pop3Amount=0.6"`. `throughHaze=0` turns See through haze off. `OURCRAFT_F6_SCROLL=640` (pixels) scrolls the F6 panel that far down and opens its folded parts, for a picture of the panel. The Dense film recipe with its grain: `OURCRAFT_CC="preset=8,grain=0.4,grainShadows=1.2,grainMidtones=0.3,grainHighlights=1,grainSize=2"`.
 
 ## Credits
 

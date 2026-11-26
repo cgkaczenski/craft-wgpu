@@ -498,6 +498,10 @@ namespace wgpuWorld
 		float bloomMultiplier = 0;
 		uint32_t lensDirtTexture = 0;
 		float lensDirtGlare = 0;  // how much the lens dirt shows: Renderer::sunGlare
+		// The plain sky's glow over the world (ShadingSettings::skyGlowOnWorld):
+		// false keeps the sky out of the bloom, so its blue haze no longer
+		// washes over what stands in front of it (its own glow stays on it).
+		bool skyGlowOnWorld = false;
 		uint32_t hitDirtTexture = 0;
 		uint32_t waterDirtTexture = 0;
 

@@ -115,6 +115,9 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	{
 		programData.ui.menuRenderer.sliderFloat("Bloom Multiplier", &getShadingSettings().bloomMultiplier, 0, 1, DEFAULT_SLIDER);
 		programData.ui.menuRenderer.sliderFloat("Bloom Tresshold", &getShadingSettings().bloomTresshold, 0.1, 1, DEFAULT_SLIDER);
+		programData.ui.menuRenderer.toggleOptions("Sky glow on world: ", "OFF|ON", &getShadingSettings().skyGlowOnWorld, true,
+			Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+			"Off: the sky's blue haze stays off the trees and hills in front of it, so their colors stay clear. On: as before.");
 	};
 
 	programData.ui.menuRenderer.EndMenu();
@@ -989,6 +992,7 @@ void saveShadingSettings()
 	SET_FLOAT(fogGradientUnderWater);
 	SET_FLOAT(bloomTresshold);
 	SET_FLOAT(bloomMultiplier);
+	SET_INT(skyGlowOnWorld);
 	// Saved as exposureV2 (2026-11-25): the color correction panel showed
 	// this as the picture's exposure for a day, but it only reaches bloom
 	// (added to the eye's exposure that gates it), and a value near minus
@@ -1263,6 +1267,7 @@ void loadShadingSettings()
 
 		GET_FLOAT(bloomTresshold);
 		GET_FLOAT(bloomMultiplier);
+		GET_INT(skyGlowOnWorld);
 		GET_FLOAT(fogGradient);
 		GET_FLOAT(horizonFog);
 		GET_FLOAT(sunlitLeaves);
@@ -1999,6 +2004,7 @@ void ShadingSettings::normalize()
 	}
 	gradeDensity = glm::clamp(gradeDensity, 0.f, 1.f);
 	gradeThroughHaze = gradeThroughHaze ? 1 : 0;
+	skyGlowOnWorld = skyGlowOnWorld ? 1 : 0;
 	gradePrintFilm = glm::clamp(gradePrintFilm, 0.f, 1.f);
 	gradeHalation = glm::clamp(gradeHalation, 0.f, 1.f);
 	gradeHalationSize = glm::clamp(gradeHalationSize, 2.f, 40.f);

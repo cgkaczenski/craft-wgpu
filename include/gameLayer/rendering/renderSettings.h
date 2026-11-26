@@ -62,6 +62,12 @@ struct ShadingSettings
 	
 	float bloomTresshold = 0.5;
 	float bloomMultiplier = 0.5;
+	// The plain sky's glow over the world (2026-11-26): 0 (the default) the
+	// sky is kept out of the bloom, so its blue haze no longer washes over
+	// the trees and hills in front of it and their colors stay clear (the
+	// sky keeps its own glow); 1 as before, the whole sky glowing over
+	// everything.
+	int skyGlowOnWorld = 0;
 
 	float exposure = 0;
 	float fogGradient = 16.f;

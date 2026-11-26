@@ -26,6 +26,10 @@ struct BloomUniforms {
     // z u_multiplier (already / 10000), w how much the sun shines into the
     // lens (Renderer::sunGlare), which lights the lens dirt.
     params: vec4f,
+    // x 1: the plain sky kept out of the glow (the Sky glow on world
+    // setting off), y the gain of the sky's own glow put back onto the sky
+    // in fs_apply (the blur's gain over a wide even area). zw unused.
+    sky: vec4f,
 };
 @group(0) @binding(0) var<uniform> bloom: BloomUniforms;
 @group(0) @binding(1) var source: texture_2d<f32>;
@@ -59,15 +63,37 @@ fn tap(uv: vec2f) -> vec3f {
 }
 
 // filterBloomData.frag: what is bright enough, tone mapped and scaled down.
-@fragment
-fn fs_filter(in: BloomOutput) -> @location(0) vec4f {
-    let c = textureSampleLevel(source, sourceSampler, in.uv, 0.0).rgb;
+fn filtered(c: vec3f) -> vec3f {
     let lightIntensity = dot(c, vec3f(0.2126, 0.7152, 0.0722));
     let threshold = bloom.params.y;
     if (lightIntensity * bloom.params.x > threshold) {
-        return vec4f(reinhard(c) * bloom.params.z * (1.0 / threshold) * 1.2, 1.0);
+        return reinhard(c) * bloom.params.z * (1.0 / threshold) * 1.2;
     }
-    return vec4f(0.0, 0.0, 0.0, 1.0);
+    return vec3f(0.0);
+}
+
+// The depth at uv (1 where only the sky was drawn).
+fn depthAt(uv: vec2f) -> f32 {
+    let depthSize = textureDimensions(sceneDepth);
+    return textureLoad(sceneDepth, min(vec2u(uv * vec2f(depthSize)), depthSize - 1u), 0);
+}
+
+// With the threshold this low nearly every pixel glows a little, and the
+// blur spreads the sum wide: over the whole sky, a blue haze laid on all
+// that stands in front of it, as bright as a dark red tree's leaves
+// themselves, so they went mauve (the user's snapshots of 2026-11-26).
+// With bloom.sky.x on, the sky glows only by what is brighter than the
+// plain sky behind it (the sky pass's own copy): the sun and moon, the
+// god rays' sources; the plain sky's own glow is put back onto the sky
+// alone in fs_apply. The ground's glow is kept.
+@fragment
+fn fs_filter(in: BloomOutput) -> @location(0) vec4f {
+    let c = textureSampleLevel(source, sourceSampler, in.uv, 0.0).rgb;
+    if (bloom.sky.x > 0.5 && depthAt(in.uv) == 1.0) {
+        let sky = textureSampleLevel(skyCopy, sourceSampler, in.uv, 0.0).rgb;
+        return vec4f(max(filtered(c) - filtered(sky), vec3f(0.0)), 1.0);
+    }
+    return vec4f(filtered(c), 1.0);
 }
 
 // filterDown.frag: five overlapping 2x2 boxes, the middle one weighted most.
@@ -150,6 +176,8 @@ fn fs_blur(in: BloomOutput) -> @location(0) vec4f {
 @group(0) @binding(4) var dirtSampler: sampler; // nearest (gl2d's pixelated)
 @group(0) @binding(5) var godRays: texture_2d<f32>;
 @group(0) @binding(6) var sceneDepth: texture_depth_2d;
+// The sky pass's own copy of the sky (2026-11-26; also read by fs_filter).
+@group(0) @binding(7) var skyCopy: texture_2d<f32>;
 
 fn addLensBlur(c: vec3f, presence: f32, strength: f32) -> vec3f {
     return reinhard(c * presence) * strength;
@@ -164,8 +192,13 @@ fn fs_apply(in: BloomOutput) -> @location(0) vec4f {
     var c = textureSample(source, sourceSampler, in.uv).rgb;
     let dirtIntensity = textureSample(lensDirt, dirtSampler, dirtUv).rgb;
     let ssgr = textureSample(godRays, sourceSampler, in.uv).rgb;
-    let depthSize = textureDimensions(sceneDepth);
-    let depth = textureLoad(sceneDepth, min(vec2u(in.uv * vec2f(depthSize)), depthSize - 1u), 0);
+    let depth = depthAt(in.uv);
+
+    // The plain sky's own glow, kept out of the blur (fs_filter), put back
+    // onto the sky alone: the glow an even field of it would give.
+    if (bloom.sky.x > 0.5 && depth == 1.0) {
+        c += filtered(textureSampleLevel(skyCopy, sourceSampler, in.uv, 0.0).rgb) * bloom.sky.y;
+    }
 
     c = min(c, vec3f(2.0));
     // GL lit the dirt by any bright pixel, so it showed over all the sky;

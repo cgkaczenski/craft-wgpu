@@ -59,6 +59,14 @@ namespace
 		glm::vec3 popColor = glm::vec3(1.f, 0.25f, 0.15f); float popAmount = 0; float popWidth = 50;
 		float density = 0;
 		float printFilm = 0, halation = 0, halationSize = 10, halationThreshold = 0.3f;
+		// Hue vs saturation's eight points (red, orange, yellow, green,
+		// cyan, blue, purple, magenta); flat unless a preset bends it. The
+		// other two hue curves stay flat in every preset.
+		float hueSat[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+		// Pop colors 2 and 3, off in most presets (they come as the
+		// settings' defaults then); a color is used only with an amount.
+		glm::vec3 pop2Color = glm::vec3(0.f); float pop2Amount = 0, pop2Width = 50;
+		glm::vec3 pop3Color = glm::vec3(0.f); float pop3Amount = 0, pop3Width = 50;
 	};
 
 	// ShadingSettings' defaults for the three hues: used where a preset
@@ -110,6 +118,24 @@ namespace
 			coolHue, 0,  goldHue, 0,  warmHue, 0,  0.85f,
 			-0.5f,  {1.f, 0.3f, 0.12f}, 0.6f, 60.f,  0.4f,
 			0.5f, 0.5f, 10.f, 0.3f},
+		// 2026-11-26, found with the user on the test2 plains at noon: the
+		// world muted to about half, then Hue vs saturation turns the red
+		// trees, the grass, the water and the sky back up, while the dirt,
+		// dry grass, sand and stone stay quiet; a little contrast, and
+		// density for richer strong colors. The three pop colors are the
+		// user's own saved ones the look was found on: pink-red on the
+		// leaves (346 degrees), yellow-green on the grass (80), a little
+		// blue.
+		{"Muted, vivid accents", "A quiet, muted world with a few strong colors: the red trees,\n"
+			"green grass, blue sky and water stay vivid while dirt, dry grass,\n"
+			"sand and stone go a soft grey-brown (Hue vs saturation does it).",
+			0, 0,  0.12f, 0, 0,  0, 0, 0,
+			coolHue, 0,  goldHue, 0,  warmHue, 0,  0.45f,
+			0,  {1.f, 0.15f, 0.367f}, 0.7f, 50.f,  0.25f,
+			0, 0, 10.f, 0.3f,
+			{2.f, 0.8f, 1.f, 2.f, 2.f, 1.6f, 1.f, 1.6f},
+			{0.2f, 0.5f, 1.f}, 0.19f, 50.f,
+			{0.756f, 1.f, 0.3f}, 1.f, 50.f},
 	};
 	constexpr int lookCount = sizeof(looks) / sizeof(looks[0]);
 
@@ -131,16 +157,25 @@ namespace
 
 	bool sameLook(const ShadingSettings &s, const Look &b)
 	{
-		// The presets have one pop color, the first; the other two off.
-		const bool samePop = near(s.gradePopAmount[0], b.popAmount) && (b.popAmount <= 0.f
-			|| (near(s.gradePopWidth[0], b.popWidth) && near(s.gradePopColor[0].r, b.popColor.r)
-				&& near(s.gradePopColor[0].g, b.popColor.g) && near(s.gradePopColor[0].b, b.popColor.b)))
-			&& near(s.gradePopAmount[1], 0.f) && near(s.gradePopAmount[2], 0.f);
+		// Each pop color as the preset has it (a color and width count only
+		// with an amount).
+		auto samePopAt = [&](int i, glm::vec3 color, float amount, float width)
+		{
+			return near(s.gradePopAmount[i], amount) && (amount <= 0.f
+				|| (near(s.gradePopWidth[i], width) && near(s.gradePopColor[i].r, color.r)
+					&& near(s.gradePopColor[i].g, color.g) && near(s.gradePopColor[i].b, color.b)));
+		};
+		const bool samePop = samePopAt(0, b.popColor, b.popAmount, b.popWidth)
+			&& samePopAt(1, b.pop2Color, b.pop2Amount, b.pop2Width)
+			&& samePopAt(2, b.pop3Color, b.pop3Amount, b.pop3Width);
 		const bool sameHalation = near(s.gradeHalation, b.halation)
 			&& (b.halation <= 0.f || (near(s.gradeHalationSize, b.halationSize)
 				&& near(s.gradeHalationThreshold, b.halationThreshold)));
-		// No preset bends the hue curves.
-		const bool flat = flatCurve(s.gradeHueShift, 0.f) && flatCurve(s.gradeHueSat, 1.f) && flatCurve(s.gradeHueLum, 0.f);
+		// No preset bends Hue vs hue or Hue vs luminance; Hue vs saturation
+		// is the preset's own (flat in most).
+		bool sameSat = true;
+		for (int i = 0; i < 8; i++) { sameSat = sameSat && near(s.gradeHueSat[i], b.hueSat[i]); }
+		const bool flat = flatCurve(s.gradeHueShift, 0.f) && sameSat && flatCurve(s.gradeHueLum, 0.f);
 		return flat && samePop && sameHalation && near(s.gradePrintFilm, b.printFilm)
 			&& near(s.gradeColorBoost, b.colorBoost) && near(s.gradeDensity, b.density) && near(s.gradeWarmth, b.warmth) && near(s.gradeTint, b.tint) && near(s.gradeContrast, b.contrast)
 			&& near(s.gradeToe, b.toe) && near(s.gradeShoulder, b.shoulder) && near(s.gradeShadows, b.shadows)
@@ -227,7 +262,7 @@ void applyPreset(ShadingSettings &s, int preset)
 	s.gradeHighlightAmount = l.highlightAmount;
 	s.gradeSaturation = l.saturation;
 	s.gradeColorBoost = l.colorBoost;
-	// The first pop color the preset's; the other two off, as they come.
+	// The pop colors the preset's; those it leaves off as they come.
 	const ShadingSettings d;
 	for (int i = 0; i < 3; i++)
 	{
@@ -238,12 +273,15 @@ void applyPreset(ShadingSettings &s, int preset)
 	s.gradePopColor[0] = l.popColor;
 	s.gradePopAmount[0] = l.popAmount;
 	s.gradePopWidth[0] = l.popWidth;
+	if (l.pop2Amount > 0.f) { s.gradePopColor[1] = l.pop2Color; s.gradePopAmount[1] = l.pop2Amount; s.gradePopWidth[1] = l.pop2Width; }
+	if (l.pop3Amount > 0.f) { s.gradePopColor[2] = l.pop3Color; s.gradePopAmount[2] = l.pop3Amount; s.gradePopWidth[2] = l.pop3Width; }
 	s.gradeDensity = l.density;
 	s.gradePrintFilm = l.printFilm;
 	s.gradeHalation = l.halation;
 	s.gradeHalationSize = l.halationSize;
 	s.gradeHalationThreshold = l.halationThreshold;
 	flattenCurves(s);
+	for (int i = 0; i < 8; i++) { s.gradeHueSat[i] = l.hueSat[i]; }
 }
 
 int matchingPreset(const ShadingSettings &s)

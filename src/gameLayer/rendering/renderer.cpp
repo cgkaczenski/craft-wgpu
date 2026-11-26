@@ -2605,7 +2605,14 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		else if (target < reach) { reach = std::max(target, reach - 160.f * deltaTime); }
 		else { reach = std::min(target, reach + 20.f * deltaTime); }
 		lighting.fogReach = std::max(reach, 24.f);
-		lighting.horizonFogStart = glm::mix(0.92f, 0.15f, glm::clamp(getShadingSettings().horizonFog, 0.f, 1.f));
+		// OURCRAFT_HORIZON_FOG=0..1 holds the Horizon fog setting for test runs.
+		static const float horizonFogFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_HORIZON_FOG");
+			return env ? (float)std::atof(env) : -1.f;
+		}();
+		const float horizonFog = horizonFogFromEnvironment >= 0.f ? horizonFogFromEnvironment : getShadingSettings().horizonFog;
+		lighting.horizonFogStart = glm::mix(0.92f, 0.15f, glm::clamp(horizonFog, 0.f, 1.f));
 	}
 	lighting.fogGradient = getShadingSettings().fogGradient;
 	lighting.underWater = underWater;
@@ -2794,6 +2801,14 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		lighting.bloomExposure = shadingSettings.exposure;
 		lighting.bloomThreshold = underWater ? threshold / 2 : threshold;
 		lighting.bloomMultiplier = multiplier / 10000.f;
+		// OURCRAFT_SKY_GLOW=0|1 holds the Sky glow on world setting for test runs.
+		static const int skyGlowFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SKY_GLOW");
+			return env ? std::atoi(env) : -1;
+		}();
+		lighting.skyGlowOnWorld = (skyGlowFromEnvironment >= 0 ? skyGlowFromEnvironment
+			: getShadingSettings().skyGlowOnWorld) != 0;
 	}
 	lighting.lensDirtTexture = programData.lensDirtTexture.id;
 	lighting.lensDirtGlare = sunGlare;

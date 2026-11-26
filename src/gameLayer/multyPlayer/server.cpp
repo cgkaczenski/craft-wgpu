@@ -1308,8 +1308,12 @@ std::string executeServerCommand(std::uint64_t cid, const char *command)
 			return "Invalid command!";
 		}
 
-		// Milestone G1: the world clock. /time, /time set <0..1 or a name>,
-		// /time stop, /time start, /time length <minutes per day>.
+		// Milestone G1: the world clock. /time alone reports it; after it, in
+		// any order and any number (2026-11-26): a time of day (0..1, or
+		// sunrise, day, noon, sunset, night, midnight; "set" before it is
+		// optional), freeze (or stop) to hold the clock, unfreeze (or start)
+		// to let it run, and length <minutes per day>. "/time noon freeze"
+		// sets noon and holds it there.
 		if (consumeStringToken("time"))
 		{
 			auto &clock = getServerWorldClock();
@@ -1318,71 +1322,78 @@ std::string executeServerCommand(std::uint64_t cid, const char *command)
 				char text[128] = {};
 				std::snprintf(text, sizeof(text), "Time of day %.3f, day %d, %.1f minutes a day%s",
 					clock.dayTime(), (int)(clock.worldSeconds / std::max(clock.dayLengthSeconds, 1.f)),
-					clock.dayLengthSeconds / 60.f, clock.dayCycle ? "" : ", stopped");
+					clock.dayLengthSeconds / 60.f, clock.dayCycle ? "" : ", frozen");
 				return std::string(text);
 			};
+			const char *usage = "Usage: /time [set] [0..1, sunrise, day, noon, sunset, night or midnight]"
+				" [freeze or unfreeze] [length <minutes>]";
 
-			if (isEof()) { return report(); }
-
-			if (consumeStringToken("set"))
+			const struct { const char *name; float time; } named[] =
 			{
-				const struct { const char *name; float time; } named[] =
-				{
-					{"sunrise", 0.f}, {"day", 0.1f}, {"noon", 0.25f},
-					{"sunset", 0.5f}, {"night", 0.6f}, {"midnight", 0.75f},
-				};
+				{"sunrise", 0.f}, {"day", 0.1f}, {"noon", 0.25f},
+				{"sunset", 0.5f}, {"night", 0.6f}, {"midnight", 0.75f},
+			};
+
+			while (!isEof())
+			{
+				if (consumeStringToken("set")) { continue; }
 
 				double number = 0;
-				bool found = false;
 				if (consumeNumber(&number))
 				{
-					found = number >= 0 && number <= 1;
+					if (number < 0 || number > 1) { return usage; }
+					clock.setDayTime((float)number);
+					serverWorldClockChanged() = true;
+					continue;
 				}
-				else
+
+				bool isName = false;
+				for (auto &n : named)
 				{
-					for (auto &n : named)
+					if (consumeStringToken(n.name))
 					{
-						if (consumeStringToken(n.name)) { number = n.time; found = true; break; }
+						clock.setDayTime(n.time);
+						serverWorldClockChanged() = true;
+						isName = true;
+						break;
 					}
 				}
-				if (!found) { return "Usage: /time set <0..1, sunrise, day, noon, sunset, night or midnight>"; }
+				if (isName) { continue; }
 
-				clock.setDayTime((float)number);
-				serverWorldClockChanged() = true;
-				return report();
-			}
-
-			if (consumeStringToken("stop"))
-			{
-				clock.dayCycle = 0;
-				serverWorldClockChanged() = true;
-				return report();
-			}
-
-			if (consumeStringToken("start"))
-			{
-				clock.dayCycle = 1;
-				serverWorldClockChanged() = true;
-				return report();
-			}
-
-			if (consumeStringToken("length"))
-			{
-				double minutes = 0;
-				if (!consumeNumber(&minutes) || minutes < 0.1 || minutes > 24 * 60)
+				if (consumeStringToken("freeze") || consumeStringToken("stop"))
 				{
-					return "Usage: /time length <minutes per day, 0.1 to 1440>";
+					clock.dayCycle = 0;
+					serverWorldClockChanged() = true;
+					continue;
 				}
-				// The same time of day at the new length.
-				const float dayTime = clock.dayTime();
-				const double days = std::floor(clock.worldSeconds / std::max(clock.dayLengthSeconds, 1.f));
-				clock.dayLengthSeconds = (float)(minutes * 60);
-				clock.worldSeconds = (days + dayTime) * clock.dayLengthSeconds;
-				serverWorldClockChanged() = true;
-				return report();
+
+				if (consumeStringToken("unfreeze") || consumeStringToken("start"))
+				{
+					clock.dayCycle = 1;
+					serverWorldClockChanged() = true;
+					continue;
+				}
+
+				if (consumeStringToken("length"))
+				{
+					double minutes = 0;
+					if (!consumeNumber(&minutes) || minutes < 0.1 || minutes > 24 * 60)
+					{
+						return "Usage: /time length <minutes per day, 0.1 to 1440>";
+					}
+					// The same time of day at the new length.
+					const float dayTime = clock.dayTime();
+					const double days = std::floor(clock.worldSeconds / std::max(clock.dayLengthSeconds, 1.f));
+					clock.dayLengthSeconds = (float)(minutes * 60);
+					clock.worldSeconds = (days + dayTime) * clock.dayLengthSeconds;
+					serverWorldClockChanged() = true;
+					continue;
+				}
+
+				return usage;
 			}
 
-			return "Usage: /time [set <time>, stop, start, length <minutes>]";
+			return report();
 		}
 
 		// Milestone G1b: /lightning [distance in blocks], a strike that far from
