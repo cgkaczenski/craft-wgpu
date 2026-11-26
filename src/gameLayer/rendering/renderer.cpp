@@ -2293,25 +2293,44 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		//std::cout << skyLightIntensity << "\n";
 	}
 
+	// The light's colours through the day (2026-11-26): day by day, the
+	// sunset's orange while the sun is up near the horizon, then once it is
+	// down a blue hour (dusk) that the orange gives way to fast, then night.
+	// Before sunrise the same backwards. Night and dusk are cool but not
+	// saturated, as moonlight looks: a saturated blue left green and red
+	// things black and turned white ones cyan. Day's values are as before,
+	// so noon looks the same. The sky levels and the sky itself keep
+	// doDayLightCalculations' mix.
+	auto lightThroughDay = [dayTime](glm::vec3 day, glm::vec3 twilight, glm::vec3 dusk, glm::vec3 night)
+	{
+		if (dayTime <= 0.25f) { return glm::mix(twilight, day, std::powf(dayTime / 0.25f, 0.5f)); }
+		if (dayTime <= 0.50f) { return glm::mix(day, twilight, std::powf((dayTime - 0.25f) / 0.25f, 2.f)); }
+		// After sunset 0 (the sun just down) .. 1 (the middle of the night),
+		// and before sunrise the same, mirrored.
+		const float x = dayTime <= 0.75f ? (dayTime - 0.5f) / 0.25f : (1.f - dayTime) / 0.25f;
+		constexpr float duskAt = 0.12f; // about a hundredth of the day after sunset
+		const glm::vec3 evening = glm::mix(twilight, dusk, glm::smoothstep(0.f, duskAt, x));
+		return glm::mix(evening, night, std::powf(glm::clamp((x - duskAt) / (1.f - duskAt), 0.f, 1.f), 0.5f));
+	};
+
 	glm::vec3 sunLightColor = {1,1,1};
 	{
+		glm::vec3 day(1.5f);
+		glm::vec3 twilight = (glm::vec3(255, 159, 107) / 255.f) * 0.3f;
+		glm::vec3 dusk = glm::vec3(0.50f, 0.55f, 0.75f) * 0.20f;
+		glm::vec3 night = glm::vec3(0.60f, 0.70f, 0.95f) * 0.20f; // the moon
 
-		glm::vec3 daySkyLight(1.5f);
-		glm::vec3 nightSkyLight = (glm::vec3(47, 135, 244) / 255.f) * 0.2f;
-		glm::vec3 twilightLight = (glm::vec3(255, 159, 107) / 255.f) * 0.3f;
-		
-		sunLightColor = doDayLightCalculations(daySkyLight, nightSkyLight, twilightLight)
-			* weather.sunStrength;
+		sunLightColor = lightThroughDay(day, twilight, dusk, night) * weather.sunStrength;
 	}
 
 	glm::vec3 ambientColor = {1,1,1};
 	{
-		glm::vec3 daySkyLight(1.0f);
-		glm::vec3 nightSkyLight = (glm::vec3(47, 135, 244) / 255.f) * 0.6f;
-		glm::vec3 twilightLight = (glm::vec3(255, 159, 107) / 255.f) * 0.7f;
+		glm::vec3 day(1.0f);
+		glm::vec3 twilight = (glm::vec3(255, 159, 107) / 255.f) * 0.7f;
+		glm::vec3 dusk = glm::vec3(0.45f, 0.55f, 0.85f) * 1.0f;
+		glm::vec3 night = glm::vec3(0.50f, 0.60f, 0.85f) * 0.55f;
 
-		ambientColor = doDayLightCalculations(daySkyLight, nightSkyLight, twilightLight)
-			* weather.ambientStrength;
+		ambientColor = lightThroughDay(day, twilight, dusk, night) * weather.ambientStrength;
 	}
 
 	
