@@ -36,6 +36,22 @@ Why the order matters:
 - **The tone mapper** decides how bright things roll off into white, and how colors fade as they get very bright. Changing it changes the whole character of the picture.
 - **After the tone mapper**, the picture is what the screen shows, 0 to 1. This is where a colorist's controls make sense: "lift the blacks", "pull down the whites", "push the shadows toward teal". Black stays black and white stays white unless a control is about them.
 
+## Red, green and blue separately
+
+Ten controls have a value for each color channel: **Exposure**, **Contrast**, **Midpoint** and **Brightness** in the Balance, and the Look's **Contrast**, **Toe**, **Shoulder**, **Shadows (lift)**, **Midtones (gamma)** and **Highlights (gain)**. The small box before each one links the channels, and it starts ticked, so each is one slider that moves red, green and blue together, as before. Untick it and the control splits into three tinted sliders (R, G, B). Ticking it again sets all three to their average. A control whose channels differ always shows split. The presets set every channel alike, and changing one channel shows "(changed)" by the preset name.
+
+![The panel with Contrast and Shadows (lift) split](colorGrading/panel-channels.jpg)
+
+Using a control on one channel colors the picture *by brightness*, which a filter or white balance can't do. A contrast that is stronger in blue gives cool, blue highlights and a bluer sky over warmer, deeper shadows. Lifting only blue's black gives a cool, matte shadow:
+
+| All channels linked | Look contrast R 0.1, G 0.15, B 0.5 | Shadows (lift) B 0.07, G 0.02; Highlights (gain) R 0.04 |
+|---|---|---|
+| ![](colorGrading/channels-linked.jpg) | ![](colorGrading/channels-contrast-blue.jpg) | ![](colorGrading/channels-lift-blue.jpg) |
+
+Keep channel differences small (a few hundredths for lift, a tenth or two for contrast): the eye sees a channel tint long before it sees a brightness change.
+
+Not split: **Temperature**, **Tint**, **Warmth**, **Green-magenta** and the **Color filter** are color controls already. **Saturation**, **Vignette**, **Aberration** and **Grain** have no meaning per channel. **Sharpen** is left whole on purpose: sharpening one channel more than the others puts colored fringes on every edge. The **base adjustments** (Gamma, boosts) stay single: they are older controls that are also in the Settings menu, and the Look's Midtones (gamma) now does a per-channel gamma.
+
 ## 1. Balance (before the tone mapper)
 
 | Ungraded | Exposure 1.8 | Exposure 0.55 |
@@ -182,7 +198,7 @@ What is in each (warmth / contrast, toe, shoulder / shadows, midtones, highlight
 2. **Balance.** Find something white or grey in the world (snow, birch, stone, clouds). Move **Temperature** and **Tint** until it looks neutral, then set **Exposure** so the ground sits mid-way and the sky is bright but still blue. Check at noon *and* at sunset: a balance should work in both.
 3. **Shape the light (the Look's curve and levels).** Add a little **Contrast** (0.1 to 0.3). If the shadows are muddy, raise **Midtones** a touch rather than the exposure. Decide on the blacks: deep (toe right) or soft (shadows lift right).
 4. **Add color.** Choose a **shadow color** and a **highlight color**, usually opposites on the wheel or warm-over-cool. Start each at 0.1 and raise it slowly. Then set **Look saturation**.
-5. **Finish.** A little vignette (0.15 to 0.3), sharpening at 0.3 to 0.5, and grain at 0.2 to 0.4 if you want a filmic texture.
+5. **Finish.** A little vignette (0.15 to 0.3), sharpening near at 0.4 to 0.8 with far at 0 to 0.3, and grain at 0.2 to 0.4 if you want a filmic texture.
 6. **Compare often.** Untick **On** to see where you started. Look away for a minute and come back: eyes adapt to a tint within seconds, so a grade that feels right after five minutes of staring is usually too strong. When in doubt, halve it.
 
 Rules of thumb:
@@ -197,7 +213,7 @@ Rules of thumb:
 |---|---|
 | ![](colorGrading/aberration-03.jpg) | ![](colorGrading/aberration.jpg) |
 
-| Film grain 0.3 | Sharpen 1 (left: off), 3x zoom on leaves |
+| Film grain 0.3 | Sharpen 1 everywhere (left: off), 3x zoom on leaves |
 |---|---|
 | ![](colorGrading/grain-03.jpg) | ![](colorGrading/zoom-sharpen.jpg) |
 
@@ -208,16 +224,43 @@ Rules of thumb:
 | ![](colorGrading/vignette.jpg) |
 
 - **Vignette** darkens the corners and draws the eye to the middle. 0.15 to 0.3 is subtle, and 0.7 (above) is heavy.
-- **Sharpen** is AMD's contrast-adaptive sharpening. It brings back texture detail that anti-aliasing softens, and sharpens less where there is already strong contrast, so edges don't get halos. 0.3 to 0.5 is a good everyday value. Even 1 shows no halos.
+- **Sharpen** is AMD's contrast-adaptive sharpening. It brings back texture detail that anti-aliasing softens, and sharpens less where there is already strong contrast, so edges don't get halos. It goes by distance from the camera (see below).
 - **Aberration** is the color fringing of a cheap lens: red pushed outward and blue inward, growing with the square of the distance from the middle. It is zero at the centre and round on a wide screen, and each color is spread over a short streak so the fringe is soft. 1 is 12 pixels at the corners at 1080 lines. 0.2 to 0.4 is believable.
 - **Film grain** is soft grey specks about 1.5 pixels across, a new pattern 24 times a second (film's rate). It is strongest in the mid tones, with none on pure black or white. 0.2 to 0.4 gives texture without noise.
 - **Bloom** is the glow around bright things. **FXAA** smooths jagged edges.
 
 With the PSX look on (in snow, by default), sharpen, grain and FXAA are skipped so the PSX grid stays crisp.
 
+### Sharpening by distance
+
+Four controls set how sharp each part of the world is, by its distance from the camera:
+
+- **Sharpen near**: the strength up close (default 0.6).
+- **Sharpen far**: the strength far away and on the sky (default 0, off).
+- **Near up to**: everything closer than this many blocks gets the near strength (default 8).
+- **Far from**: from this many blocks on, only the far strength is left (default 40). Between the two the strength fades smoothly, so no line shows in the world. The wider the gap, the softer the change.
+
+Strengths go from 0 to 2. At 1 the sharpening is CAS's strongest; past 1 its effect is pushed further. At 1.5 to 2, block textures start to look gritty. Set Sharpen near and Sharpen far the same to get the old, even sharpening.
+
+Why keep the far world soft: far grass and leaves already shimmer a little as the TAA works, and sharpening makes that stronger. In a still view of the meadow (1920x1080, grass sway off), the far grass changed by 1.0 levels (of 255) per pixel from one frame to the next with sharpening off. Even sharpening raised that to 1.7 at 1 and 2.4 at 2. The default near-sharp, far-off setting kept it at 1.2.
+
+| Near grass, 2x: off / 0.6 everywhere / by distance (default) |
+|---|
+| ![](colorGrading/sharpen-distance-near.jpg) |
+
+| Far trees, 2x: off / 0.6 everywhere / by distance (default) |
+|---|
+| ![](colorGrading/sharpen-distance-far.jpg) |
+
+Each pixel is judged by the nearest depth around it, so the outline of a near thing against the sky keeps a steady strength while the TAA jitters. The hand and the held item (within 1.5 blocks) get at most 0.5, whatever Sharpen near says: their few big texels gain nothing, and sharpened hard their flat faces show fine stripes. The cap fades out by 2.5 blocks, so a wall you stand against shows no line.
+
+| The held sword, 2x: off / Sharpen near 2 with no hand cap / Sharpen near 2 (the hand capped) |
+|---|
+| ![](colorGrading/sharpen-hand.jpg) |
+
 ## For scripted screenshots
 
-`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 7 Black and white).
+`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 7 Black and white). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time.
 
 ## Credits
 

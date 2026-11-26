@@ -2761,9 +2761,9 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		lighting.tonemapper = cc.tonemapper;
 		lighting.vignette = cc.vignette;
 		const bool on = cc.colorCorrection != 0;
-		lighting.ccExposure = on ? cc.ccExposure : 1.f;
-		lighting.ccBrightness = on ? cc.ccBrightness : 0.f;
-		lighting.ccContrast = on ? cc.ccContrast : 1.f;
+		lighting.ccExposure = on ? cc.ccExposure : glm::vec3(1.f);
+		lighting.ccBrightness = on ? cc.ccBrightness : glm::vec3(0.f);
+		lighting.ccContrast = on ? cc.ccContrast : glm::vec3(1.f);
 		lighting.ccMidpoint = cc.ccMidpoint;
 		// The look's warmth and tint go on top of the white balance.
 		lighting.ccBalance = on ? colorCorrection::whiteBalanceScale(
@@ -2771,7 +2771,10 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 			: glm::vec3(1.f);
 		colorCorrection::gradeUniforms(on ? cc : ::ShadingSettings(), lighting);
 		lighting.ccFilter = on ? cc.ccFilter * cc.ccFilterIntensity : glm::vec3(1.f);
-		lighting.sharpen = on ? cc.sharpen : 0.f;
+		lighting.sharpenNear = on ? cc.sharpenNear : 0.f;
+		lighting.sharpenFar = on ? cc.sharpenFar : 0.f;
+		lighting.sharpenNearDistance = cc.sharpenNearDistance;
+		lighting.sharpenFarDistance = cc.sharpenFarDistance;
 		lighting.chromaticAberration = on ? cc.chromaticAberration : 0.f;
 		lighting.filmGrain = on ? cc.filmGrain : 0.f;
 	}

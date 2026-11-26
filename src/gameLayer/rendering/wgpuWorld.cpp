@@ -253,20 +253,34 @@ namespace
 		// The PSX look: x 1 on, yz the grid it draws on (pixels across and down), w how far indoors.
 		glm::vec4 psx;
 		// Color correction (rendering/colorCorrection.h), identity when off.
-		glm::vec4 correct; // exposure, brightness, contrast, contrast's midpoint
+		// Per channel (rgb): exposure, brightness, contrast, contrast's midpoint.
+		glm::vec4 ccExposure;
+		glm::vec4 ccBrightness;
+		glm::vec4 ccContrast;
+		glm::vec4 ccMidpoint;
 		glm::vec4 balance; // the white balance's LMS scale, w 1 when not identity
 		glm::vec4 colorFilter; // the color filter, already * its intensity
-		// sharpen, chromatic aberration, film grain (0..1 each), w 1: FXAA
-		// (the last pass runs for FXAA or the sharpening).
+		// x 1: the sharpening runs, chromatic aberration, film grain (0..1
+		// each), w 1: FXAA (the last pass runs for FXAA or the sharpening).
 		glm::vec4 finish;
+		// The sharpening by distance: near and far strength (0..2), the
+		// distances (blocks) where the near one starts fading and only the
+		// far one is left.
+		glm::vec4 sharpen;
+		// The camera's near and far planes (the depth to distance), zw unused.
+		glm::vec4 planes;
 		// The look after the tone mapper (colorCorrection.h's grade).
-		glm::vec4 gradeCurve;  // toe, shoulder, saturation, w 1: on
-		glm::vec4 gradeLevels; // lift, gamma's exponent, gain
+		glm::vec4 gradeCurve;  // z saturation, w 1: on
+		glm::vec4 gradeToe;    // rgb per channel
+		glm::vec4 gradeShoulder;
+		glm::vec4 gradeLift;
+		glm::vec4 gradeGamma;  // gamma's exponent
+		glm::vec4 gradeGain;
 		glm::vec4 shadowTint;  // rgb each range's hue push (zero brightness)
 		glm::vec4 midtoneTint;
 		glm::vec4 highlightTint;
 	};
-	static_assert(sizeof(PostUniforms) == 336, "must match post.wgsl's PostUniforms");
+	static_assert(sizeof(PostUniforms) == 480, "must match post.wgsl's PostUniforms");
 
 	// Milestone 16: bloom.wgsl's BloomUniforms.
 	struct BloomUniforms
@@ -4246,18 +4260,20 @@ namespace
 
 		// The post passes' groups (milestone 15): each the uniforms, its
 		// source, the sampler.
+		// (And the world's depth, for the sharpening by distance.)
 		auto postGroup = [&](TextureView sourceView, const char *label)
 		{
-			BindGroupEntry postEntries[3];
-			for (uint32_t i = 0; i < 3; i++) { postEntries[i] = Default; postEntries[i].binding = i; }
+			BindGroupEntry postEntries[4];
+			for (uint32_t i = 0; i < 4; i++) { postEntries[i] = Default; postEntries[i].binding = i; }
 			postEntries[0].buffer = w.postUniformBuffer;
 			postEntries[0].size = sizeof(PostUniforms);
 			postEntries[1].textureView = sourceView;
 			postEntries[2].sampler = w.postSampler;
+			postEntries[3].textureView = w.depthSampleView;
 			BindGroupDescriptor postDesc = Default;
 			postDesc.label = StringView(label);
 			postDesc.layout = w.postBindGroupLayout;
-			postDesc.entryCount = 3;
+			postDesc.entryCount = 4;
 			postDesc.entries = postEntries;
 			return wgpuDevice().createBindGroup(postDesc);
 		};
@@ -4584,8 +4600,8 @@ namespace
 		w.postSampler = wgpuDevice().createSampler(samplerDesc);
 		if (!w.postUniformBuffer || !w.postSampler) { return false; }
 
-		BindGroupLayoutEntry entries[3];
-		for (uint32_t i = 0; i < 3; i++)
+		BindGroupLayoutEntry entries[4];
+		for (uint32_t i = 0; i < 4; i++)
 		{
 			entries[i] = Default;
 			entries[i].binding = i;
@@ -4602,9 +4618,13 @@ namespace
 		entries[1].texture.viewDimension = TextureViewDimension::_2D;
 		entries[1].texture.multisampled = false;
 		entries[2].sampler.type = SamplerBindingType::Filtering;
+		// The world's depth (the sharpening by distance; read by textureLoad).
+		entries[3].texture.sampleType = TextureSampleType::Depth;
+		entries[3].texture.viewDimension = TextureViewDimension::_2D;
+		entries[3].texture.multisampled = false;
 		BindGroupLayoutDescriptor layoutDesc = Default;
 		layoutDesc.label = StringView("world post bind group layout");
-		layoutDesc.entryCount = 3;
+		layoutDesc.entryCount = 4;
 		layoutDesc.entries = entries;
 		w.postBindGroupLayout = wgpuDevice().createBindGroupLayout(layoutDesc);
 		if (!w.postBindGroupLayout) { return false; }
@@ -4620,6 +4640,7 @@ namespace
 		splatEntries[2] = entries[2];
 		splatEntries[2].binding = 2;
 		layoutDesc.label = StringView("world splat bind group layout");
+		layoutDesc.entryCount = 3;
 		layoutDesc.entries = splatEntries;
 		w.splatBindGroupLayout = wgpuDevice().createBindGroupLayout(layoutDesc);
 		if (!w.splatBindGroupLayout) { return false; }
@@ -7153,23 +7174,35 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	post.look = glm::vec4(effects.contrast, w.techniques.psxAverage ? 1.f : 0.f, 0.f, 0.f);
 	post.splat = glm::vec4(effects.blood, effects.waterDrops, effects.rainDrops, lighting.animationTime);
 	post.psx = lighting.psx ? glm::vec4(glm::vec3(psx), indoors) : glm::vec4(0.f);
-	post.correct = glm::vec4(lighting.ccExposure, lighting.ccBrightness, lighting.ccContrast, lighting.ccMidpoint);
+	post.ccExposure = glm::vec4(lighting.ccExposure, 0.f);
+	post.ccBrightness = glm::vec4(lighting.ccBrightness, 0.f);
+	post.ccContrast = glm::vec4(lighting.ccContrast, 0.f);
+	post.ccMidpoint = glm::vec4(lighting.ccMidpoint, 0.f);
 	post.balance = glm::vec4(lighting.ccBalance, lighting.ccBalance == glm::vec3(1.f) ? 0.f : 1.f);
 	post.colorFilter = glm::vec4(lighting.ccFilter, 0.f);
 	// FXAA would smear the PSX look's square pixels and dither; so would
 	// the sharpening and the grain.
 	const bool fxaaOn = lighting.fxaa && !lighting.psx;
-	const float sharpen = lighting.psx ? 0.f : glm::clamp(lighting.sharpen, 0.f, 1.f);
-	post.finish = glm::vec4(sharpen, glm::clamp(lighting.chromaticAberration, 0.f, 1.f),
+	const float sharpenNear = lighting.psx ? 0.f : glm::clamp(lighting.sharpenNear, 0.f, 2.f);
+	const float sharpenFar = lighting.psx ? 0.f : glm::clamp(lighting.sharpenFar, 0.f, 2.f);
+	const bool sharpen = sharpenNear > 0.f || sharpenFar > 0.f;
+	post.finish = glm::vec4(sharpen ? 1.f : 0.f, glm::clamp(lighting.chromaticAberration, 0.f, 1.f),
 		lighting.psx ? 0.f : glm::clamp(lighting.filmGrain, 0.f, 1.f), fxaaOn ? 1.f : 0.f);
+	const float sharpenFrom = std::max(lighting.sharpenNearDistance, 0.f);
+	post.sharpen = glm::vec4(sharpenNear, sharpenFar, sharpenFrom, std::max(lighting.sharpenFarDistance, sharpenFrom));
+	post.planes = glm::vec4(camera.closePlane, camera.farPlane, 0.f, 0.f);
 	post.gradeCurve = lighting.gradeCurve;
-	post.gradeLevels = lighting.gradeLevels;
+	post.gradeToe = glm::vec4(lighting.gradeToe, 0.f);
+	post.gradeShoulder = glm::vec4(lighting.gradeShoulder, 0.f);
+	post.gradeLift = glm::vec4(lighting.gradeLift, 0.f);
+	post.gradeGamma = glm::vec4(lighting.gradeGamma, 0.f);
+	post.gradeGain = glm::vec4(lighting.gradeGain, 0.f);
 	post.shadowTint = glm::vec4(lighting.gradeShadowTint, 0.f);
 	post.midtoneTint = glm::vec4(lighting.gradeMidtoneTint, 0.f);
 	post.highlightTint = glm::vec4(lighting.gradeHighlightTint, 0.f);
 	wgpuQueue().writeBuffer(w.postUniformBuffer, 0, &post, sizeof(post));
 	// The last pass (fs_fxaa): FXAA, the sharpening, or both.
-	w.fxaa = fxaaOn || sharpen > 0.f;
+	w.fxaa = fxaaOn || sharpen;
 
 	// Milestone 16: bloom's settings and lens dirt, for the composite.
 	BloomUniforms bloom;

@@ -11,6 +11,11 @@ namespace wgpuWorld { struct Lighting; }
 // grain after it. The values are in ShadingSettings (cc*, sharpen,
 // chromaticAberration, filmGrain), saved with the render settings.
 //
+// Exposure, brightness, contrast and its midpoint, and the look's contrast,
+// toe, shoulder, lift, gamma and gain each have a value per color channel
+// (2026-11-25), linked into one slider by default; the sharpening goes by
+// the distance from the camera (sharpen near and far).
+//
 // Then the look (2026-11-25): a colorist's grade on the display picture
 // after the tone mapper (post.wgsl's gradeLook): a contrast curve (toe and
 // shoulder), lift, gamma and gain, a hue for each of the shadows, midtones
@@ -54,11 +59,17 @@ namespace colorCorrection
 	// For scripted look shots: OURCRAFT_CC="exposure=1.2,temperature=0.5,..."
 	// sets these over `s` (a copy; the player's settings are never touched).
 	// Names: on, exposure, brightness, contrast, midpoint, temperature, tint,
-	// filterR, filterG, filterB, filterIntensity, saturation, sharpen,
-	// aberration, grain, vignette, tonemapper (0..4); the look's: preset (a number, applied
-	// where it is in the list, so put it first), warmth, lookTint,
-	// lookContrast, toe, shoulder, shadows, midtones, highlights,
-	// shadowAmount, midtoneAmount, highlightAmount, shadowR/G/B,
-	// midtoneR/G/B, highlightR/G/B, lookSaturation.
+	// filterR, filterG, filterB, filterIntensity, saturation, aberration,
+	// grain, vignette, tonemapper (0..4); the sharpening: sharpen (near and
+	// far alike), sharpenNear, sharpenFar, sharpenNearDistance,
+	// sharpenFarDistance; the look's: preset (a number, applied where it is
+	// in the list, so put it first), warmth, lookTint, lookContrast, toe,
+	// shoulder, shadows, midtones, highlights, shadowAmount, midtoneAmount,
+	// highlightAmount, shadowR/G/B, midtoneR/G/B, highlightR/G/B (the
+	// ranges' hues), lookSaturation.
+	// The per-channel ones (exposure, brightness, contrast, midpoint,
+	// lookContrast, toe, shoulder, shadows, midtones, highlights) set all
+	// three channels by the name alone, one with R, G or B after it:
+	// "contrastB=1.3", "shadowsR=0.05".
 	void applyTestOverrides(ShadingSettings &s);
 }

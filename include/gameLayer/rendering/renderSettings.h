@@ -190,17 +190,29 @@ struct ShadingSettings
 	// Correct), on the HDR picture before the tone mapper; every value below
 	// at its default changes nothing. F6 opens its panel in game.
 	int colorCorrection = 1;           // 0 bypassed (the panel's A/B switch)
-	float ccExposure = 1;              // multiplies the picture
-	float ccBrightness = 0;            // added to it
-	float ccContrast = 1;              // the slope about ccMidpoint
-	float ccMidpoint = 0.18f;          // the linear value contrast pivots on (mid grey)
+	// Exposure, brightness, contrast and its midpoint have a value for each
+	// of red, green and blue (2026-11-25; the panel links them by default,
+	// so the simple case is one slider). Saved as ccExposureRGB etc.; an old
+	// save's single value loads into all three.
+	glm::vec3 ccExposure = glm::vec3(1);      // multiplies the picture
+	glm::vec3 ccBrightness = glm::vec3(0);    // added to it
+	glm::vec3 ccContrast = glm::vec3(1);      // the slope about ccMidpoint
+	glm::vec3 ccMidpoint = glm::vec3(0.18f);  // the linear value contrast pivots on (mid grey)
 	float ccTemperature = 0;           // white balance: -1 cooler .. 1 warmer
 	float ccTint = 0;                  // white balance: -1 greener .. 1 more magenta
 	glm::vec3 ccFilter = glm::vec3(1); // multiplies the picture (white: none)
 	float ccFilterIntensity = 1;       // how strongly, HDR (past 1 brightens)
-	// After AcerolaFX's other passes, all off at 0: contrast-adaptive
-	// sharpening (0..1), chromatic aberration (0..1) and film grain (0..1).
-	float sharpen = 0;
+	// After AcerolaFX's other passes: contrast-adaptive sharpening (CAS),
+	// chromatic aberration (0..1) and film grain (0..1). The sharpening
+	// goes by distance (2026-11-25): sharpenNear up to sharpenNearDistance
+	// blocks from the camera, fading smoothly to sharpenFar at
+	// sharpenFarDistance and beyond (the sky too). 0..2 each (past 1 CAS's
+	// strongest, pushed further). Saved under these names; the old single
+	// `sharpen` is not read, so its 0 doesn't hide the new default.
+	float sharpenNear = 0.6f;
+	float sharpenFar = 0;
+	float sharpenNearDistance = 8;
+	float sharpenFarDistance = 40;
 	float chromaticAberration = 0;
 	float filmGrain = 0;
 
@@ -210,12 +222,15 @@ struct ShadingSettings
 	int gradePreset = 0;                 // the preset last chosen (colorCorrection::presetName)
 	float gradeWarmth = 0;               // added to ccTemperature (before the tone mapper)
 	float gradeTint = 0;                 // added to ccTint
-	float gradeContrast = 0;             // an S-curve, -1..1: toe and shoulder together
-	float gradeToe = 0;                  // the shadows' curve, -1 lifted .. 1 deeper
-	float gradeShoulder = 0;             // the highlights' curve, -1 softer .. 1 brighter
-	float gradeShadows = 0;              // lift: raises (or lowers) black, -0.2..0.2
-	float gradeMidtones = 0;             // gamma: brightens (or darkens) the mid tones, -1..1
-	float gradeHighlights = 0;           // gain: scales white, -0.5..0.5
+	// These six have a value for each of red, green and blue (2026-11-25;
+	// linked in the panel by default, the presets set all three alike).
+	// Saved as gradeContrastRGB etc.; an old save's single value loads into all three.
+	glm::vec3 gradeContrast = glm::vec3(0);   // an S-curve, -1..1: toe and shoulder together
+	glm::vec3 gradeToe = glm::vec3(0);        // the shadows' curve, -1 lifted .. 1 deeper
+	glm::vec3 gradeShoulder = glm::vec3(0);   // the highlights' curve, -1 softer .. 1 brighter
+	glm::vec3 gradeShadows = glm::vec3(0);    // lift: raises (or lowers) black, -0.2..0.2
+	glm::vec3 gradeMidtones = glm::vec3(0);   // gamma: brightens (or darkens) the mid tones, -1..1
+	glm::vec3 gradeHighlights = glm::vec3(0); // gain: scales white, -0.5..0.5
 	glm::vec3 gradeShadowColor = glm::vec3(0.2f, 0.45f, 0.8f);    // only its hue counts
 	glm::vec3 gradeMidtoneColor = glm::vec3(0.85f, 0.65f, 0.4f);
 	glm::vec3 gradeHighlightColor = glm::vec3(1.f, 0.7f, 0.35f);

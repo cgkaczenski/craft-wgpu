@@ -426,27 +426,37 @@ namespace wgpuWorld
 		bool fxaa = true;
 		// Color correction (rendering/colorCorrection.h), before the tone
 		// mapper: exposure (multiplied), brightness (added), contrast about
-		// a midpoint, the white balance as a scale in LMS (all 1: none) and
-		// the color filter already * its intensity. Then, after AcerolaFX,
-		// 0..1 each: sharpening (in the last pass), chromatic aberration
-		// and film grain (in the tone map).
-		float ccExposure = 1;
-		float ccBrightness = 0;
-		float ccContrast = 1;
-		float ccMidpoint = 0.18f;
+		// a midpoint (each per channel), the white balance as a scale in
+		// LMS (all 1: none) and the color filter already * its intensity.
+		// Then, after AcerolaFX: sharpening (in the last pass) by distance,
+		// sharpenNear (0..2) up to sharpenNearDistance blocks, fading to
+		// sharpenFar at sharpenFarDistance; chromatic aberration and film
+		// grain (0..1 each, in the tone map).
+		glm::vec3 ccExposure = {1, 1, 1};
+		glm::vec3 ccBrightness = {0, 0, 0};
+		glm::vec3 ccContrast = {1, 1, 1};
+		glm::vec3 ccMidpoint = {0.18f, 0.18f, 0.18f};
 		glm::vec3 ccBalance = {1, 1, 1};
 		glm::vec3 ccFilter = {1, 1, 1};
-		float sharpen = 0;
+		float sharpenNear = 0;
+		float sharpenFar = 0;
+		float sharpenNearDistance = 8;
+		float sharpenFarDistance = 40;
 		float chromaticAberration = 0;
 		float filmGrain = 0;
 		// The look, on the display picture after the tone mapper
 		// (colorCorrection.h's grade; colorCorrection::gradeUniforms fills
-		// them), identity by default: x toe, y shoulder (-1..1, contrast
-		// already in), z saturation, w 1 when any of it is not identity;
-		// lift, gamma's exponent and gain; and the three ranges' hue pushes
-		// (zero brightness each), already * their amounts.
+		// them), identity by default: z saturation, w 1 when any of it is
+		// not identity (xy unused); per channel the toe and shoulder
+		// (-1..1, contrast already in), lift, gamma's exponent and gain; and
+		// the three ranges' hue pushes (zero brightness each), already *
+		// their amounts.
 		glm::vec4 gradeCurve = {0, 0, 1, 0};
-		glm::vec4 gradeLevels = {0, 1, 1, 0};
+		glm::vec3 gradeToe = {0, 0, 0};
+		glm::vec3 gradeShoulder = {0, 0, 0};
+		glm::vec3 gradeLift = {0, 0, 0};
+		glm::vec3 gradeGamma = {1, 1, 1};
+		glm::vec3 gradeGain = {1, 1, 1};
 		glm::vec3 gradeShadowTint = {0, 0, 0};
 		glm::vec3 gradeMidtoneTint = {0, 0, 0};
 		glm::vec3 gradeHighlightTint = {0, 0, 0};

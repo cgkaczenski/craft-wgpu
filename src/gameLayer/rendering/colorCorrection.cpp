@@ -5,11 +5,13 @@
 
 #include <glm/glm.hpp>
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 
 namespace colorCorrection
 {
@@ -93,15 +95,11 @@ namespace
 	};
 	constexpr int lookCount = sizeof(looks) / sizeof(looks[0]);
 
-	Look lookOf(const ShadingSettings &s)
-	{
-		return {"", "", s.gradeWarmth, s.gradeTint, s.gradeContrast, s.gradeToe, s.gradeShoulder,
-			s.gradeShadows, s.gradeMidtones, s.gradeHighlights,
-			s.gradeShadowColor, s.gradeShadowAmount, s.gradeMidtoneColor, s.gradeMidtoneAmount,
-			s.gradeHighlightColor, s.gradeHighlightAmount, s.gradeSaturation};
-	}
-
 	bool near(float a, float b) { return std::abs(a - b) < 0.0005f; }
+
+	// A per-channel setting matches a preset's single value when all three
+	// channels do.
+	bool near(glm::vec3 a, float b) { return near(a.r, b) && near(a.g, b) && near(a.b, b); }
 
 	// A range's hue counts only while its amount is above 0.
 	bool sameRange(glm::vec3 c1, float a1, glm::vec3 c2, float a2)
@@ -111,15 +109,15 @@ namespace
 		return near(c1.r, c2.r) && near(c1.g, c2.g) && near(c1.b, c2.b);
 	}
 
-	bool sameLook(const Look &a, const Look &b)
+	bool sameLook(const ShadingSettings &s, const Look &b)
 	{
-		return near(a.warmth, b.warmth) && near(a.tint, b.tint) && near(a.contrast, b.contrast)
-			&& near(a.toe, b.toe) && near(a.shoulder, b.shoulder) && near(a.shadows, b.shadows)
-			&& near(a.midtones, b.midtones) && near(a.highlights, b.highlights)
-			&& sameRange(a.shadowColor, a.shadowAmount, b.shadowColor, b.shadowAmount)
-			&& sameRange(a.midtoneColor, a.midtoneAmount, b.midtoneColor, b.midtoneAmount)
-			&& sameRange(a.highlightColor, a.highlightAmount, b.highlightColor, b.highlightAmount)
-			&& near(a.saturation, b.saturation);
+		return near(s.gradeWarmth, b.warmth) && near(s.gradeTint, b.tint) && near(s.gradeContrast, b.contrast)
+			&& near(s.gradeToe, b.toe) && near(s.gradeShoulder, b.shoulder) && near(s.gradeShadows, b.shadows)
+			&& near(s.gradeMidtones, b.midtones) && near(s.gradeHighlights, b.highlights)
+			&& sameRange(s.gradeShadowColor, s.gradeShadowAmount, b.shadowColor, b.shadowAmount)
+			&& sameRange(s.gradeMidtoneColor, s.gradeMidtoneAmount, b.midtoneColor, b.midtoneAmount)
+			&& sameRange(s.gradeHighlightColor, s.gradeHighlightAmount, b.highlightColor, b.highlightAmount)
+			&& near(s.gradeSaturation, b.saturation);
 	}
 
 	// A hue as a push with no brightness of its own (luma 0), of length 1,
@@ -148,12 +146,13 @@ void applyPreset(ShadingSettings &s, int preset)
 	s.gradePreset = preset;
 	s.gradeWarmth = l.warmth;
 	s.gradeTint = l.tint;
-	s.gradeContrast = l.contrast;
-	s.gradeToe = l.toe;
-	s.gradeShoulder = l.shoulder;
-	s.gradeShadows = l.shadows;
-	s.gradeMidtones = l.midtones;
-	s.gradeHighlights = l.highlights;
+	// The per-channel ones linked: all three channels alike.
+	s.gradeContrast = glm::vec3(l.contrast);
+	s.gradeToe = glm::vec3(l.toe);
+	s.gradeShoulder = glm::vec3(l.shoulder);
+	s.gradeShadows = glm::vec3(l.shadows);
+	s.gradeMidtones = glm::vec3(l.midtones);
+	s.gradeHighlights = glm::vec3(l.highlights);
 	s.gradeShadowColor = l.shadowColor;
 	s.gradeShadowAmount = l.shadowAmount;
 	s.gradeMidtoneColor = l.midtoneColor;
@@ -165,23 +164,23 @@ void applyPreset(ShadingSettings &s, int preset)
 
 int matchingPreset(const ShadingSettings &s)
 {
-	const Look now = lookOf(s);
 	// The one last chosen first, so two alike presets show the chosen one.
-	if (s.gradePreset >= 0 && s.gradePreset < lookCount && sameLook(now, looks[s.gradePreset]))
+	if (s.gradePreset >= 0 && s.gradePreset < lookCount && sameLook(s, looks[s.gradePreset]))
 	{
 		return s.gradePreset;
 	}
-	for (int i = 0; i < lookCount; i++) { if (sameLook(now, looks[i])) { return i; } }
+	for (int i = 0; i < lookCount; i++) { if (sameLook(s, looks[i])) { return i; } }
 	return -1;
 }
 
 void gradeUniforms(const ShadingSettings &s, wgpuWorld::Lighting &lighting)
 {
-	const float toe = glm::clamp(s.gradeToe + s.gradeContrast, -1.f, 1.f);
-	const float shoulder = glm::clamp(s.gradeShoulder + s.gradeContrast, -1.f, 1.f);
-	const float lift = glm::clamp(s.gradeShadows, -0.2f, 0.2f);
-	const float gammaExponent = std::exp2(-glm::clamp(s.gradeMidtones, -1.f, 1.f));
-	const float gain = 1.f + glm::clamp(s.gradeHighlights, -0.5f, 0.5f);
+	// Each per channel.
+	const glm::vec3 toe = glm::clamp(s.gradeToe + s.gradeContrast, glm::vec3(-1.f), glm::vec3(1.f));
+	const glm::vec3 shoulder = glm::clamp(s.gradeShoulder + s.gradeContrast, glm::vec3(-1.f), glm::vec3(1.f));
+	const glm::vec3 lift = glm::clamp(s.gradeShadows, glm::vec3(-0.2f), glm::vec3(0.2f));
+	const glm::vec3 gammaExponent = glm::exp2(-glm::clamp(s.gradeMidtones, glm::vec3(-1.f), glm::vec3(1.f)));
+	const glm::vec3 gain = glm::vec3(1.f) + glm::clamp(s.gradeHighlights, glm::vec3(-0.5f), glm::vec3(0.5f));
 	const float saturation = glm::clamp(s.gradeSaturation, 0.f, 2.f);
 	// At amount 1 each range's push peaks at 0.3 (of the screen's 0..1):
 	// post.wgsl weighs the shadows by L(1-L)^2, at most 4/27, the midtones
@@ -190,11 +189,16 @@ void gradeUniforms(const ShadingSettings &s, wgpuWorld::Lighting &lighting)
 	lighting.gradeShadowTint = huePush(s.gradeShadowColor, glm::clamp(s.gradeShadowAmount, 0.f, 1.f) * strongest * 27.f / 4.f);
 	lighting.gradeMidtoneTint = huePush(s.gradeMidtoneColor, glm::clamp(s.gradeMidtoneAmount, 0.f, 1.f) * strongest * 27.f / 8.f);
 	lighting.gradeHighlightTint = huePush(s.gradeHighlightColor, glm::clamp(s.gradeHighlightAmount, 0.f, 1.f) * strongest);
-	const bool on = toe != 0.f || shoulder != 0.f || lift != 0.f || gammaExponent != 1.f || gain != 1.f
+	const bool on = toe != glm::vec3(0.f) || shoulder != glm::vec3(0.f) || lift != glm::vec3(0.f)
+		|| gammaExponent != glm::vec3(1.f) || gain != glm::vec3(1.f)
 		|| saturation != 1.f || lighting.gradeShadowTint != glm::vec3(0.f)
 		|| lighting.gradeMidtoneTint != glm::vec3(0.f) || lighting.gradeHighlightTint != glm::vec3(0.f);
-	lighting.gradeCurve = glm::vec4(toe, shoulder, saturation, on ? 1.f : 0.f);
-	lighting.gradeLevels = glm::vec4(lift, gammaExponent, gain, 0.f);
+	lighting.gradeCurve = glm::vec4(0.f, 0.f, saturation, on ? 1.f : 0.f);
+	lighting.gradeToe = toe;
+	lighting.gradeShoulder = shoulder;
+	lighting.gradeLift = lift;
+	lighting.gradeGamma = gammaExponent;
+	lighting.gradeGain = gain;
 }
 
 void applyTestOverrides(ShadingSettings &s)
@@ -213,11 +217,26 @@ void applyTestOverrides(ShadingSettings &s)
 		if (equals == std::string::npos) { continue; }
 		const std::string name = item.substr(0, equals);
 		const float value = (float)std::atof(item.c_str() + equals + 1);
+		// The per-channel settings: the name alone sets all three, with R,
+		// G or B after it one channel ("contrastB=1.3").
+		const std::pair<const char *, glm::vec3 *> channels[] = {
+			{"exposure", &s.ccExposure}, {"brightness", &s.ccBrightness}, {"contrast", &s.ccContrast},
+			{"midpoint", &s.ccMidpoint}, {"lookContrast", &s.gradeContrast}, {"toe", &s.gradeToe},
+			{"shoulder", &s.gradeShoulder}, {"shadows", &s.gradeShadows}, {"midtones", &s.gradeMidtones},
+			{"highlights", &s.gradeHighlights}};
+		bool channelSet = false;
+		for (const auto &[base, setting] : channels)
+		{
+			if (name == base) { *setting = glm::vec3(value); channelSet = true; break; }
+			if (name.size() == std::strlen(base) + 1 && name.compare(0, name.size() - 1, base) == 0)
+			{
+				const char c = name.back();
+				const int channel = c == 'R' ? 0 : c == 'G' ? 1 : c == 'B' ? 2 : -1;
+				if (channel >= 0) { (*setting)[channel] = value; channelSet = true; break; }
+			}
+		}
+		if (channelSet) { continue; }
 		if (name == "on") { s.colorCorrection = value != 0.f ? 1 : 0; }
-		else if (name == "exposure") { s.ccExposure = value; }
-		else if (name == "brightness") { s.ccBrightness = value; }
-		else if (name == "contrast") { s.ccContrast = value; }
-		else if (name == "midpoint") { s.ccMidpoint = value; }
 		else if (name == "temperature") { s.ccTemperature = value; }
 		else if (name == "tint") { s.ccTint = value; }
 		else if (name == "filterR") { s.ccFilter.r = value; }
@@ -225,7 +244,12 @@ void applyTestOverrides(ShadingSettings &s)
 		else if (name == "filterB") { s.ccFilter.b = value; }
 		else if (name == "filterIntensity") { s.ccFilterIntensity = value; }
 		else if (name == "saturation") { s.toneMapSaturation = value; }
-		else if (name == "sharpen") { s.sharpen = value; }
+		// sharpen sets near and far alike: the old uniform sharpening.
+		else if (name == "sharpen") { s.sharpenNear = value; s.sharpenFar = value; }
+		else if (name == "sharpenNear") { s.sharpenNear = value; }
+		else if (name == "sharpenFar") { s.sharpenFar = value; }
+		else if (name == "sharpenNearDistance") { s.sharpenNearDistance = value; }
+		else if (name == "sharpenFarDistance") { s.sharpenFarDistance = value; }
 		else if (name == "aberration") { s.chromaticAberration = value; }
 		else if (name == "grain") { s.filmGrain = value; }
 		else if (name == "vignette") { s.vignette = value; }
@@ -233,12 +257,6 @@ void applyTestOverrides(ShadingSettings &s)
 		else if (name == "preset") { applyPreset(s, (int)value); }
 		else if (name == "warmth") { s.gradeWarmth = value; }
 		else if (name == "lookTint") { s.gradeTint = value; }
-		else if (name == "lookContrast") { s.gradeContrast = value; }
-		else if (name == "toe") { s.gradeToe = value; }
-		else if (name == "shoulder") { s.gradeShoulder = value; }
-		else if (name == "shadows") { s.gradeShadows = value; }
-		else if (name == "midtones") { s.gradeMidtones = value; }
-		else if (name == "highlights") { s.gradeHighlights = value; }
 		else if (name == "shadowAmount") { s.gradeShadowAmount = value; }
 		else if (name == "midtoneAmount") { s.gradeMidtoneAmount = value; }
 		else if (name == "highlightAmount") { s.gradeHighlightAmount = value; }
@@ -280,6 +298,72 @@ static void slider(const char *label, float *value, float low, float high, float
 	ImGui::SliderFloat(label, value, low, high, format);
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { *value = byDefault; }
 	if (tip && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", tip); }
+}
+
+// A setting with a value for each of red, green and blue. Linked (the box
+// before it ticked) it is one slider that sets all three alike; unticked,
+// three sliders, one per channel. It shows unlinked whenever the channels
+// differ (and stays so once unticked, until ticked again); ticking it sets
+// all three to their average. Right-click resets what is under the mouse.
+static std::unordered_map<const void *, bool> unlinked;
+
+static void channelSlider(const char *label, glm::vec3 &value, float low, float high, float byDefault,
+	const char *format, const char *tip)
+{
+	ImGui::PushID(label);
+	bool &split = unlinked[&value];
+	const bool alike = value.r == value.g && value.g == value.b;
+	if (!alike) { split = true; }
+	bool linked = !split;
+	// The style's frames are see-through: an unticked box would not show.
+	ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.3f, 0.3f, 0.3f, 1.f));
+	const bool changed = ImGui::Checkbox("##linked", &linked);
+	ImGui::PopStyleColor();
+	if (changed)
+	{
+		split = !linked;
+		if (linked) { value = glm::vec3((value.r + value.g + value.b) / 3.f); }
+	}
+	if (ImGui::IsItemHovered())
+	{
+		ImGui::SetTooltip("%s", linked ? "Linked: one value for red, green and blue.\nUntick to set each channel on its own."
+			: "Per channel: red, green and blue each their own value.\nTick to link them (sets all three to their average).");
+	}
+	ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
+	if (linked)
+	{
+		float v = value.r;
+		ImGui::SliderFloat(label, &v, low, high, format);
+		if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { v = byDefault; }
+		value = glm::vec3(v);
+		if (tip && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", tip); }
+	}
+	else
+	{
+		// The three share the slider's width, each tinted by its channel.
+		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+		const float each = std::max(1.f, (ImGui::CalcItemWidth() - 2.f * spacing) / 3.f);
+		const char *names[3] = { "##r", "##g", "##b" };
+		const char *prefixes[3] = { "R ", "G ", "B " };
+		const ImVec4 tints[3] = { {0.45f, 0.12f, 0.12f, 1.f}, {0.12f, 0.38f, 0.14f, 1.f}, {0.14f, 0.2f, 0.5f, 1.f} };
+		for (int c = 0; c < 3; c++)
+		{
+			if (c > 0) { ImGui::SameLine(0, spacing); }
+			ImGui::PushStyleColor(ImGuiCol_FrameBg, tints[c]);
+			ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(tints[c].x * 1.3f, tints[c].y * 1.3f, tints[c].z * 1.3f, 1.f));
+			ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(tints[c].x * 1.5f, tints[c].y * 1.5f, tints[c].z * 1.5f, 1.f));
+			ImGui::SetNextItemWidth(each);
+			const std::string channelFormat = std::string(prefixes[c]) + format;
+			ImGui::SliderFloat(names[c], &value[c], low, high, channelFormat.c_str());
+			ImGui::PopStyleColor(3);
+			if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { value[c] = byDefault; }
+			if (tip && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", tip); }
+		}
+		ImGui::SameLine(0, spacing);
+		const char *shown = std::strstr(label, "##");
+		ImGui::TextUnformatted(label, shown ? shown : nullptr);
+	}
+	ImGui::PopID();
 }
 
 static void color(const char *label, glm::vec3 &value, glm::vec3 byDefault, const char *tip = nullptr)
@@ -326,7 +410,10 @@ static void resetFinish(ShadingSettings &s)
 {
 	const ShadingSettings d;
 	s.vignette = d.vignette;
-	s.sharpen = d.sharpen;
+	s.sharpenNear = d.sharpenNear;
+	s.sharpenFar = d.sharpenFar;
+	s.sharpenNearDistance = d.sharpenNearDistance;
+	s.sharpenFarDistance = d.sharpenFarDistance;
 	s.bloom = d.bloom;
 	s.bloomMultiplier = d.bloomMultiplier;
 	s.chromaticAberration = d.chromaticAberration;
@@ -417,17 +504,19 @@ void panel()
 		ImGui::PushItemWidth(-ImGui::GetFontSize() * 11.f);
 
 		heading("1. Balance (before the tone mapper)");
-		slider("Exposure", &s.ccExposure, 0.f, 4.f, 1.f, "%.3f",
+		hint("The box before a slider links red, green and blue; untick it to set "
+			"each channel on its own.");
+		channelSlider("Exposure", s.ccExposure, 0.f, 4.f, 1.f, "%.3f",
 			"Multiplies the light (2 is twice as bright, one stop).");
 		slider("Temperature", &s.ccTemperature, -1.f, 1.f, 0.f, "%.3f",
 			"White balance: left cooler (bluer), right warmer (more orange).");
 		slider("Tint", &s.ccTint, -1.f, 1.f, 0.f, "%.3f",
 			"White balance: left greener, right more magenta.");
-		slider("Contrast", &s.ccContrast, 0.f, 3.f, 1.f, "%.3f",
+		channelSlider("Contrast", s.ccContrast, 0.f, 3.f, 1.f, "%.3f",
 			"Scene contrast: light above the midpoint is pushed up, below it down.");
-		slider("Midpoint", &s.ccMidpoint, 0.01f, 1.f, 0.18f, "%.3f",
+		channelSlider("Midpoint", s.ccMidpoint, 0.01f, 1.f, 0.18f, "%.3f",
 			"The light contrast pivots on (0.18 is mid grey); it stays put.");
-		slider("Brightness", &s.ccBrightness, -0.25f, 0.25f, 0.f, "%.4f",
+		channelSlider("Brightness", s.ccBrightness, -0.25f, 0.25f, 0.f, "%.4f",
 			"Added to the light: small values go far in the shadows.");
 		color("Color filter", s.ccFilter, glm::vec3(1.f),
 			"Multiplies the light by this color, like a gel on the lens (white: none).");
@@ -472,19 +561,19 @@ void panel()
 			"Added to the white balance: left cooler, right warmer.");
 		slider("Green-magenta", &s.gradeTint, -1.f, 1.f, 0.f, "%.3f",
 			"Added to the white balance's tint: left greener, right more magenta.");
-		slider("Contrast", &s.gradeContrast, -1.f, 1.f, 0.f, "%.3f",
+		channelSlider("Contrast##look", s.gradeContrast, -1.f, 1.f, 0.f, "%.3f",
 			"An S-curve: right darker shadows and brighter highlights, left flatter.\n"
 			"Black, mid grey and white stay where they are. Adds to Toe and Shoulder.");
-		slider("Toe", &s.gradeToe, -1.f, 1.f, 0.f, "%.3f",
+		channelSlider("Toe", s.gradeToe, -1.f, 1.f, 0.f, "%.3f",
 			"The curve's dark half: right deeper, crushed shadows; left lifted, open shadows.");
-		slider("Shoulder", &s.gradeShoulder, -1.f, 1.f, 0.f, "%.3f",
+		channelSlider("Shoulder", s.gradeShoulder, -1.f, 1.f, 0.f, "%.3f",
 			"The curve's bright half: right brighter, punchier highlights; left softer, rolled off.");
-		slider("Shadows (lift)", &s.gradeShadows, -0.2f, 0.2f, 0.f, "%.3f",
+		channelSlider("Shadows (lift)", s.gradeShadows, -0.2f, 0.2f, 0.f, "%.3f",
 			"Moves black: right lifts it to grey (a faded, matte look), left crushes\n"
 			"the darkest parts to black. White stays.");
-		slider("Midtones (gamma)", &s.gradeMidtones, -1.f, 1.f, 0.f, "%.3f",
+		channelSlider("Midtones (gamma)", s.gradeMidtones, -1.f, 1.f, 0.f, "%.3f",
 			"Brightens (right) or darkens (left) the mid tones; black and white stay.");
-		slider("Highlights (gain)", &s.gradeHighlights, -0.5f, 0.5f, 0.f, "%.3f",
+		channelSlider("Highlights (gain)", s.gradeHighlights, -0.5f, 0.5f, 0.f, "%.3f",
 			"Scales everything from white down: right brighter (whites clip), left dimmer\n"
 			"whites. Black stays.");
 		hueRange("Shadow color", s.gradeShadowColor, s.gradeShadowAmount,
@@ -500,9 +589,35 @@ void panel()
 		heading("4. Lens and finish");
 		slider("Vignette", &s.vignette, 0.f, 1.f, 0.15f, "%.3f",
 			"Darkens the corners, drawing the eye to the middle (also in Settings).");
-		slider("Sharpen", &s.sharpen, 0.f, 1.f, 0.f, "%.3f",
-			"Contrast-adaptive sharpening (AMD's CAS): brings back detail the\n"
-			"TAA and FXAA soften, without halos on strong edges. 0.3-0.5 is subtle.");
+		{
+			const ShadingSettings d;
+			slider("Sharpen near", &s.sharpenNear, 0.f, 2.f, d.sharpenNear, "%.3f",
+				"Contrast-adaptive sharpening (AMD's CAS) of what is near the camera:\n"
+				"brings back detail the TAA and FXAA soften, without halos on strong\n"
+				"edges. 0.3-0.5 is subtle, 1 is CAS's strongest; past 1 it is pushed further.\n"
+				"The hand and held item get at most 0.5.");
+			slider("Sharpen far", &s.sharpenFar, 0.f, 2.f, d.sharpenFar, "%.3f",
+				"The sharpening of what is far away, and of the sky. Far grass and\n"
+				"leaves shimmer under the TAA; sharpening them makes that stronger.");
+			ImGui::SliderFloat("Near up to", &s.sharpenNearDistance, 0.f, 256.f, "%.1f blocks",
+				ImGuiSliderFlags_Logarithmic);
+			if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { s.sharpenNearDistance = d.sharpenNearDistance; }
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("Up to this distance from the camera everything takes the near\n"
+					"sharpening; beyond it, it fades smoothly toward the far one.");
+			}
+			if (s.sharpenFarDistance < s.sharpenNearDistance) { s.sharpenFarDistance = s.sharpenNearDistance; }
+			ImGui::SliderFloat("Far from", &s.sharpenFarDistance, 0.f, 256.f, "%.1f blocks",
+				ImGuiSliderFlags_Logarithmic);
+			if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { s.sharpenFarDistance = d.sharpenFarDistance; }
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("From this distance on (and the sky) only the far sharpening is\n"
+					"left. The wider the gap from Near up to, the softer the change.");
+			}
+			if (s.sharpenNearDistance > s.sharpenFarDistance) { s.sharpenNearDistance = s.sharpenFarDistance; }
+		}
 		slider("Aberration", &s.chromaticAberration, 0.f, 1.f, 0.f, "%.3f",
 			"Chromatic aberration: red and blue split apart toward the corners,\n"
 			"like a cheap lens; none in the middle. 1 is 12 pixels at the corners.");

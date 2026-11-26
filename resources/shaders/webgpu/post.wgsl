@@ -8,7 +8,8 @@
 //               fboCoppy, rg11b10ufloat like it), else onto the surface.
 //   fs_fxaa     the last pass: FXAA 3.11 as GL has it (Simon Rodriguez's
 //               write-up), edges found by luma, then blended along them;
-//               then the sharpening (AMD's CAS). Onto the surface.
+//               then the sharpening (AMD's CAS), stronger or weaker by each
+//               pixel's distance from the camera. Onto the surface.
 //
 // Each is a fullscreen triangle reading `source`. Every read is
 // textureSampleLevel: FXAA branches and loops on what it reads, and
@@ -45,21 +46,37 @@ struct PostUniforms {
     // down; wgpuWorld's psxLines), w how far indoors the camera is.
     psx: vec4f,
     // Color correction (rendering/colorCorrection.h, after AcerolaFX's
-    // Color Correct), identity when off: x exposure (multiplied), y
-    // brightness (added), z contrast, w the linear value it pivots on.
-    correct: vec4f,
+    // Color Correct), identity when off, each per channel (rgb): exposure
+    // (multiplied), brightness (added), contrast, the linear value it
+    // pivots on.
+    ccExposure: vec4f,
+    ccBrightness: vec4f,
+    ccContrast: vec4f,
+    ccMidpoint: vec4f,
     // The white balance as a scale in LMS; w 1 when it is not identity.
     balance: vec4f,
     // The color filter, already * its intensity.
     colorFilter: vec4f,
-    // x sharpening, y chromatic aberration, z film grain (0..1 each); w 1:
-    // FXAA in the last pass (which also runs for the sharpening alone).
+    // x 1: the sharpening runs, y chromatic aberration, z film grain (0..1
+    // each); w 1: FXAA in the last pass (which also runs for the
+    // sharpening alone).
     finish: vec4f,
+    // The sharpening by distance (sharpenStrength): x near strength, y far
+    // strength (0..2), z the distance in blocks where the near one starts
+    // fading, w where only the far one is left.
+    sharpen: vec4f,
+    // x the camera's near plane, y its far plane (the depth to distance).
+    planes: vec4f,
     // The look after the tone mapper (colorCorrection.h's grade, gradeLook
-    // below): x toe, y shoulder (-1..1), z saturation, w 1 when on.
+    // below): z saturation, w 1 when on.
     gradeCurve: vec4f,
-    // x lift, y gamma's exponent, z gain.
-    gradeLevels: vec4f,
+    // Per channel (rgb): the toe and shoulder (-1..1), lift, gamma's
+    // exponent, gain.
+    gradeToe: vec4f,
+    gradeShoulder: vec4f,
+    gradeLift: vec4f,
+    gradeGamma: vec4f,
+    gradeGain: vec4f,
     // Each range's push toward its hue (rgb, zero brightness), already
     // scaled by its amount and so that each range's strongest is alike.
     shadowTint: vec4f,
@@ -69,6 +86,9 @@ struct PostUniforms {
 @group(0) @binding(0) var<uniform> post: PostUniforms;
 @group(0) @binding(1) var source: texture_2d<f32>;
 @group(0) @binding(2) var sourceSampler: sampler; // linear, clamped (GL's FBO textures)
+// The world's depth (perspectiveRH_ZO's 0..1, 1 the sky), at the render
+// scale's size; only the sharpening reads it.
+@group(0) @binding(3) var sceneDepth: texture_depth_2d;
 // Milestone G3: the splats' textures, only bound for the tone mapper (FXAA's
 // pipeline layout has group 0 alone). Both straight over the screen, v down.
 @group(1) @binding(0) var waterDropsTexture: texture_2d<f32>; // waterLensDirt.png: soft round drops
@@ -303,11 +323,12 @@ const lmsToLin = mat3x3f(
 // contrast and brightness, the color filter. (The saturation is
 // adjustColor's, next.)
 fn colorCorrect(colorIn: vec3f) -> vec3f {
-    var color = colorIn * post.correct.x;
+    var color = colorIn * post.ccExposure.rgb;
     if (post.balance.w > 0.5) {
         color = max(((color * linToLms) * post.balance.xyz) * lmsToLin, vec3f(0.0));
     }
-    color = max(post.correct.z * (color - post.correct.w) + post.correct.w + post.correct.y, vec3f(0.0));
+    let midpoint = post.ccMidpoint.rgb;
+    color = max(post.ccContrast.rgb * (color - midpoint) + midpoint + post.ccBrightness.rgb, vec3f(0.0));
     return color * post.colorFilter.rgb;
 }
 
@@ -335,12 +356,12 @@ fn adjustColor(colorIn: vec3f) -> vec3f {
 // where a colorist's controls act as they are named: black stays black and
 // white stays white unless the control is about them.
 
-// The contrast curve, per channel. The toe bends the half below the middle
+// The contrast curve, per channel (each its own toe and shoulder). The toe bends the half below the middle
 // of the screen's range (0.5), the shoulder the half above; 0, 0.5 and 1
 // stay where they are and the halves meet smoothly at 0.5. The toe at 1
 // flattens the curve at black (deep, crushed shadows), at -1 doubles its
 // slope there (lifted, open shadows); the shoulder likewise at white.
-fn gradeCurve(x: vec3f, toe: f32, shoulder: f32) -> vec3f {
+fn gradeCurve(x: vec3f, toe: vec3f, shoulder: vec3f) -> vec3f {
     let low = x - toe * 4.0 * x * (0.5 - x) * (0.5 - x);
     let high = x + shoulder * 4.0 * (1.0 - x) * (x - 0.5) * (x - 0.5);
     return select(high, low, x < vec3f(0.5));
@@ -349,12 +370,13 @@ fn gradeCurve(x: vec3f, toe: f32, shoulder: f32) -> vec3f {
 fn gradeLook(colorIn: vec3f) -> vec3f {
     if (post.gradeCurve.w < 0.5) { return colorIn; }
     var color = clamp(colorIn, vec3f(0.0), vec3f(1.0));
-    color = gradeCurve(color, post.gradeCurve.x, post.gradeCurve.y);
-    // A colorist's three levels: gain scales white, lift moves black (white
-    // stays), gamma bends what is between (black and white stay).
-    color *= post.gradeLevels.z;
-    color += post.gradeLevels.x * (1.0 - color);
-    color = pow(max(color, vec3f(0.0)), vec3f(post.gradeLevels.y));
+    color = gradeCurve(color, post.gradeToe.rgb, post.gradeShoulder.rgb);
+    // A colorist's three levels, per channel: gain scales white, lift moves
+    // black (white stays), gamma bends what is between (black and white
+    // stay).
+    color *= post.gradeGain.rgb;
+    color += post.gradeLift.rgb * (1.0 - color);
+    color = pow(max(color, vec3f(0.0)), post.gradeGamma.rgb);
     // Each range pushed toward its hue by how much of the pixel is in it,
     // shadows (1-L)^2, midtones 2L(1-L), highlights L^2 (together 1), and
     // by its brightness, so black takes none. The pushes have no
@@ -905,7 +927,10 @@ fn fxaaColor(uv: vec2f) -> vec3f {
 // (The offsets must be constants, so each read is written out.)
 // Each pixel pushed away from its four neighbours, by less where the 3x3
 // around it already has strong contrast (so edges don't ring). `center` is
-// the pixel after FXAA; the neighbourhood is read before it.
+// the pixel after FXAA; the neighbourhood is read before it. Up to 1 the
+// amount is CAS's own (its strongest at 1); past it the difference CAS
+// makes is scaled up, to twice at 2 (CAS's weighting still holds it back
+// on strong edges).
 fn casSharpen(uv: vec2f, center: vec3f, amount: f32) -> vec3f {
     let a = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(-1, -1)).rgb;
     let b = textureSampleLevel(source, sourceSampler, uv, 0.0, vec2i(0, -1)).rgb;
@@ -924,8 +949,50 @@ fn casSharpen(uv: vec2f, center: vec3f, amount: f32) -> vec3f {
     maxRgb += maxRgb2;
     let amp = sqrt(clamp(min(minRgb, vec3f(2.0) - maxRgb) / max(maxRgb, vec3f(1e-5)), vec3f(0.0), vec3f(1.0)));
     // CAS's strongest is -1/5.
-    let w = amp * (-amount / mix(8.0, 5.0, amount));
-    return clamp(((b + d + f + h) * w + center) / (vec3f(1.0) + 4.0 * w), vec3f(0.0), vec3f(1.0));
+    let lobe = min(amount, 1.0);
+    let w = amp * (-lobe / mix(8.0, 5.0, lobe));
+    let sharpened = ((b + d + f + h) * w + center) / (vec3f(1.0) + 4.0 * w);
+    return clamp(center + (sharpened - center) * max(amount, 1.0), vec3f(0.0), vec3f(1.0));
+}
+
+// The distance along the view of a depth (perspectiveRH_ZO's 0..1), as
+// dof.wgsl's viewDistance.
+fn viewDistance(d: f32) -> f32 {
+    let n = post.planes.x;
+    let f = post.planes.y;
+    return n * f / max(f - d * (f - n), 1e-6);
+}
+
+// The sharpening's strength at a pixel: the near strength up to
+// sharpen.z blocks from the camera, the far one from sharpen.w (and the
+// sky), a smoothstep between so no line shows in the world. Judged by the
+// nearest depth in the 3x3 around the pixel: the TAA's jitter moves the
+// depth under half a pixel each frame, so an outline pixel's own depth
+// flips between the near thing and what is behind it, and its strength
+// would flicker; the nearest holds it to the near thing's.
+// The hand and the held item (nearer than 1.5 blocks, as dof.wgsl takes
+// them) get at most handSharpen, fading to the full strength by 2.5 blocks
+// (so a wall the player stands against shows no line): their few big texels
+// gain nothing, and sharpened hard their flat faces show the TAA's fine
+// noise as stripes.
+const handSharpen = 0.5;
+fn sharpenStrength(uv: vec2f) -> f32 {
+    let nearStrength = post.sharpen.x;
+    let farStrength = post.sharpen.y;
+    if (nearStrength == farStrength && nearStrength <= handSharpen) { return nearStrength; }
+    let size = vec2i(textureDimensions(sceneDepth));
+    let top = size - 1;
+    let centre = clamp(vec2i(uv * vec2f(size)), vec2i(0), top);
+    var nearest = 1.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            nearest = min(nearest, textureLoad(sceneDepth, clamp(centre + vec2i(x, y), vec2i(0), top), 0));
+        }
+    }
+    let z = viewDistance(nearest);
+    let fade = smoothstep(post.sharpen.z, max(post.sharpen.w, post.sharpen.z + 0.01), z);
+    let strength = mix(nearStrength, farStrength, fade);
+    return mix(min(strength, handSharpen), strength, smoothstep(1.5, 2.5, z));
 }
 
 // The last pass: FXAA when it is on, then the sharpening when that is.
@@ -933,6 +1000,9 @@ fn casSharpen(uv: vec2f, center: vec3f, amount: f32) -> vec3f {
 fn fs_fxaa(in: PostOutput) -> @location(0) vec4f {
     var color: vec3f;
     if (post.finish.w > 0.5) { color = fxaaColor(in.uv); } else { color = fetch(in.uv); }
-    if (post.finish.x > 0.0) { color = casSharpen(in.uv, color, post.finish.x); }
+    if (post.finish.x > 0.5) {
+        let amount = sharpenStrength(in.uv);
+        if (amount > 0.0) { color = casSharpen(in.uv, color, amount); }
+    }
     return vec4f(color, 1.0);
 }
