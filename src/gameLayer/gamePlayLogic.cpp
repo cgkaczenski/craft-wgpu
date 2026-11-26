@@ -3498,8 +3498,19 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				gameData.chatBufferPosition)
 			{
 
-				sendPacket(getServer(), headerSendChat, player.entityId,
-					gameData.chatBuffer, gameData.chatBufferPosition+1, true, channelHandleConnections);
+				// /settings, /saveall and /loadall are the player's own
+				// settings: handled here, never sent to the server.
+				std::string reply;
+				if (handleSettingsChatCommand(programData, gameData.chatBuffer, reply))
+				{
+					gameData.chat.push_front(reply);
+					gameData.chatStayOnTimer = 5;
+				}
+				else
+				{
+					sendPacket(getServer(), headerSendChat, player.entityId,
+						gameData.chatBuffer, gameData.chatBufferPosition+1, true, channelHandleConnections);
+				}
 				gameData.chatBufferPosition = 0;
 				memset(gameData.chatBuffer, 0, sizeof(gameData.chatBuffer));
 

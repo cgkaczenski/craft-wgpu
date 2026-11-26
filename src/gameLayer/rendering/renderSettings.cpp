@@ -10,6 +10,9 @@
 #include <safeSave.h>
 #include <sstream>
 #include <cstdlib>
+#include <algorithm>
+#include <cstring>
+#include <cctype>
 
 void displayRenderSettingsMenuButton(ProgramData &programData)
 {
@@ -446,6 +449,8 @@ void loadTexturePackChoice()
 	texturePackDirty = true;
 }
 
+void displaySavedSettingsMenuButton(ProgramData &programData);
+
 void displaySettingsMenuButton(ProgramData &programData)
 {
 	programData.ui.menuRenderer.BeginMenu("Settings", Colors_Gray, programData.ui.buttonTexture);
@@ -464,10 +469,189 @@ void displaySettingsMenu(ProgramData &programData)
 	
 	displayVolumeMenuButton(programData);
 
+	displaySavedSettingsMenuButton(programData);
+
 	programData.ui.menuRenderer.Text("The debug windows (client controll, Profiler, Server window). F9 shows or hides them in game (fn+F9 on a Mac).",
 		Colors_White);
 	programData.ui.menuRenderer.toggleOptions("Debug menus: ", "HIDDEN|SHOWN", &getShadingSettings().debugMenus, true,
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray);
+}
+
+// ---- Saved settings (2026-11-26) -------------------------------------------
+
+static const std::filesystem::path playerSettingsFolder = RESOURCES_PATH "../playerSettings";
+static const std::filesystem::path savedSettingsFolder = playerSettingsFolder / "saved";
+
+// A name made safe for a folder: letters, digits, spaces, - and _ kept,
+// the rest dropped, trimmed, at most 40 characters.
+static std::string cleanSettingsName(const std::string &name)
+{
+	std::string clean;
+	for (char c : name)
+	{
+		if (std::isalnum((unsigned char)c) || c == ' ' || c == '-' || c == '_') { clean += c; }
+	}
+	const size_t first = clean.find_first_not_of(' ');
+	if (first == std::string::npos) { return ""; }
+	clean = clean.substr(first, clean.find_last_not_of(' ') - first + 1);
+	if (clean.size() > 40) { clean.resize(40); }
+	return clean;
+}
+
+std::vector<std::string> savedSettingsNames()
+{
+	std::vector<std::string> names;
+	std::error_code error;
+	for (auto &entry : std::filesystem::directory_iterator(savedSettingsFolder, error))
+	{
+		if (entry.is_directory()) { names.push_back(entry.path().filename().string()); }
+	}
+	std::sort(names.begin(), names.end());
+	return names;
+}
+
+std::string saveAllSettings(const std::string &nameIn)
+{
+	const std::string name = cleanSettingsName(nameIn);
+	if (name.empty()) { return "Give the settings a name (letters, digits, spaces, - or _)"; }
+
+	// What is on screen written out first, so the files hold all of it.
+	saveShadingSettings();
+	AudioEngine::saveSettings();
+
+	const std::filesystem::path folder = savedSettingsFolder / name;
+	std::error_code error;
+	const bool replaced = std::filesystem::exists(folder, error);
+	std::filesystem::remove_all(folder, error);
+	std::filesystem::create_directories(folder, error);
+	if (error) { return "Could not make the folder for " + name; }
+	int copied = 0;
+	for (auto &entry : std::filesystem::directory_iterator(playerSettingsFolder, error))
+	{
+		if (!entry.is_regular_file() || entry.path().filename().string()[0] == '.') { continue; }
+		std::filesystem::copy_file(entry.path(), folder / entry.path().filename(),
+			std::filesystem::copy_options::overwrite_existing, error);
+		if (error) { return "Could not save " + entry.path().filename().string(); }
+		copied++;
+	}
+	if (copied == 0) { return "There were no settings to save"; }
+	return (replaced ? "Saved all settings over \"" : "Saved all settings as \"") + name + "\"";
+}
+
+std::string loadAllSettings(ProgramData &programData, const std::string &nameIn)
+{
+	const std::string name = cleanSettingsName(nameIn);
+	const std::filesystem::path folder = savedSettingsFolder / name;
+	std::error_code error;
+	if (name.empty() || !std::filesystem::is_directory(folder, error))
+	{
+		return "No saved settings called \"" + nameIn + "\"";
+	}
+	for (auto &entry : std::filesystem::directory_iterator(folder, error))
+	{
+		if (!entry.is_regular_file()) { continue; }
+		std::filesystem::copy_file(entry.path(), playerSettingsFolder / entry.path().filename(),
+			std::filesystem::copy_options::overwrite_existing, error);
+		if (error) { return "Could not load " + entry.path().filename().string(); }
+	}
+
+	loadShadingSettings();
+	AudioEngine::loadSettingsOrSetToDefaultIfFail();
+	loadTexturePackChoice();
+	// The renderer keeps its own copy of these few (initGame copies them
+	// the same way at the start).
+	{
+		auto &s = programData.renderer.shadingSettings;
+		auto &loadedS = getShadingSettings();
+		s.exposure = loadedS.exposure;
+		s.fogGradientUnderWater = loadedS.fogGradientUnderWater;
+		s.tonemapper = loadedS.tonemapper;
+		s.underWaterColor = loadedS.underWaterColor;
+		s.underwaterDarkenDistance = loadedS.underwaterDarkenDistance;
+		s.underwaterDarkenStrength = loadedS.underwaterDarkenStrength;
+		s.waterColor = loadedS.waterColor;
+	}
+	return "Loaded all settings from \"" + name + "\"";
+}
+
+std::string deleteSavedSettings(const std::string &nameIn)
+{
+	const std::string name = cleanSettingsName(nameIn);
+	const std::filesystem::path folder = savedSettingsFolder / name;
+	std::error_code error;
+	if (name.empty() || !std::filesystem::is_directory(folder, error))
+	{
+		return "No saved settings called \"" + nameIn + "\"";
+	}
+	std::filesystem::remove_all(folder, error);
+	return error ? "Could not delete \"" + name + "\"" : "Deleted the saved settings \"" + name + "\"";
+}
+
+bool handleSettingsChatCommand(ProgramData &programData, const std::string &line, std::string &reply)
+{
+	auto startsWith = [&](const char *word)
+	{
+		const size_t n = std::strlen(word);
+		return line.compare(0, n, word) == 0 && (line.size() == n || line[n] == ' ');
+	};
+	auto rest = [&](size_t from) { return from < line.size() ? cleanSettingsName(line.substr(from)) : std::string(); };
+	auto listLine = [&]()
+	{
+		const auto names = savedSettingsNames();
+		if (names.empty()) { return std::string("No saved settings yet: /settings save <name>"); }
+		std::string text = "Saved settings:";
+		for (size_t i = 0; i < names.size(); i++) { text += (i ? ", " : " ") + names[i]; }
+		return text;
+	};
+
+	if (startsWith("/saveall")) { reply = saveAllSettings(rest(8)); return true; }
+	if (startsWith("/loadall")) { reply = loadAllSettings(programData, rest(8)); return true; }
+	if (!startsWith("/settings")) { return false; }
+
+	std::istringstream words(line.substr(9));
+	std::string verb;
+	words >> verb;
+	std::string name;
+	std::getline(words, name);
+	if (verb == "save") { reply = saveAllSettings(name); }
+	else if (verb == "load") { reply = loadAllSettings(programData, name); }
+	else if (verb == "delete") { reply = deleteSavedSettings(name); }
+	else if (verb == "list" || verb.empty()) { reply = listLine(); }
+	else { reply = "Usage: /settings save <name>, load <name>, delete <name> or list"; }
+	return true;
+}
+
+void displaySavedSettingsMenuButton(ProgramData &programData)
+{
+	programData.ui.menuRenderer.BeginMenu("Saved settings", Colors_Gray, programData.ui.buttonTexture);
+
+	static char name[41] = {};
+	static std::string message;
+
+	programData.ui.menuRenderer.Text("Save all settings (graphics, color grading, grass, sound, texture packs) under a name, and load them back later.", Colors_White);
+	programData.ui.menuRenderer.InputText("Name:", name, sizeof(name), Colors_Gray, programData.ui.buttonTexture);
+	if (cleanSettingsName(name).empty())
+	{
+		programData.ui.menuRenderer.Button("Type a name to save all", {0.6f, 0.4f, 0.4f, 1}, programData.ui.buttonTexture);
+	}
+	else if (programData.ui.menuRenderer.Button("Save all as \"" + cleanSettingsName(name) + "\"", Colors_Gray, programData.ui.buttonTexture))
+	{
+		message = saveAllSettings(name);
+	}
+	if (!message.empty()) { programData.ui.menuRenderer.Text(message, Colors_White); }
+
+	const auto names = savedSettingsNames();
+	if (!names.empty()) { programData.ui.menuRenderer.Text("Load:", Colors_White); }
+	for (const std::string &saved : names)
+	{
+		if (programData.ui.menuRenderer.Button("Load \"" + saved + "\"", Colors_Gray, programData.ui.buttonTexture))
+		{
+			message = loadAllSettings(programData, saved);
+		}
+	}
+	programData.ui.menuRenderer.Text("In chat: /settings save <name>, /settings load <name>, /settings list, /settings delete <name>.", Colors_White);
+
+	programData.ui.menuRenderer.EndMenu();
 }
 
 bool shouldReloadTexturePacks()

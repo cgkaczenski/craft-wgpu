@@ -343,3 +343,16 @@ bool checkIfShadingSettingsChangedForShaderReloads();
 void saveShadingSettings();
 
 void loadShadingSettings();
+
+// Saved settings (2026-11-26): every file in playerSettings/ (render,
+// grading, grass, sound, texture packs) copied as a set into
+// playerSettings/saved/<name>/, and copied back and reloaded on a load. The
+// Settings menu's "Saved settings" and the chat's /settings use these. Each
+// returns a line to show the player.
+std::vector<std::string> savedSettingsNames();
+std::string saveAllSettings(const std::string &name);
+std::string loadAllSettings(ProgramData &programData, const std::string &name);
+std::string deleteSavedSettings(const std::string &name);
+// A chat line starting with /settings, /saveall or /loadall, handled on the
+// client: true when it was one (its reply in `reply`).
+bool handleSettingsChatCommand(ProgramData &programData, const std::string &line, std::string &reply);
