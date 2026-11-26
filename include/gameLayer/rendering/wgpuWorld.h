@@ -444,10 +444,13 @@ namespace wgpuWorld
 		float sharpenFarDistance = 40;
 		float chromaticAberration = 0;
 		float filmGrain = 0;
+		// The grain by tone: x shadows, y midtones, z highlights (0..2
+		// each), w the specks' size in pixels.
+		glm::vec4 grainTone = {0, 1, 0, 1.5f};
 		// The look, on the display picture after the tone mapper
 		// (colorCorrection.h's grade; colorCorrection::gradeUniforms fills
-		// them), identity by default: z saturation, w 1 when any of it is
-		// not identity (xy unused); per channel the toe and shoulder
+		// them), identity by default: x color boost (-1..1), y density
+		// (0..1), z saturation, w 1 when any of it is not identity; per channel the toe and shoulder
 		// (-1..1, contrast already in), lift, gamma's exponent and gain; and
 		// the three ranges' hue pushes (zero brightness each), already *
 		// their amounts.
@@ -460,6 +463,19 @@ namespace wgpuWorld
 		glm::vec3 gradeShadowTint = {0, 0, 0};
 		glm::vec3 gradeMidtoneTint = {0, 0, 0};
 		glm::vec3 gradeHighlightTint = {0, 0, 0};
+		// The pop color: xy its hue's direction (cos, sin of the hue
+		// angle), z half its width in radians, w the saturation added at
+		// its hue (0..2; 0 none).
+		glm::vec4 gradePop = {1, 0, 0.436f, 0};
+		// Film: x the print film curve (0..1), y halation (0..1), z
+		// halation's reach in pixels at 1080 lines, w the exposed light it
+		// starts from.
+		glm::vec4 gradeFilm = {0, 0, 10, 0.3f};
+		// The hue curves, each its eight points (two vec4s): hue vs hue in
+		// radians, hue vs saturation's multiplier, hue vs brightness (in
+		// stops, -1..1); and x, y, z 1 where each curve is not flat.
+		glm::vec4 hueCurves[6] = {{0, 0, 0, 0}, {0, 0, 0, 0}, {1, 1, 1, 1}, {1, 1, 1, 1}, {0, 0, 0, 0}, {0, 0, 0, 0}};
+		glm::vec4 hueCurvesOn = {0, 0, 0, 0};
 		// Milestone G2: the screen effects running this frame
 		// (postModifiers::current()); saturation is already in `saturation`.
 		postModifiers::PostLook screenEffects;

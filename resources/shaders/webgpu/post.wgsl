@@ -68,7 +68,8 @@ struct PostUniforms {
     // x the camera's near plane, y its far plane (the depth to distance).
     planes: vec4f,
     // The look after the tone mapper (colorCorrection.h's grade, gradeLook
-    // below): z saturation, w 1 when on.
+    // below): x color boost (-1..1), y density (0..1), z saturation, w 1
+    // when on.
     gradeCurve: vec4f,
     // Per channel (rgb): the toe and shoulder (-1..1), lift, gamma's
     // exponent, gain.
@@ -82,6 +83,23 @@ struct PostUniforms {
     shadowTint: vec4f,
     midtoneTint: vec4f,
     highlightTint: vec4f,
+    // The pop color (gradeLook): xy its hue's direction (cos, sin of the
+    // hue angle, hueDirection's), z half the band of hues it covers in
+    // radians, w the saturation added at its hue (0..2).
+    gradePop: vec4f,
+    // The film grain by tone: x shadows, y midtones, z highlights (0..2
+    // each), w the specks' size in pixels.
+    grainTone: vec4f,
+    // Film (gradeLook): x the print film curve (0..1), y halation (0..1),
+    // z halation's reach in pixels at 1080 lines, w the exposed light
+    // halation starts from (1 is white).
+    film: vec4f,
+    // The hue curves (gradeLook's hueCurveAt), each eight points at the
+    // hues of hueCurveHues, two vec4s each: [0..1] hue vs hue (radians),
+    // [2..3] hue vs saturation (a multiplier), [4..5] hue vs brightness
+    // (stops); hueCurvesOn xyz 1 where each is not flat.
+    hueCurves: array<vec4f, 6>,
+    hueCurvesOn: vec4f,
 };
 @group(0) @binding(0) var<uniform> post: PostUniforms;
 @group(0) @binding(1) var source: texture_2d<f32>;
@@ -367,9 +385,79 @@ fn gradeCurve(x: vec3f, toe: vec3f, shoulder: vec3f) -> vec3f {
     return select(high, low, x < vec3f(0.5));
 }
 
-fn gradeLook(colorIn: vec3f) -> vec3f {
+// A color's hue as a direction (HSV's hexagon flattened to a circle): red
+// along x, green 120 degrees on, blue 240; its length is the chroma. The
+// same as colorCorrection.cpp's hueDirection.
+fn hueDirection(c: vec3f) -> vec2f {
+    return vec2f(c.r - 0.5 * (c.g + c.b), 0.8660254 * (c.g - c.b));
+}
+
+// Halation: on film, bright light goes through the emulsion, bounces off
+// the film's base and lights the red (and a little of the green) layer
+// again around it, so bright edges get a red-orange fringe. Here: how much
+// of the light around the pixel (two rings of 8 reads, at half the reach
+// and the reach) is above the threshold once exposed, softly limited,
+// less the pixel's own, so the fringe is outside the bright parts only.
+// 0 none .. 1.
+fn brightness(c: vec3f) -> f32 {
+    return max(dot(c * post.grade.x * post.ccExposure.rgb, lumaWeights) - post.film.w, 0.0) / post.film.w;
+}
+
+fn halationFringe(uv: vec2f, own: vec3f) -> f32 {
+    let size = vec2f(textureDimensions(source));
+    let reach = post.film.z * size.y / 1080.0 / size;
+    var sum = 0.0;
+    for (var i = 0; i < 8; i++) {
+        let angle = f32(i) * 0.7853982;
+        let inner = vec2f(cos(angle), sin(angle)) * 0.5;
+        let outer = vec2f(cos(angle + 0.3926991), sin(angle + 0.3926991));
+        sum += 0.6 * brightness(textureSampleLevel(source, sourceSampler, clamp(uv + inner * reach, vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+        sum += 0.4 * brightness(textureSampleLevel(source, sourceSampler, clamp(uv + outer * reach, vec2f(0.0), vec2f(1.0)), 0.0).rgb);
+    }
+    let around = sum / 8.0;
+    let ownLight = brightness(own);
+    return max(around / (1.0 + around) - ownLight / (1.0 + ownLight), 0.0);
+}
+
+// The print film curve: film is printed onto print stock whose three dye
+// layers each have their own S-shaped response, red's steepest and
+// blue's flattest. Each channel takes its own S-curve about the middle
+// (0.5), so contrast goes up, mid grey stays grey, the shadows lean cyan-
+// blue and the highlights warm, and black and white stay put.
+fn printCurve(x: vec3f) -> vec3f {
+    let k = vec3f(4.6, 4.2, 3.4);
+    let low = 1.0 / (1.0 + exp(k * 0.5));
+    let high = 1.0 / (1.0 + exp(-k * 0.5));
+    return (1.0 / (1.0 + exp(-k * (x - 0.5))) - low) / (high - low);
+}
+
+// The hue curves: a value at each of eight hues (degrees on hueDirection's
+// wheel: red 0, orange 30, yellow 60, green 120, cyan 180, blue 240,
+// purple 270, magenta 300) and a Catmull-Rom curve through them, around
+// the wheel. The same as colorCorrection.cpp's hueCurveAt.
+fn hueCurvePoint(curve: i32, k: i32) -> f32 {
+    let w = (k + 8) % 8;
+    return post.hueCurves[curve * 2 + w / 4][w % 4];
+}
+
+fn hueCurveAt(curve: i32, hue: f32) -> f32 {
+    var hues = array<f32, 9>(0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0, 360.0);
+    var i = 0;
+    for (var j = 1; j < 8; j++) { if (hue >= hues[j]) { i = j; } }
+    let t = clamp((hue - hues[i]) / (hues[i + 1] - hues[i]), 0.0, 1.0);
+    let p0 = hueCurvePoint(curve, i - 1);
+    let p1 = hueCurvePoint(curve, i);
+    let p2 = hueCurvePoint(curve, i + 1);
+    let p3 = hueCurvePoint(curve, i + 2);
+    return 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+        + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t);
+}
+
+fn gradeLook(colorIn: vec3f, halation: f32) -> vec3f {
     if (post.gradeCurve.w < 0.5) { return colorIn; }
-    var color = clamp(colorIn, vec3f(0.0), vec3f(1.0));
+    // Halation happens in the camera, so first: the red-orange fringe on
+    // the picture before it is graded.
+    var color = clamp(colorIn + vec3f(1.0, 0.3, 0.08) * 0.8 * post.film.y * halation, vec3f(0.0), vec3f(1.0));
     color = gradeCurve(color, post.gradeToe.rgb, post.gradeShoulder.rgb);
     // A colorist's three levels, per channel: gain scales white, lift moves
     // black (white stays), gamma bends what is between (black and white
@@ -387,14 +475,72 @@ fn gradeLook(colorIn: vec3f) -> vec3f {
     let midtones = 1.0 - shadows - highlights;
     color += luma * (post.shadowTint.rgb * shadows + post.midtoneTint.rgb * midtones
         + post.highlightTint.rgb * highlights);
-    color = mix(vec3f(dot(color, lumaWeights)), color, post.gradeCurve.z);
+    // The saturation, then the color boost by how dull each pixel's color
+    // is (HSV's saturation: 0 grey .. 1 a pure color), so at -1 dull colors
+    // go nearly grey while vivid ones keep most of theirs; then the pop
+    // color's hue, more saturated by how near the pixel's hue is (fading
+    // to none half the band away).
+    var saturation = post.gradeCurve.z;
+    let top = max(color.r, max(color.g, color.b));
+    let own = select(0.0, (top - min(color.r, min(color.g, color.b))) / top, top > 1e-4);
+    saturation *= max(1.0 + post.gradeCurve.x * (1.0 - own), 0.0);
+    if (post.gradePop.w > 0.0) {
+        let hue = hueDirection(color);
+        let size = length(hue);
+        if (size > 1e-4) {
+            let angle = acos(clamp(dot(hue / size, post.gradePop.xy), -1.0, 1.0));
+            saturation *= 1.0 + post.gradePop.w * (1.0 - smoothstep(0.0, post.gradePop.z, angle));
+        }
+    }
+    color = mix(vec3f(dot(color, lumaWeights)), color, saturation);
+    // The hue curves, each read at the pixel's hue before any of them
+    // changes it. Hue vs hue turns the color about the grey axis (greys
+    // have no hue and stay); hue vs saturation multiplies its saturation;
+    // hue vs brightness scales it by 2^(value x how colorful it is), so
+    // greys stay.
+    if (any(post.hueCurvesOn.xyz > vec3f(0.5))) {
+        let direction = hueDirection(color);
+        if (length(direction) > 1e-4) {
+            var hue = degrees(atan2(direction.y, direction.x));
+            if (hue < 0.0) { hue += 360.0; }
+            if (post.hueCurvesOn.x > 0.5) {
+                let turn = hueCurveAt(0, hue);
+                let mean = (color.r + color.g + color.b) / 3.0;
+                let d = color - vec3f(mean);
+                let across = 0.57735027 * vec3f(d.b - d.g, d.r - d.b, d.g - d.r);
+                color = vec3f(mean) + d * cos(turn) + across * sin(turn);
+            }
+            if (post.hueCurvesOn.y > 0.5) {
+                color = mix(vec3f(dot(color, lumaWeights)), color, max(hueCurveAt(1, hue), 0.0));
+            }
+            if (post.hueCurvesOn.z > 0.5) {
+                let high = max(color.r, max(color.g, color.b));
+                let colorful = select(0.0, clamp((high - max(min(color.r, min(color.g, color.b)), 0.0)) / high, 0.0, 1.0), high > 1e-4);
+                color *= exp2(hueCurveAt(2, hue) * colorful);
+            }
+        }
+    }
+    // The print film curve last of the tones, as the print is the last
+    // step on film (a colorist grades under the print).
+    if (post.film.x > 0.0) {
+        color = mix(color, printCurve(clamp(color, vec3f(0.0), vec3f(1.0))), post.film.x);
+    }
+    // Density, as film's dyes: each pixel darkened by its own (HSV)
+    // saturation after all of the above, so greys and white stay and a
+    // pure color loses up to half its brightness; hue and saturation stay.
+    if (post.gradeCurve.y > 0.0) {
+        let high = max(color.r, max(color.g, color.b));
+        let low = max(min(color.r, min(color.g, color.b)), 0.0);
+        let colorful = select(0.0, clamp((high - low) / high, 0.0, 1.0), high > 1e-4);
+        color *= 1.0 - 0.5 * post.gradeCurve.y * colorful;
+    }
     return clamp(color, vec3f(0.0), vec3f(1.0));
 }
 
-// Film grain's noise: soft specks about 1.5 pixels across (value noise on
-// a lattice that size), a new pattern every tick; -0.5..0.5, mostly near 0.
-fn grainNoise(pixel: vec2f, tick: f32) -> f32 {
-    let q = pixel / 1.5 + vec2f(tick * 17.31, tick * 41.97);
+// Film grain's noise: soft specks `size` pixels across (value noise on a
+// lattice that size), a new pattern every tick; -0.5..0.5, mostly near 0.
+fn grainNoise(pixel: vec2f, tick: f32, size: f32) -> f32 {
+    let q = pixel / size + vec2f(tick * 17.31, tick * 41.97);
     let i = floor(q);
     let f = fract(q);
     let u = f * f * (3.0 - 2.0 * f);
@@ -771,16 +917,24 @@ fn fs_toneMap(in: PostOutput) -> @location(0) vec4f {
     color = adjustColor(color);
     color = tonemap(color);
     color = toDisplay(color);
-    color = gradeLook(color);
+    var halation = 0.0;
+    if (post.film.y > 0.0 && !psx) { halation = halationFringe(uv, scene); }
+    color = gradeLook(color, halation);
     color = screenEffects(color, uv);
     color = bloodOver(color, uv) + vec3f(lens.glint);
     // Film grain: soft grey specks, a new pattern 24 times a second (film's
-    // rate), most in the mid tones and none on pure black or white
-    // (4L(1-L)). At 1 a mid grey's specks spread about 0.035 (9 of 255).
+    // rate), by tone: the shadows' weight L(1-L)^3 peaks at 0.25, the
+    // midtones' 4L(1-L) at 0.5, the highlights' L^3(1-L) at 0.75, each
+    // scaled to peak at 1, none on pure black or white. At 1 (midtones
+    // alone, the default) a mid grey's specks spread about 0.035 (9 of 255).
     if (post.finish.z > 0.0) {
         let tick = f32(u32(post.splat.w * 24.0) % 64u);
         let luma = clamp(dot(color, lumaWeights), 0.0, 1.0);
-        color += vec3f(grainNoise(in.position.xy, tick) * post.finish.z * 0.22 * 4.0 * luma * (1.0 - luma));
+        let dark = 1.0 - luma;
+        let tone = post.grainTone.x * luma * dark * dark * dark * (256.0 / 27.0)
+            + post.grainTone.y * 4.0 * luma * dark
+            + post.grainTone.z * luma * luma * luma * dark * (256.0 / 27.0);
+        color += vec3f(grainNoise(in.position.xy, tick, max(post.grainTone.w, 1.0)) * post.finish.z * 0.22 * tone);
     }
     // The dither against banding, unless the PSX look's own is coming.
     if (!psx) { color += (1.0 / 255.0) * gradientNoise(in.position.xy) - (0.5 / 255.0); }

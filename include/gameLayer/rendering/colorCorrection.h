@@ -21,7 +21,13 @@ namespace wgpuWorld { struct Lighting; }
 // shoulder), lift, gamma and gain, a hue for each of the shadows, midtones
 // and highlights, and saturation; plus a warmth and tint added to the white
 // balance. Named presets set the look in one click (docs/colorGrading.md
-// explains each control and preset).
+// explains each control and preset). Also (2026-11-25, after a colorist's
+// Resolve recipe, the Dense film preset): a color boost (the saturation of
+// dull colors only), a pop color (one hue more saturated, Resolve's Hue vs
+// Sat), density (saturated colors darker, as on film), the print film
+// curve, halation, hue curves (hue vs hue, saturation and brightness at
+// eight hues), and the film grain by tone (shadows, midtones, highlights)
+// and size.
 //
 // F6 (fn+F6 on a Mac) opens an ImGui panel over the running game with these
 // and the existing grading (tone mapper, saturation, vibrance, gamma, lift,
@@ -66,7 +72,12 @@ namespace colorCorrection
 	// in the list, so put it first), warmth, lookTint, lookContrast, toe,
 	// shoulder, shadows, midtones, highlights, shadowAmount, midtoneAmount,
 	// highlightAmount, shadowR/G/B, midtoneR/G/B, highlightR/G/B (the
-	// ranges' hues), lookSaturation.
+	// ranges' hues), lookSaturation, colorBoost, popAmount, popWidth,
+	// popR/G/B (the pop color's hue), density, printFilm, halation,
+	// halationSize, halationThreshold, the hue curves' points hue<Color>,
+	// sat<Color>, lum<Color> (Red, Orange, Yellow, Green, Cyan, Blue,
+	// Purple, Magenta: "satGreen=0.6"); the grain by tone: grainShadows,
+	// grainMidtones, grainHighlights, grainSize.
 	// The per-channel ones (exposure, brightness, contrast, midpoint,
 	// lookContrast, toe, shoulder, shadows, midtones, highlights) set all
 	// three channels by the name alone, one with R, G or B after it:

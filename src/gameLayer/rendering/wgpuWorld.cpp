@@ -270,7 +270,7 @@ namespace
 		// The camera's near and far planes (the depth to distance), zw unused.
 		glm::vec4 planes;
 		// The look after the tone mapper (colorCorrection.h's grade).
-		glm::vec4 gradeCurve;  // z saturation, w 1: on
+		glm::vec4 gradeCurve;  // x color boost, y density, z saturation, w 1: on
 		glm::vec4 gradeToe;    // rgb per channel
 		glm::vec4 gradeShoulder;
 		glm::vec4 gradeLift;
@@ -279,8 +279,13 @@ namespace
 		glm::vec4 shadowTint;  // rgb each range's hue push (zero brightness)
 		glm::vec4 midtoneTint;
 		glm::vec4 highlightTint;
+		glm::vec4 gradePop;    // the pop color: hue direction (xy), half width (radians), saturation added
+		glm::vec4 grainTone;   // the grain by tone: shadows, midtones, highlights, size in pixels
+		glm::vec4 film;        // the print film curve, halation, its reach (pixels at 1080 lines), its threshold
+		glm::vec4 hueCurves[6]; // hue vs hue (radians), vs saturation, vs brightness (stops): 8 points each
+		glm::vec4 hueCurvesOn; // xyz 1 where each curve is not flat
 	};
-	static_assert(sizeof(PostUniforms) == 480, "must match post.wgsl's PostUniforms");
+	static_assert(sizeof(PostUniforms) == 640, "must match post.wgsl's PostUniforms");
 
 	// Milestone 16: bloom.wgsl's BloomUniforms.
 	struct BloomUniforms
@@ -7200,6 +7205,12 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	post.shadowTint = glm::vec4(lighting.gradeShadowTint, 0.f);
 	post.midtoneTint = glm::vec4(lighting.gradeMidtoneTint, 0.f);
 	post.highlightTint = glm::vec4(lighting.gradeHighlightTint, 0.f);
+	post.gradePop = lighting.gradePop;
+	post.grainTone = lighting.grainTone;
+	for (int i = 0; i < 6; i++) { post.hueCurves[i] = lighting.hueCurves[i]; }
+	post.hueCurvesOn = lighting.hueCurvesOn;
+	post.film = glm::vec4(lighting.gradeFilm.x, lighting.psx ? 0.f : lighting.gradeFilm.y, lighting.gradeFilm.z,
+		std::max(lighting.gradeFilm.w, 0.1f));
 	wgpuQueue().writeBuffer(w.postUniformBuffer, 0, &post, sizeof(post));
 	// The last pass (fs_fxaa): FXAA, the sharpening, or both.
 	w.fxaa = fxaaOn || sharpen;

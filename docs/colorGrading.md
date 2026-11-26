@@ -25,9 +25,11 @@ Mixing the two up is the most common beginner mistake. A warm look on top of a p
    |
    v  (now screen values: 0 is black, 1 is white, 0.5 is the middle of the screen's range)
  3. Look                   contrast curve (toe, shoulder), lift/gamma/gain, a hue for each range,
-   |                       saturation  (its warmth and tint go into step 1's white balance)
+   |                       saturation, color boost, pop color, hue curves, print film, density
+   |                       (halation is added first, found from step 1's light)
+   |                       (its warmth and tint go into step 1's white balance)
    v
- 4. Lens and finish        film grain, vignette, then FXAA and sharpening; aberration is read first
+ 4. Lens and finish        film grain (by tone), vignette, then FXAA and sharpening; aberration is read first
 ```
 
 Why the order matters:
@@ -163,6 +165,64 @@ Amounts of 0.05 to 0.3 are normal. The 0.6 shown above is very strong. Shadow co
 
 **Warmth** and **Green-magenta** are the look's own white balance: they are added to the balance section's temperature and tint, so the look can be warm while your balance stays correct. **Look saturation** goes from 0 (black and white) to 2. Muted looks sit around 0.6 to 0.9 and vivid ones at 1.1 to 1.35.
 
+### Color boost and pop color
+
+| Pop color off / on (red-orange 0.6, Dense film preset) |
+|---|
+| ![](colorGrading/dense-film-pop.jpg) |
+
+- **Color boost** (-1 to 1) changes the saturation of the *dull* colors only. Each pixel is judged by how colorful it already is: left mutes the dull colors toward grey while the vivid ones keep most of theirs, right makes the dull ones richer. At -1 a pure color keeps all of its saturation, a half-saturated one half. It is DaVinci Resolve's **Color Boost**.
+- **Pop color** makes one hue more saturated and leaves the rest alone. Pick the hue with the swatch (only its hue matters) and set how much: 1 makes that hue three times as saturated. **Pop width** is how wide a band of hues around it takes the pop: full at its hue, fading to none half the width either side (50 degrees by default; the color wheel is 360). It is one point raised on Resolve's **Hue vs Sat** curve.
+
+Together they give the look where everything is a little muted and one or two colors stand out: turn Color boost or Look saturation down, then pop the color you care about (red flowers, a sunset's orange, the sea's blue).
+
+### Density
+
+| Density 0 / 0.4 / 0.8 on the Dense film preset: the meadow (top) and the dry plain |
+|---|
+| ![](colorGrading/density.jpg) |
+
+**Density** (0 to 1) darkens each color by how saturated it is, the way film stock does: film makes color with dyes, and the more dye a color needs, the darker it prints. Greys, white and black stay as they are. A pure color loses up to half its brightness at 1, and a half-saturated one a quarter. Hue and saturation don't change, only brightness.
+
+It is what colorists mean by "rich, dense color": the colors look deep and heavy instead of bright and candy-like, without turning the saturation up. Above, the grass, wheat and red leaves get deeper while the white flowers, birch bark and grey stone stay where they were. 0.2 to 0.5 is the usual range. Because almost everything in the game has some color, density darkens the whole picture a little too: at 0.4 the meadow's average brightness drops by about a tenth, so you may want Midtones up a touch.
+
+### Hue curves
+
+| Neutral / Hue vs hue: green -30, yellow and cyan -15 (top); Hue vs saturation: green 0.35, yellow 0.5, cyan 0.6 / Hue vs brightness: blue -0.7, cyan -0.4, purple -0.3 (bottom) |
+|---|
+| ![](colorGrading/hue-curves.jpg) |
+
+Open **Hue curves** in the Look section for three curves, DaVinci Resolve's Hue vs Hue, Hue vs Sat and Hue vs Lum. Each one goes across the color wheel (red at both ends, the strip under it shows which hue is where) and has a point at eight hues: red, orange, yellow, green, cyan, blue, purple and magenta. Click near a point and drag it up or down. Right-click resets the nearest point, and **Flat** puts a whole curve back. The curve between the points is smooth, so colors between two points take some of each.
+
+![The three curves in the panel](colorGrading/panel-hue-curves.jpg)
+
+- **Hue vs hue** turns those colors toward a neighboring hue, up to 60 degrees: up moves them to the right along the strip (red toward orange, green toward cyan), down to the left (green toward yellow). Above, the grass turns olive and autumnal.
+- **Hue vs saturation** multiplies those colors' saturation: 0 grey, 1 as is, 2 twice. Above, the grass goes grey-green while the purple flowers and the sky keep their color. It is the Pop color control with a point at every hue.
+- **Hue vs brightness** darkens or brightens those colors: -1 half as bright, 1 twice, at full color. The duller a color, the less it changes, and greys never do. Above, a darker blue sky, like a polarizing filter.
+
+Each reads the pixel's hue before any of them changes it. Greys, black and white have no hue and are never changed. The presets leave the curves flat; choosing one flattens them.
+
+Uses: keep grass from going neon (green's saturation down a little), make a sky deeper (blue's brightness down), warm the greens toward yellow for late summer, or mute everything but one color with Hue vs saturation.
+
+### Print film and halation
+
+Two things a real film camera and projector do to the picture.
+
+| Neutral (left) and Print film 1 (right): the meadow and the dry plain |
+|---|
+| ![](colorGrading/print-film.jpg) |
+
+**Print film** (0 to 1) is the curve of print stock, the film a movie used to be printed on for the cinema. Print stock has three dye layers, and each answers light with its own S-shaped curve: red's is the steepest, blue's the flattest. So every channel gets its own S-curve about the middle. Contrast goes up, mid grey stays grey, the shadows lean cyan-blue and the highlights lean warm, and black and white stay where they are. It runs last of the tone controls, as a colorist grades "under" the print. It adds contrast of its own, so with it on you may want less Toe or Contrast. 0.3 to 0.7 is a good range.
+
+| Halation 0 / 0.5 / 1 on the Dense film preset, 2x on trees against the low sun |
+|---|
+| ![](colorGrading/halation-sun.jpg) |
+
+**Halation** (0 to 1) is film's red-orange glow just outside bright edges. Strong light passes through the film, bounces off its back and exposes the red layer a second time around the bright spot. On film it shows as an orange rim on dark branches against a bright sky, around the sun, and around lamps. The game finds what is bright from the light *before* the tone mapper (so it knows the sun is far brighter than the sky) and adds the fringe to the picture before the rest of the look. The fringe goes only outside the bright parts, so the sky itself doesn't turn pink.
+
+- **Halation size**: how far the fringe reaches past a bright edge, in pixels at 1080 lines (default 10).
+- **Halation from**: how bright light must be to halate, where 1 is white before the tone mapper (default 0.3). Lower and the daytime sky behind leaves glows too; higher and only the sun, lamps and glints do. In the meadow at midday it barely shows, as on real film; it comes alive with a low sun, lamps at night, and water glints.
+
 ## The presets
 
 Choose one from **Preset** in the Look section. A preset sets every control in that section. Your balance, tone mapper and lens settings are not touched. After choosing one you can change anything. The picker then shows the preset's name with **(changed)**, and **Revert** puts it back as it came. A preset is a starting point, not a finished grade.
@@ -179,6 +239,7 @@ The left column is the meadow and the right is the dry plain by the sea, so each
 | **Moody**: little color, blue-green shadows, darker mid tones, deep toe, held-back highlights | ![](colorGrading/preset5-meadow.jpg) | ![](colorGrading/preset5-plain.jpg) |
 | **Vivid**: more color and contrast, slightly brighter middle | ![](colorGrading/preset6-meadow.jpg) | ![](colorGrading/preset6-plain.jpg) |
 | **Black and white**: no color, a stronger S-curve | ![](colorGrading/preset7-meadow.jpg) | ![](colorGrading/preset7-plain.jpg) |
+| **Dense film**: highlights held down, deeper shadows, dull colors muted, density 0.4, warm reds and oranges popping, print film's curve and a red halation ([the recipe](#recipe-rich-dense-film)) | ![](colorGrading/preset8-meadow.jpg) | ![](colorGrading/preset8-plain.jpg) |
 
 What is in each (warmth / contrast, toe, shoulder / shadows, midtones, highlights / colors with their amounts / saturation):
 
@@ -191,6 +252,7 @@ What is in each (warmth / contrast, toe, shoulder / shadows, midtones, highlight
 | Moody | -0.1 | 0.25, 0.4, -0.2 | -0.01, -0.2, -0.05 | shadows blue-green 0.25, mids 0.08, highs pale blue 0.08 | 0.55 |
 | Vivid | +0.05 | 0.3, 0.1, 0.15 | 0, 0.08, 0.03 | none | 1.35 |
 | Black and white | 0 | 0.35, 0.15, 0.1 | 0, 0, 0 | none | 0 |
+| Dense film | +0.05 | 0, 0.4, -0.25 | -0.03, 0.08, -0.05 | none; color boost -0.5, pop red-orange 0.6 (width 60), density 0.4, print film 0.5, halation 0.5 (size 10, from 0.3) | 0.85 |
 
 ## How to grade, step by step
 
@@ -226,10 +288,11 @@ Rules of thumb:
 - **Vignette** darkens the corners and draws the eye to the middle. 0.15 to 0.3 is subtle, and 0.7 (above) is heavy.
 - **Sharpen** is AMD's contrast-adaptive sharpening. It brings back texture detail that anti-aliasing softens, and sharpens less where there is already strong contrast, so edges don't get halos. It goes by distance from the camera (see below).
 - **Aberration** is the color fringing of a cheap lens: red pushed outward and blue inward, growing with the square of the distance from the middle. It is zero at the centre and round on a wide screen, and each color is spread over a short streak so the fringe is soft. 1 is 12 pixels at the corners at 1080 lines. 0.2 to 0.4 is believable.
-- **Film grain** is soft grey specks about 1.5 pixels across, a new pattern 24 times a second (film's rate). It is strongest in the mid tones, with none on pure black or white. 0.2 to 0.4 gives texture without noise.
+- **Film grain** is soft grey specks, a new pattern 24 times a second (film's rate), with none on pure black or white. 0.2 to 0.4 gives texture without noise.
+- **Grain by tone** (under Film grain) sets how much grain each range takes, 0 to 2: **Shadows** (strongest at a quarter brightness), **Midtones** (at half) and **Highlights** (at three quarters). **Grain size** is the specks' size in screen pixels, 1 to 4. The defaults (midtones 1, the others 0, size 1.5) are the grain as it always was. Colorists often turn the midtones down and the shadows and highlights up, so the middle of the picture stays clean while the grain still shows.
 - **Bloom** is the glow around bright things. **FXAA** smooths jagged edges.
 
-With the PSX look on (in snow, by default), sharpen, grain and FXAA are skipped so the PSX grid stays crisp.
+With the PSX look on (in snow, by default), sharpen, grain, halation and FXAA are skipped so the PSX grid stays crisp.
 
 ### Sharpening by distance
 
@@ -258,9 +321,52 @@ Each pixel is judged by the nearest depth around it, so the outline of a near th
 |---|
 | ![](colorGrading/sharpen-hand.jpg) |
 
+## Recipe: rich, dense film
+
+A colorist's video ("The Color Grading Technique Big Filmmakers don't want you to know") walks through their DaVinci Resolve process for rich, dense color and a 35 mm film look. Most of it carries over to the game. **Dense film** in the preset list is their recipe in ourCraft's controls; add the grain below for the whole thing.
+
+![Neutral and Dense film](colorGrading/dense-film-vs-neutral.jpg)
+
+Left Neutral, right Dense film: the meadow, the dry plain, and a low sun (day time 0.46) looking into it. 1920x1080 each, shown at half size.
+
+What they do, in order, and where it is in ourCraft:
+
+| Their step | In ourCraft | |
+|---|---|---|
+| Shoot 1.4 to 1.7 stops over-exposed, the subject well lit | **Exposure** (Balance) | Skip it. A camera is over-exposed so its shadows have less sensor noise; the game has no noise, so more exposure only washes the picture out (below). |
+| Camera white balance 4600 K under 5600 K lights, so the footage comes in a little cool, to be warmed later | **Temperature** (Balance) or **Warmth** (Look) | Done with settings. The preset adds Warmth +0.05. |
+| Set the project to Rec.709 so the colors match the screen | nothing | The game already draws in sRGB, which has Rec.709's colors. |
+| Apply their "one-click" LUT | a Look preset | The video doesn't show what their LUT does, so the steps below stand in for it. |
+| **Highlights -50**: pull the brightest parts down | **Shoulder** -0.25, **Highlights (gain)** -0.05 | Done with settings. Resolve's Highlights rolls off the top of the picture, which is what the shoulder does. |
+| **Gamma up**: bring light back into the middle, which fades the contrast | **Midtones (gamma)** +0.08 | Done with settings. |
+| **Lift down a little, lower the shadows**: contrast back, "dense" | **Shadows (lift)** -0.03, **Toe** +0.4 | Done with settings. The deep toe (with print film's curve, below) is where most of the density comes from. |
+| Warm it up or cool it down with the white balance if needed | **Warmth** | Done with settings. |
+| (Not a step in the video, but the "density" they talk about.) Saturated colors darker, as on film | **Density** 0.4 | New. Their curve steps give density in the tones; this gives it in the colors. |
+| (Their second look, "35 mm film", whose steps aren't shown.) Print stock's curve and halation | **Print film** 0.5, **Halation** 0.5 | New. What film emulations usually add; see [Print film and halation](#print-film-and-halation). |
+| **Color Boost -2**: mute the dull colors | **Color boost** -0.5, **Look saturation** 0.85 | Color boost is new. |
+| **Hue vs Sat**: eyedrop red and raise it, so one color pops while the rest stay muted | **Pop color** red-orange, 0.6, width 60 | New. |
+| **Grain**: medium size, opacity up, much less in the midtones, more in the shadows and highlights | **Film grain** 0.4; **Grain by tone**: shadows 1.2, midtones 0.3, highlights 1, size 2 | Grain by tone is new. Resolve's grain "texture" control has no match; the size does most of that. |
+| More grain on close-up lenses, less on wide ones | nothing | The game's camera is one lens. |
+
+| Film grain 0.4 as it was (left) and by tone (right), 2x on the trees and sky |
+|---|
+| ![](colorGrading/dense-film-grain.jpg) |
+
+The trunks (mid grey) are cleaner on the right, while the sky and the dark soil keep their grain.
+
+| Dense film (left) and with Exposure 1.4, their over-exposure step (right) |
+|---|
+| ![](colorGrading/dense-film-exposure.jpg) |
+
+With Exposure 1.4 the picture is brighter and paler, the opposite of dense. Leave the exposure where the balance puts it.
+
+To make it yours: pick **Dense film**, then try **Pop color** on the color you care most about (blue for the sea, green to keep the grass lively), and add the grain from the table. The preset's colors are muted against the saved settings' base adjustments (vibrance 1.56), which are very colorful; with plainer base settings, Look saturation 0.95 to 1 may suit it better.
+
+What it can't do yet: **gamut compression** (keeping very saturated light from clipping to flat color).
+
 ## For scripted screenshots
 
-`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 7 Black and white). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time.
+`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 8 Dense film). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time. A hue curve's point is `hue`, `sat` or `lum` and the color's name: `OURCRAFT_CC="satGreen=0.6,lumBlue=-0.5,hueYellow=10"` (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Magenta). `OURCRAFT_F6_SCROLL=640` (pixels) scrolls the F6 panel that far down and opens its folded parts, for a picture of the panel. The Dense film recipe with its grain: `OURCRAFT_CC="preset=8,grain=0.4,grainShadows=1.2,grainMidtones=0.3,grainHighlights=1,grainSize=2"`.
 
 ## Credits
 

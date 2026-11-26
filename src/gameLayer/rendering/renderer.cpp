@@ -2777,6 +2777,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		lighting.sharpenFarDistance = cc.sharpenFarDistance;
 		lighting.chromaticAberration = on ? cc.chromaticAberration : 0.f;
 		lighting.filmGrain = on ? cc.filmGrain : 0.f;
+		lighting.grainTone = glm::vec4(cc.grainShadows, cc.grainMidtones, cc.grainHighlights, cc.grainSize);
 	}
 	// Milestone 16: bloom's uniforms, by the expressions of the bloom
 	// filter and apply passes below (GL's run after this frame's exposure

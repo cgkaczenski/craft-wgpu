@@ -215,6 +215,15 @@ struct ShadingSettings
 	float sharpenFarDistance = 40;
 	float chromaticAberration = 0;
 	float filmGrain = 0;
+	// The grain by tone (2026-11-25): how much of it the shadows, midtones
+	// and highlights take (0..2 each; each range's weight peaks at 1, at
+	// display brightness 0.25, 0.5 and 0.75, and none on pure black or
+	// white), and the specks' size in pixels. The defaults are the grain as
+	// it was: midtones only, 1.5 pixels.
+	float grainShadows = 0;
+	float grainMidtones = 1;
+	float grainHighlights = 0;
+	float grainSize = 1.5f;
 
 	// The look (colorCorrection.h's grade): what the F6 panel's presets set,
 	// mostly on the display picture after the tone mapper (post.wgsl's
@@ -238,6 +247,40 @@ struct ShadingSettings
 	float gradeMidtoneAmount = 0;
 	float gradeHighlightAmount = 0;
 	float gradeSaturation = 1;           // 0 grey .. 2
+	// Color boost and pop color (2026-11-25, the presets set them too):
+	// color boost -1..1 changes the saturation of the dull colors and
+	// leaves the vivid ones (Resolve's Color Boost); the pop color's hue
+	// (only its hue counts) is made more saturated by gradePopAmount
+	// (0..1: up to three times), over gradePopWidth degrees of hue, the
+	// rest alone (one point of Resolve's Hue vs Sat curve).
+	float gradeColorBoost = 0;
+	glm::vec3 gradePopColor = glm::vec3(1.f, 0.25f, 0.15f);
+	float gradePopAmount = 0;
+	float gradePopWidth = 50;            // degrees of hue, 10..180
+	// Density (2026-11-25, the presets set it too): colors darkened by how
+	// saturated they are, as on film stock; greys and white stay, a pure
+	// color loses up to half its brightness at 1. 0..1.
+	float gradeDensity = 0;
+	// Film (2026-11-25, the presets set them too): the print film curve
+	// (0..1: print stock's S-curve per dye layer, more contrast, cyan-blue
+	// shadows, warm highlights), halation (0..1: a red-orange fringe
+	// outside what is brighter than white) and halation's reach in pixels
+	// at 1080 lines (2..40), and the exposed light it starts from
+	// (0.1..4; 1 is white before the tone mapper).
+	float gradePrintFilm = 0;
+	float gradeHalation = 0;
+	float gradeHalationSize = 10;
+	float gradeHalationThreshold = 0.3f;
+	// The hue curves (2026-11-25; the presets set them flat): a value at
+	// each of eight hues (colorCorrection::hueCurveHues: red, orange,
+	// yellow, green, cyan, blue, purple, magenta), a smooth curve through
+	// them around the color wheel. Hue vs hue turns those colors' hue
+	// (degrees, -60..60), hue vs saturation multiplies their saturation
+	// (0..2), hue vs brightness changes their brightness (-1 half .. 1
+	// twice, by how colorful the pixel is). Flat (0, 1, 0) changes nothing.
+	float gradeHueShift[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+	float gradeHueSat[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+	float gradeHueLum[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 
 	void normalize();
 

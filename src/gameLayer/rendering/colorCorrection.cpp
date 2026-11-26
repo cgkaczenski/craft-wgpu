@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +55,10 @@ namespace
 		glm::vec3 midtoneColor; float midtoneAmount;
 		glm::vec3 highlightColor; float highlightAmount;
 		float saturation;
+		float colorBoost = 0;
+		glm::vec3 popColor = glm::vec3(1.f, 0.25f, 0.15f); float popAmount = 0; float popWidth = 50;
+		float density = 0;
+		float printFilm = 0, halation = 0, halationSize = 10, halationThreshold = 0.3f;
 	};
 
 	// ShadingSettings' defaults for the three hues: used where a preset
@@ -92,6 +97,19 @@ namespace
 		{"Black and white", "No color, with a stronger S-curve for punch.",
 			0, 0,  0.35f, 0.15f, 0.1f,  0, 0, 0,
 			coolHue, 0,  goldHue, 0,  warmHue, 0,  0},
+		// A colorist's recipe for rich, dense color and a 35 mm look
+		// (docs/colorGrading.md, "Rich, dense film"): highlights pulled
+		// down, mid tones lifted back up, black a touch lower and the
+		// shadows deeper, dull colors muted, one hue left to pop.
+		{"Dense film", "Rich, dense 35 mm color: highlights held down, mid tones lifted,\n"
+			"black a touch lower and deeper shadows; dull colors muted while warm\n"
+			"reds and oranges pop; print film's curve and a red halation around\n"
+			"bright edges. For the full recipe add Film grain 0.4 with\n"
+			"its shadows and highlights up and midtones down (Lens and finish).",
+			0.05f, 0,  0, 0.4f, -0.25f,  -0.03f, 0.08f, -0.05f,
+			coolHue, 0,  goldHue, 0,  warmHue, 0,  0.85f,
+			-0.5f,  {1.f, 0.3f, 0.12f}, 0.6f, 60.f,  0.4f,
+			0.5f, 0.5f, 10.f, 0.3f},
 	};
 	constexpr int lookCount = sizeof(looks) / sizeof(looks[0]);
 
@@ -109,9 +127,20 @@ namespace
 		return near(c1.r, c2.r) && near(c1.g, c2.g) && near(c1.b, c2.b);
 	}
 
+	bool flatCurve(const float points[8], float neutral);
+
 	bool sameLook(const ShadingSettings &s, const Look &b)
 	{
-		return near(s.gradeWarmth, b.warmth) && near(s.gradeTint, b.tint) && near(s.gradeContrast, b.contrast)
+		const bool samePop = near(s.gradePopAmount, b.popAmount) && (b.popAmount <= 0.f
+			|| (near(s.gradePopWidth, b.popWidth) && near(s.gradePopColor.r, b.popColor.r)
+				&& near(s.gradePopColor.g, b.popColor.g) && near(s.gradePopColor.b, b.popColor.b)));
+		const bool sameHalation = near(s.gradeHalation, b.halation)
+			&& (b.halation <= 0.f || (near(s.gradeHalationSize, b.halationSize)
+				&& near(s.gradeHalationThreshold, b.halationThreshold)));
+		// No preset bends the hue curves.
+		const bool flat = flatCurve(s.gradeHueShift, 0.f) && flatCurve(s.gradeHueSat, 1.f) && flatCurve(s.gradeHueLum, 0.f);
+		return flat && samePop && sameHalation && near(s.gradePrintFilm, b.printFilm)
+			&& near(s.gradeColorBoost, b.colorBoost) && near(s.gradeDensity, b.density) && near(s.gradeWarmth, b.warmth) && near(s.gradeTint, b.tint) && near(s.gradeContrast, b.contrast)
 			&& near(s.gradeToe, b.toe) && near(s.gradeShoulder, b.shoulder) && near(s.gradeShadows, b.shadows)
 			&& near(s.gradeMidtones, b.midtones) && near(s.gradeHighlights, b.highlights)
 			&& sameRange(s.gradeShadowColor, s.gradeShadowAmount, b.shadowColor, b.shadowAmount)
@@ -129,6 +158,41 @@ namespace
 		const float length = glm::length(chroma);
 		if (length < 1e-4f || scale <= 0.f) { return glm::vec3(0.f); }
 		return chroma / length * scale;
+	}
+
+	// A color's hue as a direction, as post.wgsl's hueDirection: red along
+	// x, green 120 degrees on, blue 240.
+	glm::vec2 hueDirection(glm::vec3 c)
+	{
+		return glm::vec2(c.r - 0.5f * (c.g + c.b), 0.8660254f * (c.g - c.b));
+	}
+
+	// The hue curves' eight points (degrees on that wheel) and their names.
+	const float hueCurveHues[9] = {0, 30, 60, 120, 180, 240, 270, 300, 360};
+	const char *hueCurveNames[8] = {"red", "orange", "yellow", "green", "cyan", "blue", "purple", "magenta"};
+
+	// A curve's value at `hue` (degrees): Catmull-Rom through the eight
+	// points, around the wheel; the same as post.wgsl's hueCurveAt.
+	float hueCurveAt(const float points[8], float hue)
+	{
+		hue = std::fmod(std::fmod(hue, 360.f) + 360.f, 360.f);
+		int i = 0;
+		for (int j = 1; j < 8; j++) { if (hue >= hueCurveHues[j]) { i = j; } }
+		const float t = glm::clamp((hue - hueCurveHues[i]) / (hueCurveHues[i + 1] - hueCurveHues[i]), 0.f, 1.f);
+		const float p0 = points[(i + 7) % 8], p1 = points[i], p2 = points[(i + 1) % 8], p3 = points[(i + 2) % 8];
+		return 0.5f * (2.f * p1 + (p2 - p0) * t + (2.f * p0 - 5.f * p1 + 4.f * p2 - p3) * t * t
+			+ (3.f * p1 - p0 - 3.f * p2 + p3) * t * t * t);
+	}
+
+	bool flatCurve(const float points[8], float neutral)
+	{
+		for (int i = 0; i < 8; i++) { if (!near(points[i], neutral)) { return false; } }
+		return true;
+	}
+
+	void flattenCurves(ShadingSettings &s)
+	{
+		for (int i = 0; i < 8; i++) { s.gradeHueShift[i] = 0; s.gradeHueSat[i] = 1; s.gradeHueLum[i] = 0; }
 	}
 }
 
@@ -160,6 +224,16 @@ void applyPreset(ShadingSettings &s, int preset)
 	s.gradeHighlightColor = l.highlightColor;
 	s.gradeHighlightAmount = l.highlightAmount;
 	s.gradeSaturation = l.saturation;
+	s.gradeColorBoost = l.colorBoost;
+	s.gradePopColor = l.popColor;
+	s.gradePopAmount = l.popAmount;
+	s.gradePopWidth = l.popWidth;
+	s.gradeDensity = l.density;
+	s.gradePrintFilm = l.printFilm;
+	s.gradeHalation = l.halation;
+	s.gradeHalationSize = l.halationSize;
+	s.gradeHalationThreshold = l.halationThreshold;
+	flattenCurves(s);
 }
 
 int matchingPreset(const ShadingSettings &s)
@@ -189,11 +263,35 @@ void gradeUniforms(const ShadingSettings &s, wgpuWorld::Lighting &lighting)
 	lighting.gradeShadowTint = huePush(s.gradeShadowColor, glm::clamp(s.gradeShadowAmount, 0.f, 1.f) * strongest * 27.f / 4.f);
 	lighting.gradeMidtoneTint = huePush(s.gradeMidtoneColor, glm::clamp(s.gradeMidtoneAmount, 0.f, 1.f) * strongest * 27.f / 8.f);
 	lighting.gradeHighlightTint = huePush(s.gradeHighlightColor, glm::clamp(s.gradeHighlightAmount, 0.f, 1.f) * strongest);
-	const bool on = toe != glm::vec3(0.f) || shoulder != glm::vec3(0.f) || lift != glm::vec3(0.f)
+	// The pop color: its hue's direction and half its band (none for a
+	// grey swatch, which has no hue).
+	const float colorBoost = glm::clamp(s.gradeColorBoost, -1.f, 1.f);
+	const glm::vec2 popHue = hueDirection(glm::clamp(s.gradePopColor, glm::vec3(0.f), glm::vec3(1.f)));
+	const float popLength = glm::length(popHue);
+	const float popAmount = popLength > 1e-3f ? glm::clamp(s.gradePopAmount, 0.f, 1.f) : 0.f;
+	lighting.gradePop = glm::vec4(popLength > 1e-3f ? popHue / popLength : glm::vec2(1.f, 0.f),
+		glm::radians(glm::clamp(s.gradePopWidth, 10.f, 180.f)) * 0.5f, popAmount * 2.f);
+	const float density = glm::clamp(s.gradeDensity, 0.f, 1.f);
+	const float printFilm = glm::clamp(s.gradePrintFilm, 0.f, 1.f);
+	const float halation = glm::clamp(s.gradeHalation, 0.f, 1.f);
+	lighting.gradeFilm = glm::vec4(printFilm, halation, glm::clamp(s.gradeHalationSize, 2.f, 40.f),
+		glm::clamp(s.gradeHalationThreshold, 0.1f, 4.f));
+	// The hue curves: hue vs hue in radians, each curve marked when it
+	// isn't flat.
+	for (int i = 0; i < 8; i++)
+	{
+		lighting.hueCurves[i / 4][i % 4] = glm::radians(glm::clamp(s.gradeHueShift[i], -60.f, 60.f));
+		lighting.hueCurves[2 + i / 4][i % 4] = glm::clamp(s.gradeHueSat[i], 0.f, 2.f);
+		lighting.hueCurves[4 + i / 4][i % 4] = glm::clamp(s.gradeHueLum[i], -1.f, 1.f);
+	}
+	const bool hueOn = !flatCurve(s.gradeHueShift, 0.f), satOn = !flatCurve(s.gradeHueSat, 1.f),
+		lumOn = !flatCurve(s.gradeHueLum, 0.f);
+	lighting.hueCurvesOn = glm::vec4(hueOn ? 1.f : 0.f, satOn ? 1.f : 0.f, lumOn ? 1.f : 0.f, 0.f);
+	const bool on = hueOn || satOn || lumOn || printFilm > 0.f || halation > 0.f || colorBoost != 0.f || popAmount > 0.f || density > 0.f || toe != glm::vec3(0.f) || shoulder != glm::vec3(0.f) || lift != glm::vec3(0.f)
 		|| gammaExponent != glm::vec3(1.f) || gain != glm::vec3(1.f)
 		|| saturation != 1.f || lighting.gradeShadowTint != glm::vec3(0.f)
 		|| lighting.gradeMidtoneTint != glm::vec3(0.f) || lighting.gradeHighlightTint != glm::vec3(0.f);
-	lighting.gradeCurve = glm::vec4(0.f, 0.f, saturation, on ? 1.f : 0.f);
+	lighting.gradeCurve = glm::vec4(colorBoost, density, saturation, on ? 1.f : 0.f);
 	lighting.gradeToe = toe;
 	lighting.gradeShoulder = shoulder;
 	lighting.gradeLift = lift;
@@ -236,6 +334,17 @@ void applyTestOverrides(ShadingSettings &s)
 			}
 		}
 		if (channelSet) { continue; }
+		// The hue curves' points: hueRed, satGreen, lumBlue and so on.
+		bool curveSet = false;
+		for (int i = 0; i < 8 && !curveSet; i++)
+		{
+			std::string color = hueCurveNames[i];
+			color[0] = (char)std::toupper(color[0]);
+			if (name == "hue" + color) { s.gradeHueShift[i] = value; curveSet = true; }
+			else if (name == "sat" + color) { s.gradeHueSat[i] = value; curveSet = true; }
+			else if (name == "lum" + color) { s.gradeHueLum[i] = value; curveSet = true; }
+		}
+		if (curveSet) { continue; }
 		if (name == "on") { s.colorCorrection = value != 0.f ? 1 : 0; }
 		else if (name == "temperature") { s.ccTemperature = value; }
 		else if (name == "tint") { s.ccTint = value; }
@@ -252,6 +361,10 @@ void applyTestOverrides(ShadingSettings &s)
 		else if (name == "sharpenFarDistance") { s.sharpenFarDistance = value; }
 		else if (name == "aberration") { s.chromaticAberration = value; }
 		else if (name == "grain") { s.filmGrain = value; }
+		else if (name == "grainShadows") { s.grainShadows = value; }
+		else if (name == "grainMidtones") { s.grainMidtones = value; }
+		else if (name == "grainHighlights") { s.grainHighlights = value; }
+		else if (name == "grainSize") { s.grainSize = value; }
 		else if (name == "vignette") { s.vignette = value; }
 		else if (name == "tonemapper") { s.tonemapper = (int)value; }
 		else if (name == "preset") { applyPreset(s, (int)value); }
@@ -270,6 +383,17 @@ void applyTestOverrides(ShadingSettings &s)
 		else if (name == "highlightG") { s.gradeHighlightColor.g = value; }
 		else if (name == "highlightB") { s.gradeHighlightColor.b = value; }
 		else if (name == "lookSaturation") { s.gradeSaturation = value; }
+		else if (name == "colorBoost") { s.gradeColorBoost = value; }
+		else if (name == "popAmount") { s.gradePopAmount = value; }
+		else if (name == "popWidth") { s.gradePopWidth = value; }
+		else if (name == "density") { s.gradeDensity = value; }
+		else if (name == "printFilm") { s.gradePrintFilm = value; }
+		else if (name == "halation") { s.gradeHalation = value; }
+		else if (name == "halationSize") { s.gradeHalationSize = value; }
+		else if (name == "halationThreshold") { s.gradeHalationThreshold = value; }
+		else if (name == "popR") { s.gradePopColor.r = value; }
+		else if (name == "popG") { s.gradePopColor.g = value; }
+		else if (name == "popB") { s.gradePopColor.b = value; }
 		else { std::printf("OURCRAFT_CC: no setting called %s\n", name.c_str()); }
 	}
 }
@@ -293,9 +417,9 @@ void handleKeys()
 
 // A slider that right-click puts back to `byDefault`.
 static void slider(const char *label, float *value, float low, float high, float byDefault,
-	const char *format = "%.3f", const char *tip = nullptr)
+	const char *format = "%.3f", const char *tip = nullptr, ImGuiSliderFlags flags = 0)
 {
-	ImGui::SliderFloat(label, value, low, high, format);
+	ImGui::SliderFloat(label, value, low, high, format, flags);
 	if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { *value = byDefault; }
 	if (tip && ImGui::IsItemHovered()) { ImGui::SetTooltip("%s", tip); }
 }
@@ -418,6 +542,10 @@ static void resetFinish(ShadingSettings &s)
 	s.bloomMultiplier = d.bloomMultiplier;
 	s.chromaticAberration = d.chromaticAberration;
 	s.filmGrain = d.filmGrain;
+	s.grainShadows = d.grainShadows;
+	s.grainMidtones = d.grainMidtones;
+	s.grainHighlights = d.grainHighlights;
+	s.grainSize = d.grainSize;
 }
 
 static void hint(const char *text)
@@ -434,12 +562,108 @@ static void hueRange(const char *label, glm::vec3 &color, float &amount, const c
 	ImGui::PushID(label);
 	ImGui::ColorEdit3("##hue", &color[0], ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_PickerHueWheel
 		| ImGuiColorEditFlags_Float);
-	if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Click to pick the hue (only the hue and how\nsaturated it is matter, not how bright)."); }
+	if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Click to pick the hue (only the hue matters,\nnot how saturated or bright the swatch is)."); }
 	ImGui::SameLine(0, ImGui::GetStyle().ItemInnerSpacing.x);
 	// (The item width is negative, from the right: the swatch's room is
 	// already taken off.)
 	slider(label, &amount, 0.f, 1.f, 0.f, "%.3f", tip);
 	ImGui::PopID();
+}
+
+// A hue curve: its eight points over a strip of their hues, the curve
+// through them around the wheel (red at both ends). Click near a point
+// and drag up or down to move it; right-click resets the nearest point.
+// `neutral` is the value that changes nothing (the middle line).
+static void hueCurveEditor(const char *label, float points[8], float low, float high, float neutral,
+	const char *format, const char *tip)
+{
+	ImGui::PushID(label);
+	ImGui::TextUnformatted(label);
+	ImGui::SameLine();
+	if (ImGui::SmallButton("Flat")) { for (int k = 0; k < 8; k++) { points[k] = neutral; } }
+	if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Puts every point back to %s (no change).", label); }
+	static std::unordered_map<ImGuiID, int> dragged;
+	const float width = std::max(ImGui::GetContentRegionAvail().x, 100.f);
+	const float height = ImGui::GetFontSize() * 6.f;
+	const float strip = ImGui::GetFontSize() * 0.6f;
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	const ImGuiID id = ImGui::GetID("##curve");
+	ImGui::InvisibleButton("##curve", ImVec2(width, height + strip));
+	ImDrawList *draw = ImGui::GetWindowDrawList();
+	const float margin = 6.f; // so the end points' circles fit
+	const float left = origin.x + margin, right = origin.x + width - margin;
+	auto xOf = [&](float hue) { return left + (right - left) * hue / 360.f; };
+	auto yOf = [&](float value) { return origin.y + 4.f + (height - 8.f) * (high - value) / (high - low); };
+	auto valueOf = [&](float y) { return glm::clamp(high - (y - origin.y - 4.f) / (height - 8.f) * (high - low), low, high); };
+	auto hueColor = [](float hue, float alpha) {
+		float r, g, b;
+		ImGui::ColorConvertHSVtoRGB(hue / 360.f, 0.75f, 0.9f, r, g, b);
+		return ImGui::GetColorU32(ImVec4(r, g, b, alpha));
+	};
+	draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), ImGui::GetColorU32(ImVec4(0.1f, 0.1f, 0.1f, 1.f)));
+	for (int k = 0; k < 8; k++)
+	{
+		draw->AddLine(ImVec2(xOf(hueCurveHues[k]), origin.y), ImVec2(xOf(hueCurveHues[k]), origin.y + height),
+			ImGui::GetColorU32(ImVec4(1.f, 1.f, 1.f, 0.06f)));
+	}
+	draw->AddLine(ImVec2(left, yOf(neutral)), ImVec2(right, yOf(neutral)), ImGui::GetColorU32(ImVec4(1.f, 1.f, 1.f, 0.25f)));
+	// The strip of hues under it.
+	const int slices = 72;
+	for (int k = 0; k < slices; k++)
+	{
+		const float h0 = 360.f * k / slices, h1 = 360.f * (k + 1) / slices;
+		draw->AddRectFilledMultiColor(ImVec2(xOf(h0), origin.y + height), ImVec2(xOf(h1), origin.y + height + strip),
+			hueColor(h0, 1.f), hueColor(h1, 1.f), hueColor(h1, 1.f), hueColor(h0, 1.f));
+	}
+	// The curve.
+	ImVec2 line[121];
+	for (int k = 0; k <= 120; k++)
+	{
+		const float hue = 3.f * k;
+		line[k] = ImVec2(xOf(hue), yOf(glm::clamp(hueCurveAt(points, hue), low, high)));
+	}
+	draw->AddPolyline(line, 121, ImGui::GetColorU32(ImVec4(0.9f, 0.9f, 0.9f, 1.f)), 0, 2.f);
+	// The point nearest the mouse across (the red one also at 360).
+	const ImVec2 mouse = ImGui::GetIO().MousePos;
+	int nearest = 0;
+	float best = 1e9f;
+	for (int k = 0; k <= 8; k++)
+	{
+		const float d = std::abs(mouse.x - xOf(hueCurveHues[k]));
+		if (d < best) { best = d; nearest = k % 8; }
+	}
+	if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { dragged[id] = nearest; }
+	if (ImGui::IsItemActive() && dragged.count(id)) { points[dragged[id]] = valueOf(mouse.y); }
+	if (!ImGui::IsItemActive()) { dragged.erase(id); }
+	if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) { points[nearest] = neutral; }
+	const bool hovered = ImGui::IsItemHovered();
+	const int marked = dragged.count(id) ? dragged[id] : (hovered ? nearest : -1);
+	for (int k = 0; k <= 8; k++)
+	{
+		const ImVec2 at(xOf(hueCurveHues[k]), yOf(points[k % 8]));
+		draw->AddCircleFilled(at, k % 8 == marked ? 6.f : 4.5f, hueColor(hueCurveHues[k], 1.f));
+		draw->AddCircle(at, k % 8 == marked ? 6.f : 4.5f, ImGui::GetColorU32(ImVec4(0.f, 0.f, 0.f, 1.f)));
+	}
+	if (marked >= 0)
+	{
+		char value[32];
+		std::snprintf(value, sizeof(value), format, points[marked]);
+		ImGui::SetTooltip("%s: %s\n%s", hueCurveNames[marked], value, tip);
+	}
+	ImGui::PopID();
+}
+
+// For scripted shots of the panel (OURCRAFT_F6_SCROLL=pixels): the panel
+// scrolled down that far and its folded parts open, as no mouse can do it.
+static float scriptedScroll()
+{
+	static const char *env = std::getenv("OURCRAFT_F6_SCROLL");
+	return env ? (float)std::atof(env) : -1.f;
+}
+
+static void openWhenScripted()
+{
+	if (scriptedScroll() >= 0.f) { ImGui::SetNextItemOpen(true, ImGuiCond_Always); }
 }
 
 // The look's preset picker: the one chosen, "(changed)" once a control has
@@ -584,6 +808,50 @@ void panel()
 			"How much the highlights take the swatch's hue (brightness stays).");
 		slider("Look saturation", &s.gradeSaturation, 0.f, 2.f, 1.f, "%.3f",
 			"0 black and white, 1 as is, 2 twice as colorful.");
+		slider("Color boost", &s.gradeColorBoost, -1.f, 1.f, 0.f, "%.3f",
+			"Saturation for the dull colors only: left mutes them toward grey,\n"
+			"right makes them richer. Vivid colors keep theirs (at -1 a pure\n"
+			"color keeps all of it, a half-saturated one half).");
+		hueRange("Pop color", s.gradePopColor, s.gradePopAmount,
+			"Makes the swatch's hue more saturated (1: three times), the rest\n"
+			"alone. With Color boost or saturation down, that one color pops.");
+		slider("Pop width", &s.gradePopWidth, 10.f, 180.f, 50.f, "%.0f degrees",
+			"How wide a band of hues around the pop color takes it: full\n"
+			"at its hue, fading to none half this many degrees either side.");
+		slider("Density", &s.gradeDensity, 0.f, 1.f, 0.f, "%.3f",
+			"Darkens colors by how saturated they are, as on film stock: greys\n"
+			"and white stay, a pure color loses up to half its brightness at 1.\n"
+			"Rich, deep color without more saturation.");
+		slider("Print film", &s.gradePrintFilm, 0.f, 1.f, 0.f, "%.3f",
+			"Print stock's curve, last of the tones: each color channel its own\n"
+			"S-curve (red's steepest, blue's flattest), so more contrast, cyan-blue\n"
+			"shadows and warm highlights. Mid grey, black and white stay.");
+		slider("Halation", &s.gradeHalation, 0.f, 1.f, 0.f, "%.3f",
+			"Film's red-orange glow just outside bright edges (sky behind leaves,\n"
+			"the sun, lamps): found from the light before the tone mapper that is\n"
+			"brighter than Halation from, and added before the rest of the look.");
+		slider("Halation size", &s.gradeHalationSize, 2.f, 40.f, 10.f, "%.1f pixels",
+			"How far the halation reaches past a bright edge, in pixels at 1080 lines.");
+		slider("Halation from", &s.gradeHalationThreshold, 0.1f, 4.f, 0.3f, "%.2f",
+			"How bright light must be to halate, before the tone mapper (1 is white).\n"
+			"Lower: the daytime sky behind leaves glows too; higher: only the sun,\n"
+			"lamps and glints.", ImGuiSliderFlags_Logarithmic);
+		openWhenScripted();
+		if (ImGui::TreeNode("Hue curves"))
+		{
+			hint("Each curve has a point at eight hues; drag a point up or down "
+				"(click near it). Right-click resets the nearest point.");
+			hueCurveEditor("Hue vs hue", s.gradeHueShift, -60.f, 60.f, 0.f, "%+.0f degrees",
+				"Turns these colors' hue: up toward the next hue to the right\n"
+				"(red to orange to yellow), down the other way. Greys stay.");
+			hueCurveEditor("Hue vs saturation", s.gradeHueSat, 0.f, 2.f, 1.f, "x%.2f",
+				"Multiplies these colors' saturation: 0 grey, 1 as is, 2 twice.");
+			hueCurveEditor("Hue vs brightness", s.gradeHueLum, -1.f, 1.f, 0.f, "%+.2f",
+				"Darkens (down) or brightens (up) these colors: -1 half as bright,\n"
+				"1 twice, at full color; the duller the color the less, greys stay.");
+			if (ImGui::SmallButton("Flatten all three")) { flattenCurves(s); }
+			ImGui::TreePop();
+		}
 		if (ImGui::Button("Reset look")) { applyPreset(s, 0); }
 
 		heading("4. Lens and finish");
@@ -622,7 +890,23 @@ void panel()
 			"Chromatic aberration: red and blue split apart toward the corners,\n"
 			"like a cheap lens; none in the middle. 1 is 12 pixels at the corners.");
 		slider("Film grain", &s.filmGrain, 0.f, 1.f, 0.f, "%.3f",
-			"Moving grey specks, most in the mid tones, none in black or white.");
+			"Moving grey specks, as much as Grain by tone gives each range,\n"
+			"none on pure black or white.");
+		openWhenScripted();
+		if (ImGui::TreeNode("Grain by tone"))
+		{
+			const ShadingSettings d;
+			slider("Shadows##grain", &s.grainShadows, 0.f, 2.f, d.grainShadows, "%.3f",
+				"How much grain the shadows take (strongest at a quarter brightness).");
+			slider("Midtones##grain", &s.grainMidtones, 0.f, 2.f, d.grainMidtones, "%.3f",
+				"How much grain the mid tones take (strongest at half brightness).\n"
+				"Down keeps the middle of the picture clean.");
+			slider("Highlights##grain", &s.grainHighlights, 0.f, 2.f, d.grainHighlights, "%.3f",
+				"How much grain the highlights take (strongest at three quarters).");
+			slider("Grain size", &s.grainSize, 1.f, 4.f, d.grainSize, "%.2f pixels",
+				"How big the specks are, in screen pixels.");
+			ImGui::TreePop();
+		}
 		bool bloomOn = s.bloom != 0;
 		if (ImGui::Checkbox("Bloom", &bloomOn)) { s.bloom = bloomOn ? 1 : 0; }
 		if (ImGui::IsItemHovered()) { ImGui::SetTooltip("The glow around bright things, and the haze over a bright sky."); }
@@ -633,7 +917,8 @@ void panel()
 
 		ImGui::PopItemWidth();
 		ImGui::Spacing();
-		hint("With the PSX look on, sharpen, grain and FXAA are skipped.");
+		hint("With the PSX look on, sharpen, grain, halation and FXAA are skipped.");
+		if (scriptedScroll() >= 0.f) { ImGui::SetScrollY(scriptedScroll()); }
 	}
 	ImGui::End();
 	if (!keepOpen) { closePanel(); }
