@@ -90,6 +90,10 @@ int getServerPendingReliableCount();
 size_t getServerTotalPendingSize();
 std::string executeServerCommand(std::uint64_t cid, const char *command);
 
+// The running server's world saver (its places for /tp), or null when no
+// server runs. Only for the server thread.
+WorldSaver *getServerWorldSaver();
+
 
 unsigned int getRandomTickSpeed();
 

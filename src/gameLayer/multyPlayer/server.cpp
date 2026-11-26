@@ -1415,9 +1415,98 @@ std::string executeServerCommand(std::uint64_t cid, const char *command)
 		// water's surface); /tp x y z puts their feet at y. Commas between
 		// the numbers are fine, so a position copied from the map works.
 		// /tp alone says where the player is.
+		// Places (2026-11-26): /tp spawn goes to the world's spawn; /tp save
+		// <name> keeps this spot under a name, /tp <name> goes back to it,
+		// /tp list names them and /tp delete <name> forgets one. They are
+		// the world's, in places.txt (WorldSaver::places).
 		if (consumeStringToken("tp"))
 		{
 			if (!client) { return "No client was given for the command"; }
+
+			auto teleportTo = [&](glm::dvec3 to)
+			{
+				client->playerData.entity.position = to;
+				client->playerData.entity.lastPosition = to;
+				sendTeleportPlayer(client->peer, cid, to, false);
+			};
+			WorldSaver *worldSaver = getServerWorldSaver();
+
+			if (consumeStringToken("spawn"))
+			{
+				if (!isEof() || !worldSaver) { return "Usage: /tp spawn"; }
+				// spawnPosition is the block the feet are in; they stand at y - 0.5.
+				const glm::ivec3 s = worldSaver->spawnPosition;
+				teleportTo({(double)s.x, s.y - 0.5, (double)s.z});
+				return "Teleported to spawn, " + std::to_string(s.x) + ", " + std::to_string(s.y)
+					+ ", " + std::to_string(s.z);
+			}
+
+			auto consumeName = [&](std::string &name)
+			{
+				if (isEof() || tokens[position].type != Identifier) { return false; }
+				name = tokens[position].value;
+				position++;
+				return true;
+			};
+			const char *reserved[] = {"spawn", "save", "list", "delete"};
+			auto isReserved = [&](const std::string &name)
+			{
+				for (auto r : reserved) { if (name == r) { return true; } }
+				return false;
+			};
+
+			if (consumeStringToken("save"))
+			{
+				std::string name;
+				if (!consumeName(name) || !isEof() || !worldSaver)
+				{
+					return "Usage: /tp save <name> (letters, digits and _)";
+				}
+				if (isReserved(name)) { return "\"" + name + "\" is a /tp word, pick another name"; }
+				const glm::dvec3 at = client->playerData.entity.position;
+				const bool existed = worldSaver->places.count(name) != 0;
+				worldSaver->places[name] = at;
+				worldSaver->savePlaces();
+				const glm::ivec3 block = glm::floor(at + glm::dvec3(0.5));
+				return std::string(existed ? "Moved " : "Saved ") + name + " to " + std::to_string(block.x) + ", "
+					+ std::to_string(block.y) + ", " + std::to_string(block.z);
+			}
+
+			if (consumeStringToken("delete"))
+			{
+				std::string name;
+				if (!consumeName(name) || !isEof() || !worldSaver) { return "Usage: /tp delete <name>"; }
+				if (!worldSaver->places.erase(name)) { return "No place named " + name; }
+				worldSaver->savePlaces();
+				return "Deleted " + name;
+			}
+
+			if (consumeStringToken("list"))
+			{
+				if (!worldSaver || worldSaver->places.empty())
+				{
+					return "No places yet: /tp save <name> keeps this spot";
+				}
+				std::string text = "Places:";
+				for (auto &p : worldSaver->places) { text += " " + p.first; }
+				return text;
+			}
+
+			{
+				const int start = position;
+				std::string name;
+				if (consumeName(name))
+				{
+					if (!isEof()) { return "Usage: /tp <name>"; }
+					if (!worldSaver || !worldSaver->places.count(name))
+					{
+						return "No place named " + name + ": /tp save " + name + " keeps this spot, /tp list names them";
+					}
+					teleportTo(worldSaver->places[name]);
+					return "Teleported to " + name;
+				}
+				position = start;
+			}
 
 			auto here = [&]()
 			{
@@ -1448,7 +1537,10 @@ std::string executeServerCommand(std::uint64_t cid, const char *command)
 			double numbers[3] = {};
 			int count = 0;
 			while (count < 3 && consumeCoordinate(numbers[count])) { count++; }
-			if (!isEof() || count < 2) { return "Usage: /tp <x> <z> or /tp <x> <y> <z>"; }
+			if (!isEof() || count < 2)
+			{
+				return "Usage: /tp <x> <z>, /tp <x> <y> <z>, /tp spawn, /tp <name>, /tp save <name>, /tp list";
+			}
 
 			// Block n spans n - 0.5 to n + 0.5, so a block's numbers are its
 			// centre, and feet in block y stand at y - 0.5.

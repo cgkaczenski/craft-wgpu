@@ -3,6 +3,9 @@
 #include <fstream>
 #include <string>
 #include <gameplay/weather.h>
+#include <map>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
 
 struct SavedChunk;
 struct EntityData;
@@ -37,6 +40,24 @@ struct WorldSaver
 	// Milestone G1: the world clock and the weather, in clock.bin.
 	void saveWorldClock(const WorldClock &clock);
 	bool loadWorldClock(WorldClock &clock);
+
+	// The last spot a player was in (2026-11-26): their feet and where they
+	// looked (the Player's bodyOrientation and lookDirectionAnimation), in
+	// lastSpot.txt. A world joined again starts there instead of the spawn.
+	struct LastSpot
+	{
+		glm::dvec3 position = {};
+		glm::vec2 bodyOrientation = {0, -1};
+		glm::vec3 lookDirectionAnimation = {0, 0, -1};
+	};
+	void saveLastSpot(const LastSpot &spot);
+	bool loadLastSpot(LastSpot &spot);
+
+	// Named places for /tp <name> (2026-11-26), in places.txt: a line
+	// "name x y z" each, feet position. The file can be edited by hand.
+	std::map<std::string, glm::dvec3> places;
+	void savePlaces();
+	void loadPlaces();
 
 	glm::ivec3 spawnPosition = glm::ivec3(0, 107, 0); //todo probably move from here
 

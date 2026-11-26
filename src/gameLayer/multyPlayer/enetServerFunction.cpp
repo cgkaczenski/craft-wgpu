@@ -276,6 +276,38 @@ void updatePlayerEffects(Client &client)
 		true, channelEffects);
 }
 
+static WorldSaver *serverWorldSaver = nullptr;
+WorldSaver *getServerWorldSaver() { return serverWorldSaver; }
+
+// The last spot (2026-11-26): a player joins where the last one left, and
+// the server keeps writing where they are. OURCRAFT_SPAWN joins at its spot
+// instead and leaves the saved one alone, and so does a scripted run
+// (OURCRAFT_INPUT), so test runs never move the player's own spot, unless
+// OURCRAFT_SAVE_LAST_SPOT=1 (for testing this, in a copy of a world).
+static bool joinsAtLastSpot() { return std::getenv("OURCRAFT_SPAWN") == nullptr; }
+static bool savesLastSpot()
+{
+	if (!joinsAtLastSpot()) { return false; }
+	const char *force = std::getenv("OURCRAFT_SAVE_LAST_SPOT");
+	if (force && std::strcmp(force, "1") == 0) { return true; }
+	return std::getenv("OURCRAFT_INPUT") == nullptr;
+}
+static bool hasJoinSpot = false;
+static WorldSaver::LastSpot joinSpot;
+
+static void saveLastSpotOf(Client &client)
+{
+	if (!serverWorldSaver || !savesLastSpot()) { return; }
+	WorldSaver::LastSpot spot;
+	spot.position = client.playerData.entity.position;
+	spot.bodyOrientation = client.playerData.entity.bodyOrientation;
+	spot.lookDirectionAnimation = client.playerData.entity.lookDirectionAnimation;
+	if (!std::isfinite(spot.position.x) || !std::isfinite(spot.position.y) || !std::isfinite(spot.position.z)) { return; }
+	serverWorldSaver->saveLastSpot(spot);
+	joinSpot = spot;
+	hasJoinSpot = true;
+}
+
 //create connection
 //todo anounce it to all players, both as a connection and as an entity
 void addConnection(ENetHost *server, ENetEvent &event, WorldSaver &worldSaver)
@@ -296,6 +328,13 @@ void addConnection(ENetHost *server, ENetEvent &event, WorldSaver &worldSaver)
 		Client c{event.peer}; 
 		c.playerData.entity.position = worldSaver.spawnPosition;
 		c.playerData.entity.lastPosition = worldSaver.spawnPosition;
+		if (hasJoinSpot)
+		{
+			c.playerData.entity.position = joinSpot.position;
+			c.playerData.entity.lastPosition = joinSpot.position;
+			c.playerData.entity.bodyOrientation = joinSpot.bodyOrientation;
+			c.playerData.entity.lookDirectionAnimation = joinSpot.lookDirectionAnimation;
+		}
 		c.playerData.lastChunkPositionWhenAnUpdateWasSent.x = divideChunk(c.playerData.entity.position.x);
 		c.playerData.lastChunkPositionWhenAnUpdateWasSent.y = divideChunk(c.playerData.entity.position.z);
 
@@ -412,6 +451,8 @@ void removeConnection(ENetHost *server, ENetEvent &event)
 	{
 		if (c.second.peer == event.peer)
 		{
+			saveLastSpotOf(c.second);
+
 			Packet p = {};
 			p.header = headerDisconnectOtherPlayer;
 			p.cid = c.first;
@@ -1031,6 +1072,15 @@ void enetServerFunction(std::string path)
 		}
 	}
 	
+	worldSaver.loadPlaces();
+	serverWorldSaver = &worldSaver;
+	hasJoinSpot = joinsAtLastSpot() && worldSaver.loadLastSpot(joinSpot);
+	if (hasJoinSpot)
+	{
+		std::cout << "Last spot: " << joinSpot.position.x << ", " << joinSpot.position.y << ", "
+			<< joinSpot.position.z << "\n";
+	}
+
 	if (!structuresManager.loadAllStructures())
 	{
 		exit(0); //todo error out
@@ -1264,6 +1314,7 @@ void enetServerFunction(std::string path)
 			{
 				saveWorldClockTimer = 5;
 				worldSaver.saveWorldClock(getServerWorldClock());
+				if (!connections.empty()) { saveLastSpotOf(connections.begin()->second); }
 			}
 		}
 	#pragma endregion
@@ -1277,7 +1328,9 @@ void enetServerFunction(std::string path)
 	}
 
 	worldSaver.saveWorldClock(getServerWorldClock());
+	if (!connections.empty()) { saveLastSpotOf(connections.begin()->second); }
 	clearSD(worldSaver);
+	serverWorldSaver = nullptr;
 	wg.clear();
 	structuresManager.clear();
 

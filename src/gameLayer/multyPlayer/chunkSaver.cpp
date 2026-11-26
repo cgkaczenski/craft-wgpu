@@ -7,6 +7,9 @@
 #include <safeSave.h>
 #include <multyPlayer/packet.h>
 #include <sstream>
+#include <algorithm>
+#include <cstdio>
+#include <glm/glm.hpp>
 
 constexpr unsigned int CHUNK_PACK = 4;
 
@@ -706,4 +709,83 @@ bool WorldSaver::loadWorldClock(WorldClock &clock)
 
 	clock = loaded;
 	return true;
+}
+
+
+// lastSpot.txt: "x y z bodyX bodyZ lookX lookY lookZ" on one line.
+void WorldSaver::saveLastSpot(const LastSpot &spot)
+{
+	std::string fileName = savePath + "/lastSpot.txt";
+	std::ofstream f(fileName, std::ios::trunc);
+	if (!f.is_open()) { return; }
+	char line[256] = {};
+	std::snprintf(line, sizeof(line), "%.3f %.3f %.3f %.4f %.4f %.4f %.4f %.4f\n",
+		spot.position.x, spot.position.y, spot.position.z,
+		spot.bodyOrientation.x, spot.bodyOrientation.y,
+		spot.lookDirectionAnimation.x, spot.lookDirectionAnimation.y, spot.lookDirectionAnimation.z);
+	f << line;
+}
+
+bool WorldSaver::loadLastSpot(LastSpot &spot)
+{
+	std::ifstream f(savePath + "/lastSpot.txt");
+	if (!f.is_open()) { return false; }
+
+	LastSpot loaded;
+	f >> loaded.position.x >> loaded.position.y >> loaded.position.z;
+	if (!f) { return false; }
+	if (!std::isfinite(loaded.position.x) || !std::isfinite(loaded.position.y) || !std::isfinite(loaded.position.z))
+	{
+		return false;
+	}
+	loaded.position.y = std::clamp(loaded.position.y, -0.5, (double)CHUNK_HEIGHT);
+
+	// The look is optional: without it, the default.
+	LastSpot look;
+	f >> look.bodyOrientation.x >> look.bodyOrientation.y
+		>> look.lookDirectionAnimation.x >> look.lookDirectionAnimation.y >> look.lookDirectionAnimation.z;
+	if (f && glm::length(look.bodyOrientation) > 0.001f && glm::length(look.lookDirectionAnimation) > 0.001f
+		&& std::isfinite(look.bodyOrientation.x + look.bodyOrientation.y)
+		&& std::isfinite(look.lookDirectionAnimation.x + look.lookDirectionAnimation.y + look.lookDirectionAnimation.z))
+	{
+		loaded.bodyOrientation = glm::normalize(look.bodyOrientation);
+		loaded.lookDirectionAnimation = glm::normalize(look.lookDirectionAnimation);
+	}
+
+	spot = loaded;
+	return true;
+}
+
+void WorldSaver::savePlaces()
+{
+	std::ofstream f(savePath + "/places.txt", std::ios::trunc);
+	if (!f.is_open()) { return; }
+	f << "# /tp places: name x y z (feet)\n";
+	for (auto &p : places)
+	{
+		char line[256] = {};
+		std::snprintf(line, sizeof(line), "%s %.2f %.2f %.2f\n", p.first.c_str(),
+			p.second.x, p.second.y, p.second.z);
+		f << line;
+	}
+}
+
+void WorldSaver::loadPlaces()
+{
+	places.clear();
+	std::ifstream f(savePath + "/places.txt");
+	if (!f.is_open()) { return; }
+
+	std::string line;
+	while (std::getline(f, line))
+	{
+		if (line.empty() || line[0] == '#') { continue; }
+		std::istringstream in(line);
+		std::string name;
+		glm::dvec3 p = {};
+		if (in >> name >> p.x >> p.y >> p.z && std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z))
+		{
+			places[name] = p;
+		}
+	}
 }

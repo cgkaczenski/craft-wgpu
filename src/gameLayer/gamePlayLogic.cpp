@@ -229,8 +229,12 @@ static std::filesystem::path bugSnapshotFolder()
 // OURCRAFT_VIEW_DISTANCE or the grass bench's preset (viewDistanceInEffect).
 static int viewDistanceSetting() { return viewDistanceInEffect(); }
 
+// Set when a world is joined; the first frame of mouse look clears it.
+static bool firstMouseFrameOfPlay = true;
+
 bool initGameplay(ProgramData &programData, const char *c) //GAME STUFF!
 {
+	firstMouseFrameOfPlay = true;
 
 	Packet_ReceiveCIDAndData playerData;
 
@@ -253,6 +257,21 @@ bool initGameplay(ProgramData &programData, const char *c) //GAME STUFF!
 	gameData.entityManager.localPlayer.entity = playerData.entity;
 	gameData.entityManager.localPlayer.entityId = playerData.yourPlayerEntityId;
 	gameData.entityManager.localPlayer.otherPlayerSettings = playerData.otherSettings;
+
+	// The camera looks where the player looked when they left (the server's
+	// last spot, 2026-11-26). Camera::rotateCamera's view is (-sin yaw,
+	// sin pitch, -cos yaw), pitch up positive.
+	{
+		const glm::vec3 look = gameData.entityManager.localPlayer.entity.getLookDirection();
+		if (std::isfinite(look.x + look.y + look.z))
+		{
+			float yaw = std::atan2(-look.x, -look.z);
+			if (yaw < 0) { yaw += 2.f * glm::pi<float>(); }
+			gameData.c.yaw = yaw;
+			gameData.c.pitch = std::asin(glm::clamp(look.y, -1.f, 1.f));
+			gameData.c.rotateCamera({0, 0});
+		}
+	}
 
 	gameData.rng.seed(time(0));
 
@@ -889,7 +908,13 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 			//gameData.entityManager.localPlayer.lookDirection = 
 
 			bool rotate = !gameData.escapePressed;
-			gameData.c.rotateFPS(platform::getRelMousePositionExact(), 0.22f * 0.02f, rotate);
+			// The first frame of play only takes the cursor's position: the
+			// camera's last one starts at 0,0, so a turn now would swing the
+			// view by however far the cursor is from the window's corner, and
+			// lose the look the player joined with (2026-11-26).
+			gameData.c.rotateFPS(platform::getRelMousePositionExact(), 0.22f * 0.02f,
+				rotate && !firstMouseFrameOfPlay);
+			firstMouseFrameOfPlay = false;
 
 			if (rotate) //controller
 			{
