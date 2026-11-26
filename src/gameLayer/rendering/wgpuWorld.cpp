@@ -259,8 +259,14 @@ namespace
 		// sharpen, chromatic aberration, film grain (0..1 each), w 1: FXAA
 		// (the last pass runs for FXAA or the sharpening).
 		glm::vec4 finish;
+		// The look after the tone mapper (colorCorrection.h's grade).
+		glm::vec4 gradeCurve;  // toe, shoulder, saturation, w 1: on
+		glm::vec4 gradeLevels; // lift, gamma's exponent, gain
+		glm::vec4 shadowTint;  // rgb each range's hue push (zero brightness)
+		glm::vec4 midtoneTint;
+		glm::vec4 highlightTint;
 	};
-	static_assert(sizeof(PostUniforms) == 256, "must match post.wgsl's PostUniforms");
+	static_assert(sizeof(PostUniforms) == 336, "must match post.wgsl's PostUniforms");
 
 	// Milestone 16: bloom.wgsl's BloomUniforms.
 	struct BloomUniforms
@@ -7156,6 +7162,11 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	const float sharpen = lighting.psx ? 0.f : glm::clamp(lighting.sharpen, 0.f, 1.f);
 	post.finish = glm::vec4(sharpen, glm::clamp(lighting.chromaticAberration, 0.f, 1.f),
 		lighting.psx ? 0.f : glm::clamp(lighting.filmGrain, 0.f, 1.f), fxaaOn ? 1.f : 0.f);
+	post.gradeCurve = lighting.gradeCurve;
+	post.gradeLevels = lighting.gradeLevels;
+	post.shadowTint = glm::vec4(lighting.gradeShadowTint, 0.f);
+	post.midtoneTint = glm::vec4(lighting.gradeMidtoneTint, 0.f);
+	post.highlightTint = glm::vec4(lighting.gradeHighlightTint, 0.f);
 	wgpuQueue().writeBuffer(w.postUniformBuffer, 0, &post, sizeof(post));
 	// The last pass (fs_fxaa): FXAA, the sharpening, or both.
 	w.fxaa = fxaaOn || sharpen > 0.f;

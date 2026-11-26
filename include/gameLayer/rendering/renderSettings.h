@@ -204,6 +204,26 @@ struct ShadingSettings
 	float chromaticAberration = 0;
 	float filmGrain = 0;
 
+	// The look (colorCorrection.h's grade): what the F6 panel's presets set,
+	// mostly on the display picture after the tone mapper (post.wgsl's
+	// gradeLook). Every value at its default changes nothing.
+	int gradePreset = 0;                 // the preset last chosen (colorCorrection::presetName)
+	float gradeWarmth = 0;               // added to ccTemperature (before the tone mapper)
+	float gradeTint = 0;                 // added to ccTint
+	float gradeContrast = 0;             // an S-curve, -1..1: toe and shoulder together
+	float gradeToe = 0;                  // the shadows' curve, -1 lifted .. 1 deeper
+	float gradeShoulder = 0;             // the highlights' curve, -1 softer .. 1 brighter
+	float gradeShadows = 0;              // lift: raises (or lowers) black, -0.2..0.2
+	float gradeMidtones = 0;             // gamma: brightens (or darkens) the mid tones, -1..1
+	float gradeHighlights = 0;           // gain: scales white, -0.5..0.5
+	glm::vec3 gradeShadowColor = glm::vec3(0.2f, 0.45f, 0.8f);    // only its hue counts
+	glm::vec3 gradeMidtoneColor = glm::vec3(0.85f, 0.65f, 0.4f);
+	glm::vec3 gradeHighlightColor = glm::vec3(1.f, 0.7f, 0.35f);
+	float gradeShadowAmount = 0;         // how much the shadows take that hue, 0..1
+	float gradeMidtoneAmount = 0;
+	float gradeHighlightAmount = 0;
+	float gradeSaturation = 1;           // 0 grey .. 2
+
 	void normalize();
 
 	// Equality operator

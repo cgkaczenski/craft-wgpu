@@ -2758,12 +2758,18 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		::ShadingSettings cc = getShadingSettings();
 		colorCorrection::applyTestOverrides(cc);
 		lighting.saturation = cc.toneMapSaturation * lighting.screenEffects.saturation;
+		lighting.tonemapper = cc.tonemapper;
+		lighting.vignette = cc.vignette;
 		const bool on = cc.colorCorrection != 0;
 		lighting.ccExposure = on ? cc.ccExposure : 1.f;
 		lighting.ccBrightness = on ? cc.ccBrightness : 0.f;
 		lighting.ccContrast = on ? cc.ccContrast : 1.f;
 		lighting.ccMidpoint = cc.ccMidpoint;
-		lighting.ccBalance = on ? colorCorrection::whiteBalanceScale(cc.ccTemperature, cc.ccTint) : glm::vec3(1.f);
+		// The look's warmth and tint go on top of the white balance.
+		lighting.ccBalance = on ? colorCorrection::whiteBalanceScale(
+			glm::clamp(cc.ccTemperature + cc.gradeWarmth, -1.f, 1.f), glm::clamp(cc.ccTint + cc.gradeTint, -1.f, 1.f))
+			: glm::vec3(1.f);
+		colorCorrection::gradeUniforms(on ? cc : ::ShadingSettings(), lighting);
 		lighting.ccFilter = on ? cc.ccFilter * cc.ccFilterIntensity : glm::vec3(1.f);
 		lighting.sharpen = on ? cc.sharpen : 0.f;
 		lighting.chromaticAberration = on ? cc.chromaticAberration : 0.f;

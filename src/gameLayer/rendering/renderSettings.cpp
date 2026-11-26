@@ -1041,6 +1041,22 @@ void saveShadingSettings()
 	SET_FLOAT(sharpen);
 	SET_FLOAT(chromaticAberration);
 	SET_FLOAT(filmGrain);
+	SET_INT(gradePreset);
+	SET_FLOAT(gradeWarmth);
+	SET_FLOAT(gradeTint);
+	SET_FLOAT(gradeContrast);
+	SET_FLOAT(gradeToe);
+	SET_FLOAT(gradeShoulder);
+	SET_FLOAT(gradeShadows);
+	SET_FLOAT(gradeMidtones);
+	SET_FLOAT(gradeHighlights);
+	SET_VEC3(gradeShadowColor);
+	SET_VEC3(gradeMidtoneColor);
+	SET_VEC3(gradeHighlightColor);
+	SET_FLOAT(gradeShadowAmount);
+	SET_FLOAT(gradeMidtoneAmount);
+	SET_FLOAT(gradeHighlightAmount);
+	SET_FLOAT(gradeSaturation);
 
 	data.setBool("FXAA", shadingSettings.FXAA);
 
@@ -1145,6 +1161,26 @@ void loadShadingSettings()
 		GET_FLOAT(sharpen);
 		GET_FLOAT(chromaticAberration);
 		GET_FLOAT(filmGrain);
+		GET_INT(gradePreset);
+		GET_FLOAT(gradeWarmth);
+		GET_FLOAT(gradeTint);
+		GET_FLOAT(gradeContrast);
+		GET_FLOAT(gradeToe);
+		GET_FLOAT(gradeShoulder);
+		GET_FLOAT(gradeShadows);
+		GET_FLOAT(gradeMidtones);
+		GET_FLOAT(gradeHighlights);
+		for (auto [key, value] : {std::pair<const char *, glm::vec3 *>{"gradeShadowColor", &shadingSettings.gradeShadowColor},
+			{"gradeMidtoneColor", &shadingSettings.gradeMidtoneColor},
+			{"gradeHighlightColor", &shadingSettings.gradeHighlightColor}})
+		{
+			data.getRawDataPointer(key, rawData, dataSize);
+			if (dataSize == sizeof(glm::vec3)) { memcpy(&(*value)[0], rawData, dataSize); }
+		}
+		GET_FLOAT(gradeShadowAmount);
+		GET_FLOAT(gradeMidtoneAmount);
+		GET_FLOAT(gradeHighlightAmount);
+		GET_FLOAT(gradeSaturation);
 
 		data.getBool("FXAA", shadingSettings.FXAA);
 
@@ -1868,6 +1904,21 @@ void ShadingSettings::normalize()
 	ccMidpoint = glm::clamp(ccMidpoint, 0.f, 1.f);
 	ccTemperature = glm::clamp(ccTemperature, -1.f, 1.f);
 	ccTint = glm::clamp(ccTint, -1.f, 1.f);
+	gradeWarmth = glm::clamp(gradeWarmth, -1.f, 1.f);
+	gradeTint = glm::clamp(gradeTint, -1.f, 1.f);
+	gradeContrast = glm::clamp(gradeContrast, -1.f, 1.f);
+	gradeToe = glm::clamp(gradeToe, -1.f, 1.f);
+	gradeShoulder = glm::clamp(gradeShoulder, -1.f, 1.f);
+	gradeShadows = glm::clamp(gradeShadows, -0.2f, 0.2f);
+	gradeMidtones = glm::clamp(gradeMidtones, -1.f, 1.f);
+	gradeHighlights = glm::clamp(gradeHighlights, -0.5f, 0.5f);
+	gradeShadowAmount = glm::clamp(gradeShadowAmount, 0.f, 1.f);
+	gradeMidtoneAmount = glm::clamp(gradeMidtoneAmount, 0.f, 1.f);
+	gradeHighlightAmount = glm::clamp(gradeHighlightAmount, 0.f, 1.f);
+	gradeSaturation = glm::clamp(gradeSaturation, 0.f, 2.f);
+	gradeShadowColor = glm::clamp(gradeShadowColor, glm::vec3(0.f), glm::vec3(1.f));
+	gradeMidtoneColor = glm::clamp(gradeMidtoneColor, glm::vec3(0.f), glm::vec3(1.f));
+	gradeHighlightColor = glm::clamp(gradeHighlightColor, glm::vec3(0.f), glm::vec3(1.f));
 	ccFilter = glm::clamp(ccFilter, glm::vec3(0.f), glm::vec3(1.f));
 	ccFilterIntensity = glm::clamp(ccFilterIntensity, 0.f, 10.f);
 	sharpen = glm::clamp(sharpen, 0.f, 1.f);

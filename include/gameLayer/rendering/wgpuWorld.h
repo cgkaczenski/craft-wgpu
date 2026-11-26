@@ -439,6 +439,17 @@ namespace wgpuWorld
 		float sharpen = 0;
 		float chromaticAberration = 0;
 		float filmGrain = 0;
+		// The look, on the display picture after the tone mapper
+		// (colorCorrection.h's grade; colorCorrection::gradeUniforms fills
+		// them), identity by default: x toe, y shoulder (-1..1, contrast
+		// already in), z saturation, w 1 when any of it is not identity;
+		// lift, gamma's exponent and gain; and the three ranges' hue pushes
+		// (zero brightness each), already * their amounts.
+		glm::vec4 gradeCurve = {0, 0, 1, 0};
+		glm::vec4 gradeLevels = {0, 1, 1, 0};
+		glm::vec3 gradeShadowTint = {0, 0, 0};
+		glm::vec3 gradeMidtoneTint = {0, 0, 0};
+		glm::vec3 gradeHighlightTint = {0, 0, 0};
 		// Milestone G2: the screen effects running this frame
 		// (postModifiers::current()); saturation is already in `saturation`.
 		postModifiers::PostLook screenEffects;

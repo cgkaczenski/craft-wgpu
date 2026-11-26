@@ -2,6 +2,7 @@
 #include <glm/vec3.hpp>
 
 struct ShadingSettings;
+namespace wgpuWorld { struct Lighting; }
 
 // Color correction (after AcerolaFX's Color Correct, MIT, Garrett Gunnell):
 // exposure, brightness, contrast about a midpoint, white balance, a color
@@ -9,6 +10,13 @@ struct ShadingSettings;
 // colorCorrect), with AcerolaFX's sharpening, chromatic aberration and film
 // grain after it. The values are in ShadingSettings (cc*, sharpen,
 // chromaticAberration, filmGrain), saved with the render settings.
+//
+// Then the look (2026-11-25): a colorist's grade on the display picture
+// after the tone mapper (post.wgsl's gradeLook): a contrast curve (toe and
+// shoulder), lift, gamma and gain, a hue for each of the shadows, midtones
+// and highlights, and saturation; plus a warmth and tint added to the white
+// balance. Named presets set the look in one click (docs/colorGrading.md
+// explains each control and preset).
 //
 // F6 (fn+F6 on a Mac) opens an ImGui panel over the running game with these
 // and the existing grading (tone mapper, saturation, vibrance, gamma, lift,
@@ -31,10 +39,26 @@ namespace colorCorrection
 	// The ImGui window, once a frame while ImGui is drawing.
 	void panel();
 
+	// The look's presets: Neutral (0, nothing) first. Applying one sets the
+	// look's values (ShadingSettings' grade*) and gradePreset; the balance,
+	// the tone mapper and the lens stay as the player has them.
+	int presetCount();
+	const char *presetName(int preset);
+	void applyPreset(ShadingSettings &s, int preset);
+	// The preset whose values the look has now, or -1 when it is changed.
+	int matchingPreset(const ShadingSettings &s);
+
+	// The look's uniforms from the settings (identity at the defaults).
+	void gradeUniforms(const ShadingSettings &s, wgpuWorld::Lighting &lighting);
+
 	// For scripted look shots: OURCRAFT_CC="exposure=1.2,temperature=0.5,..."
 	// sets these over `s` (a copy; the player's settings are never touched).
 	// Names: on, exposure, brightness, contrast, midpoint, temperature, tint,
 	// filterR, filterG, filterB, filterIntensity, saturation, sharpen,
-	// aberration, grain.
+	// aberration, grain, vignette, tonemapper (0..4); the look's: preset (a number, applied
+	// where it is in the list, so put it first), warmth, lookTint,
+	// lookContrast, toe, shoulder, shadows, midtones, highlights,
+	// shadowAmount, midtoneAmount, highlightAmount, shadowR/G/B,
+	// midtoneR/G/B, highlightR/G/B, lookSaturation.
 	void applyTestOverrides(ShadingSettings &s);
 }

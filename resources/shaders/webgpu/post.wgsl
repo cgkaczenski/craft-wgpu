@@ -3,8 +3,8 @@
 //
 //   fs_toneMap  the HDR color to display values: exposure, the color
 //               correction (AcerolaFX's), GL's color adjustments, the chosen
-//               tone mapper, the sRGB curve, film grain, a dither and the
-//               vignette. Into the FXAA input when the last pass runs (GL's
+//               tone mapper, the sRGB curve, the look (the F6 panel's
+//               grade), film grain, a dither and the vignette. Into the FXAA input when the last pass runs (GL's
 //               fboCoppy, rg11b10ufloat like it), else onto the surface.
 //   fs_fxaa     the last pass: FXAA 3.11 as GL has it (Simon Rodriguez's
 //               write-up), edges found by luma, then blended along them;
@@ -55,6 +55,16 @@ struct PostUniforms {
     // x sharpening, y chromatic aberration, z film grain (0..1 each); w 1:
     // FXAA in the last pass (which also runs for the sharpening alone).
     finish: vec4f,
+    // The look after the tone mapper (colorCorrection.h's grade, gradeLook
+    // below): x toe, y shoulder (-1..1), z saturation, w 1 when on.
+    gradeCurve: vec4f,
+    // x lift, y gamma's exponent, z gain.
+    gradeLevels: vec4f,
+    // Each range's push toward its hue (rgb, zero brightness), already
+    // scaled by its amount and so that each range's strongest is alike.
+    shadowTint: vec4f,
+    midtoneTint: vec4f,
+    highlightTint: vec4f,
 };
 @group(0) @binding(0) var<uniform> post: PostUniforms;
 @group(0) @binding(1) var source: texture_2d<f32>;
@@ -317,6 +327,60 @@ fn adjustColor(colorIn: vec3f) -> vec3f {
     color *= mix(vec3f(1.0), vec3f(1.0 + post.boost.y), highlightMask);
     color = (color + post.lift.rgb) * post.gain.rgb;
     return pow(max(color, vec3f(0.0)), vec3f(gamma));
+}
+
+// ---- The look (colorCorrection.h's grade) ----------------------------------
+//
+// On the display picture (0..1: after the tone mapper and the sRGB curve),
+// where a colorist's controls act as they are named: black stays black and
+// white stays white unless the control is about them.
+
+// The contrast curve, per channel. The toe bends the half below the middle
+// of the screen's range (0.5), the shoulder the half above; 0, 0.5 and 1
+// stay where they are and the halves meet smoothly at 0.5. The toe at 1
+// flattens the curve at black (deep, crushed shadows), at -1 doubles its
+// slope there (lifted, open shadows); the shoulder likewise at white.
+fn gradeCurve(x: vec3f, toe: f32, shoulder: f32) -> vec3f {
+    let low = x - toe * 4.0 * x * (0.5 - x) * (0.5 - x);
+    let high = x + shoulder * 4.0 * (1.0 - x) * (x - 0.5) * (x - 0.5);
+    return select(high, low, x < vec3f(0.5));
+}
+
+fn gradeLook(colorIn: vec3f) -> vec3f {
+    if (post.gradeCurve.w < 0.5) { return colorIn; }
+    var color = clamp(colorIn, vec3f(0.0), vec3f(1.0));
+    color = gradeCurve(color, post.gradeCurve.x, post.gradeCurve.y);
+    // A colorist's three levels: gain scales white, lift moves black (white
+    // stays), gamma bends what is between (black and white stay).
+    color *= post.gradeLevels.z;
+    color += post.gradeLevels.x * (1.0 - color);
+    color = pow(max(color, vec3f(0.0)), vec3f(post.gradeLevels.y));
+    // Each range pushed toward its hue by how much of the pixel is in it,
+    // shadows (1-L)^2, midtones 2L(1-L), highlights L^2 (together 1), and
+    // by its brightness, so black takes none. The pushes have no
+    // brightness of their own.
+    let luma = clamp(dot(color, lumaWeights), 0.0, 1.0);
+    let shadows = (1.0 - luma) * (1.0 - luma);
+    let highlights = luma * luma;
+    let midtones = 1.0 - shadows - highlights;
+    color += luma * (post.shadowTint.rgb * shadows + post.midtoneTint.rgb * midtones
+        + post.highlightTint.rgb * highlights);
+    color = mix(vec3f(dot(color, lumaWeights)), color, post.gradeCurve.z);
+    return clamp(color, vec3f(0.0), vec3f(1.0));
+}
+
+// Film grain's noise: soft specks about 1.5 pixels across (value noise on
+// a lattice that size), a new pattern every tick; -0.5..0.5, mostly near 0.
+fn grainNoise(pixel: vec2f, tick: f32) -> f32 {
+    let q = pixel / 1.5 + vec2f(tick * 17.31, tick * 41.97);
+    let i = floor(q);
+    let f = fract(q);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash3(i).x;
+    let b = hash3(i + vec2f(1.0, 0.0)).x;
+    let c = hash3(i + vec2f(0.0, 1.0)).x;
+    let d = hash3(i + vec2f(1.0, 1.0)).x;
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) - 0.5;
 }
 
 // Jorge Jimenez's gradient noise: the dither against banding.
@@ -657,13 +721,27 @@ fn fs_toneMap(in: PostOutput) -> @location(0) vec4f {
     } else {
         let sampleUv = clamp(uv + lens.offset, vec2f(0.0), vec2f(1.0));
         scene = sceneColor(sampleUv, lens.blur);
-        // Chromatic aberration: red pushed out and blue pulled in, more
-        // toward the corners (AcerolaFX's, with its falloff squared).
+        // Chromatic aberration: red pushed out and blue pulled in, by the
+        // square of the distance from the centre (AcerolaFX's falloff
+        // squared), in pixels so it is round on a wide screen: at 1, 12
+        // pixels at the corners at 1080 lines, none in the middle. Each is
+        // spread over three reads along the way, as a lens spreads each
+        // colour, so the fringe is soft rather than a copy.
         if (post.finish.y > 0.0) {
-            let fromCentre = sampleUv - 0.5;
-            let shift = fromCentre * dot(fromCentre, fromCentre) * post.finish.y * 0.08;
-            scene.r = sceneColor(clamp(sampleUv + shift, vec2f(0.0), vec2f(1.0)), lens.blur).r;
-            scene.b = sceneColor(clamp(sampleUv - shift, vec2f(0.0), vec2f(1.0)), lens.blur).b;
+            let size = vec2f(textureDimensions(source));
+            let fromCentre = (sampleUv - 0.5) * size;
+            let reach = dot(fromCentre, fromCentre) / dot(0.5 * size, 0.5 * size);
+            let shift = fromCentre / max(length(fromCentre), 1e-3) * reach
+                * post.finish.y * 12.0 * size.y / 1080.0 / size;
+            var red = 0.0;
+            var blue = 0.0;
+            for (var k = 1; k <= 3; k++) {
+                let along = f32(k) / 3.0;
+                red += sceneColor(clamp(sampleUv + shift * along, vec2f(0.0), vec2f(1.0)), lens.blur).r;
+                blue += sceneColor(clamp(sampleUv - shift * along, vec2f(0.0), vec2f(1.0)), lens.blur).b;
+            }
+            scene.r = red / 3.0;
+            scene.b = blue / 3.0;
         }
     }
     var color = scene * post.grade.x * lens.shade;
@@ -671,15 +749,16 @@ fn fs_toneMap(in: PostOutput) -> @location(0) vec4f {
     color = adjustColor(color);
     color = tonemap(color);
     color = toDisplay(color);
+    color = gradeLook(color);
     color = screenEffects(color, uv);
     color = bloodOver(color, uv) + vec3f(lens.glint);
-    // Film grain: one grey speck per pixel, new 24 times a second, most in
-    // the mid tones (none on pure black or white).
+    // Film grain: soft grey specks, a new pattern 24 times a second (film's
+    // rate), most in the mid tones and none on pure black or white
+    // (4L(1-L)). At 1 a mid grey's specks spread about 0.035 (9 of 255).
     if (post.finish.z > 0.0) {
         let tick = f32(u32(post.splat.w * 24.0) % 64u);
-        let speck = hash3(in.position.xy + vec2f(tick * 17.31, tick * 41.97)).x - 0.5;
         let luma = clamp(dot(color, lumaWeights), 0.0, 1.0);
-        color += vec3f(speck * post.finish.z * 0.2 * (1.0 - abs(luma * 2.0 - 1.0)));
+        color += vec3f(grainNoise(in.position.xy, tick) * post.finish.z * 0.22 * 4.0 * luma * (1.0 - luma));
     }
     // The dither against banding, unless the PSX look's own is coming.
     if (!psx) { color += (1.0 / 255.0) * gradientNoise(in.position.xy) - (0.5 / 255.0); }
