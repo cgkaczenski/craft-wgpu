@@ -1313,20 +1313,25 @@ std::string executeServerCommand(std::uint64_t cid, const char *command)
 		// sunrise, day, noon, sunset, night, midnight; "set" before it is
 		// optional), freeze (or stop) to hold the clock, unfreeze (or start)
 		// to let it run, and length <minutes per day>. "/time noon freeze"
-		// sets noon and holds it there.
+		// sets noon and holds it there. add <hours> (2026-11-26) moves the
+		// clock that many hours, back when negative ("/time add -3"), over
+		// midnight into the next or last day.
 		if (consumeStringToken("time"))
 		{
 			auto &clock = getServerWorldClock();
 			auto report = [&]()
 			{
-				char text[128] = {};
-				std::snprintf(text, sizeof(text), "Time of day %.3f, day %d, %.1f minutes a day%s",
-					clock.dayTime(), (int)(clock.worldSeconds / std::max(clock.dayLengthSeconds, 1.f)),
+				char text[160] = {};
+				// 0 is sunrise, 6:00.
+				const float hours = std::fmod(clock.dayTime() * 24.f + 6.f, 24.f);
+				std::snprintf(text, sizeof(text), "Time of day %.3f (%02d:%02d), day %d, %.1f minutes a day%s",
+					clock.dayTime(), (int)hours, (int)(std::fmod(hours, 1.f) * 60.f),
+					(int)(clock.worldSeconds / std::max(clock.dayLengthSeconds, 1.f)),
 					clock.dayLengthSeconds / 60.f, clock.dayCycle ? "" : ", frozen");
 				return std::string(text);
 			};
 			const char *usage = "Usage: /time [set] [0..1, sunrise, day, noon, sunset, night or midnight]"
-				" [freeze or unfreeze] [length <minutes>]";
+				" [add <hours>] [freeze or unfreeze] [length <minutes>]";
 
 			const struct { const char *name; float time; } named[] =
 			{
@@ -1359,6 +1364,28 @@ std::string executeServerCommand(std::uint64_t cid, const char *command)
 					}
 				}
 				if (isName) { continue; }
+
+				if (consumeStringToken("add"))
+				{
+					// The tokenizer splits "-3" into the symbol '-' and the number 3.
+					bool negative = false;
+					if (!isEof() && tokens[position].type == Symbol
+						&& (tokens[position].value == "-" || tokens[position].value == "+"))
+					{
+						negative = tokens[position].value == "-";
+						position++;
+					}
+					double hours = 0;
+					if (!consumeNumber(&hours) || hours > 24 * 365)
+					{
+						return "Usage: /time add <hours>, negative to go back";
+					}
+					if (negative) { hours = -hours; }
+					clock.worldSeconds = std::max(0.0,
+						clock.worldSeconds + hours / 24.0 * std::max(clock.dayLengthSeconds, 1.f));
+					serverWorldClockChanged() = true;
+					continue;
+				}
 
 				if (consumeStringToken("freeze") || consumeStringToken("stop"))
 				{
