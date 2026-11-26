@@ -255,6 +255,19 @@ Two things a real film camera and projector do to the picture.
 - **Halation size**: how far the fringe reaches past a bright edge, in pixels at 1080 lines (default 10).
 - **Halation from**: how bright light must be to halate, where 1 is white before the tone mapper (default 0.3). Lower and the daytime sky behind leaves glows too; higher and only the sun, lamps and glints do. In the meadow at midday it barely shows, as on real film; it comes alive with a low sun, lamps at night, and water glints.
 
+## Night grade
+
+A grade made at noon is made for bright, white light. At night nearly everything in the picture is dark and dull, and the same controls act differently: Vibrance pushes dull colors hardest, so the night's blue gets louder, and a Gamma above 1 that adds punch at noon crushes the dark to black. The **Night** section changes the grade after sunset, fading in with the night sky (the readout next to the checkbox shows how much right now). Each control changes the day's value rather than replacing it, so whatever you change in the day grade carries into the night.
+
+- **Night grade**: on or off (on by default).
+- **Saturation**: multiplies Look saturation at night (default ×0.85; 1 changes nothing). The eye sees less color in the dark.
+- **Vibrance kept**: how much of Vibrance's boost stays at night (default 0.4).
+- **Gamma kept**: how much of Gamma's darkening of the darks stays at night (default 0.5). Lower opens up the shadows.
+- **Warmth**: added at night (default −0.08, a touch cooler, as in a night shot).
+- **Exposure**: multiplies the exposure at night, on top of the eye adjusting (default ×1).
+
+With grading turned off (the On box at the top) the night grade is off too.
+
 ## The presets
 
 Choose one from **Preset** in the Look section. A preset sets every control in that section. Your balance, tone mapper and lens settings are not touched. After choosing one you can change anything. The picker then shows the preset's name with **(changed)**, and **Revert** puts it back as it came. A preset is a starting point, not a finished grade.
@@ -400,7 +413,7 @@ What it can't do yet: **gamut compression** (keeping very saturated light from c
 
 ## For scripted screenshots
 
-`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 9 Muted, vivid accents). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time. A hue curve's point is `hue`, `sat` or `lum` and the color's name: `OURCRAFT_CC="satGreen=0.6,lumBlue=-0.5,hueYellow=10"` (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Magenta). A pop color is `pop` (or `pop1`), `pop2` or `pop3` followed by `Amount`, `Width`, `R`, `G` or `B`: `OURCRAFT_CC="preset=8,pop2Amount=0.6,pop3Amount=0.6"`. `throughHaze=0` turns See through haze off. `OURCRAFT_F6_SCROLL=640` (pixels) scrolls the F6 panel that far down and opens its folded parts, for a picture of the panel. The Dense film recipe with its grain: `OURCRAFT_CC="preset=8,grain=0.4,grainShadows=1.2,grainMidtones=0.3,grainHighlights=1,grainSize=2"`.
+`OURCRAFT_CC` sets any of these for one run without touching saved settings, for example `OURCRAFT_CC="preset=3,grain=0.3"`. The names are listed in `include/gameLayer/rendering/colorCorrection.h`, and `preset` takes the preset's number (0 Neutral to 9 Muted, vivid accents). A per-channel control's name sets all three channels, and with R, G or B after it, one channel: `OURCRAFT_CC="lookContrastB=0.5,shadowsB=0.07"`. `sharpen` sets near and far alike; `sharpenNear`, `sharpenFar`, `sharpenNearDistance` and `sharpenFarDistance` set them one at a time. A hue curve's point is `hue`, `sat` or `lum` and the color's name: `OURCRAFT_CC="satGreen=0.6,lumBlue=-0.5,hueYellow=10"` (Red, Orange, Yellow, Green, Cyan, Blue, Purple, Magenta). A pop color is `pop` (or `pop1`), `pop2` or `pop3` followed by `Amount`, `Width`, `R`, `G` or `B`: `OURCRAFT_CC="preset=8,pop2Amount=0.6,pop3Amount=0.6"`. `throughHaze=0` turns See through haze off. `nightGrade=0` turns the night grade off; `nightSaturation`, `nightVibrance`, `nightGamma`, `nightWarmth` and `nightExposure` set its controls. `OURCRAFT_F6_SCROLL=640` (pixels) scrolls the F6 panel that far down and opens its folded parts, for a picture of the panel. The Dense film recipe with its grain: `OURCRAFT_CC="preset=8,grain=0.4,grainShadows=1.2,grainMidtones=0.3,grainHighlights=1,grainSize=2"`.
 
 ## Credits
 

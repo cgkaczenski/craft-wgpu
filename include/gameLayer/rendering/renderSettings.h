@@ -302,6 +302,18 @@ struct ShadingSettings
 	// bool: the settings compare by their bytes.)
 	int gradeThroughHaze = 1;
 
+	// The night grade (2026-11-26): changes to the grade above that fade in
+	// with the night sky (colorCorrection::applyNightGrade), so a grade
+	// made at noon holds up after dark. Each is a change to the day's
+	// value, so changing the day grade carries into the night. At the
+	// values in parentheses it changes nothing.
+	int nightGrade = 1;               // 1 on, 0 off
+	float nightSaturation = 0.85f;    // multiplies Look saturation, 0..2 (1)
+	float nightVibrance = 0.4f;       // how much of Vibrance's boost stays, 0..1 (1)
+	float nightGamma = 0.5f;          // how much of Gamma's darkening of the darks stays, 0..1 (1)
+	float nightWarmth = -0.08f;       // added to the warmth, -1..1 (0)
+	float nightExposure = 1.f;        // multiplies the exposure, 0.25..4 (1)
+
 	void normalize();
 
 	// Equality operator

@@ -2784,6 +2784,11 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	{
 		::ShadingSettings cc = getShadingSettings();
 		colorCorrection::applyTestOverrides(cc);
+		// The night grade, by the night sky's weight (it fades in after
+		// sunset as the sky turns to night); only with grading on.
+		if (cc.colorCorrection != 0) { colorCorrection::applyNightGrade(cc, lighting.skyWeights.z); }
+		lighting.vibrance = cc.toneMapVibrance;
+		lighting.gamma = cc.toneMapGamma;
 		lighting.saturation = cc.toneMapSaturation * lighting.screenEffects.saturation;
 		lighting.tonemapper = cc.tonemapper;
 		lighting.vignette = cc.vignette;

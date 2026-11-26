@@ -1269,6 +1269,12 @@ void saveShadingSettings()
 	}
 	SET_FLOAT(gradeDensity);
 	SET_INT(gradeThroughHaze);
+	SET_INT(nightGrade);
+	SET_FLOAT(nightSaturation);
+	SET_FLOAT(nightVibrance);
+	SET_FLOAT(nightGamma);
+	SET_FLOAT(nightWarmth);
+	SET_FLOAT(nightExposure);
 	SET_FLOAT(gradePrintFilm);
 	SET_FLOAT(gradeHalation);
 	SET_FLOAT(gradeHalationSize);
@@ -1429,6 +1435,12 @@ void loadShadingSettings()
 		}
 		GET_FLOAT(gradeDensity);
 		GET_INT(gradeThroughHaze);
+		GET_INT(nightGrade);
+		GET_FLOAT(nightSaturation);
+		GET_FLOAT(nightVibrance);
+		GET_FLOAT(nightGamma);
+		GET_FLOAT(nightWarmth);
+		GET_FLOAT(nightExposure);
 		GET_FLOAT(gradePrintFilm);
 		GET_FLOAT(gradeHalation);
 		GET_FLOAT(gradeHalationSize);
@@ -2188,6 +2200,12 @@ void ShadingSettings::normalize()
 	}
 	gradeDensity = glm::clamp(gradeDensity, 0.f, 1.f);
 	gradeThroughHaze = gradeThroughHaze ? 1 : 0;
+	nightGrade = nightGrade ? 1 : 0;
+	nightSaturation = glm::clamp(nightSaturation, 0.f, 2.f);
+	nightVibrance = glm::clamp(nightVibrance, 0.f, 1.f);
+	nightGamma = glm::clamp(nightGamma, 0.f, 1.f);
+	nightWarmth = glm::clamp(nightWarmth, -1.f, 1.f);
+	nightExposure = glm::clamp(nightExposure, 0.25f, 4.f);
 	skyGlowOnWorld = skyGlowOnWorld ? 1 : 0;
 	gradePrintFilm = glm::clamp(gradePrintFilm, 0.f, 1.f);
 	gradeHalation = glm::clamp(gradeHalation, 0.f, 1.f);

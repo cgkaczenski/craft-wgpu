@@ -87,4 +87,11 @@ namespace colorCorrection
 	// three channels by the name alone, one with R, G or B after it:
 	// "contrastB=1.3", "shadowsR=0.05".
 	void applyTestOverrides(ShadingSettings &s);
+
+	// The night grade (2026-11-26): `s` (a copy) with the night's changes
+	// to the grade, by `night` (0 day .. 1 full night, the night sky's
+	// weight). Nothing when s.nightGrade is off. Also remembers `night` for
+	// the panel's readout. OURCRAFT_CC takes nightGrade, nightSaturation,
+	// nightVibrance, nightGamma, nightWarmth and nightExposure.
+	void applyNightGrade(ShadingSettings &s, float night);
 }

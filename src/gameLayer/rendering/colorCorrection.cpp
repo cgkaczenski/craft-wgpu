@@ -457,6 +457,12 @@ void applyTestOverrides(ShadingSettings &s)
 
 		else if (name == "density") { s.gradeDensity = value; }
 		else if (name == "throughHaze") { s.gradeThroughHaze = value != 0.f ? 1 : 0; }
+		else if (name == "nightGrade") { s.nightGrade = value != 0.f ? 1 : 0; }
+		else if (name == "nightSaturation") { s.nightSaturation = value; }
+		else if (name == "nightVibrance") { s.nightVibrance = value; }
+		else if (name == "nightGamma") { s.nightGamma = value; }
+		else if (name == "nightWarmth") { s.nightWarmth = value; }
+		else if (name == "nightExposure") { s.nightExposure = value; }
 		else if (name == "printFilm") { s.gradePrintFilm = value; }
 		else if (name == "halation") { s.gradeHalation = value; }
 		else if (name == "halationSize") { s.gradeHalationSize = value; }
@@ -464,6 +470,21 @@ void applyTestOverrides(ShadingSettings &s)
 
 		else { std::printf("OURCRAFT_CC: no setting called %s\n", name.c_str()); }
 	}
+}
+
+static float nightNow = 0;
+
+void applyNightGrade(ShadingSettings &s, float night)
+{
+	nightNow = glm::clamp(night, 0.f, 1.f);
+	if (!s.nightGrade || nightNow <= 0.f) { return; }
+	const float n = nightNow;
+	s.gradeSaturation *= glm::mix(1.f, s.nightSaturation, n);
+	// Vibrance and gamma: how far from neutral (1) they go stays in part.
+	s.toneMapVibrance = 1.f + (s.toneMapVibrance - 1.f) * glm::mix(1.f, s.nightVibrance, n);
+	s.toneMapGamma = 1.f + (s.toneMapGamma - 1.f) * glm::mix(1.f, s.nightGamma, n);
+	s.gradeWarmth += s.nightWarmth * n;
+	s.ccExposure *= glm::mix(1.f, s.nightExposure, n);
 }
 
 bool panelOpen() { return open; }
@@ -614,6 +635,17 @@ static void resetFinish(ShadingSettings &s)
 	s.grainMidtones = d.grainMidtones;
 	s.grainHighlights = d.grainHighlights;
 	s.grainSize = d.grainSize;
+}
+
+static void resetNight(ShadingSettings &s)
+{
+	const ShadingSettings d;
+	s.nightGrade = d.nightGrade;
+	s.nightSaturation = d.nightSaturation;
+	s.nightVibrance = d.nightVibrance;
+	s.nightGamma = d.nightGamma;
+	s.nightWarmth = d.nightWarmth;
+	s.nightExposure = d.nightExposure;
 }
 
 static void hint(const char *text)
@@ -788,6 +820,7 @@ void panel()
 			resetBase(s);
 			applyPreset(s, 0);
 			resetFinish(s);
+			resetNight(s);
 		}
 		hint("Work top to bottom: first balance the picture so white looks white "
 			"and it is bright enough, then give it a look. Right-click a control "
@@ -941,6 +974,38 @@ void panel()
 			}
 		}
 		if (ImGui::Button("Reset look")) { applyPreset(s, 0); }
+
+		heading("Night");
+		{
+			const ShadingSettings d;
+			bool nightOn = s.nightGrade != 0;
+			if (ImGui::Checkbox("Night grade", &nightOn)) { s.nightGrade = nightOn ? 1 : 0; }
+			if (ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("Changes to the grade above that fade in with the night sky, after\n"
+					"sunset, so a grade made at noon holds up in the dark. Each one\n"
+					"changes the day's value, so the day grade carries into the night.");
+			}
+			ImGui::SameLine();
+			ImGui::TextDisabled("night now %d%%", (int)std::round(nightNow * 100.f));
+			slider("Saturation##night", &s.nightSaturation, 0.f, 2.f, d.nightSaturation, "x%.2f",
+				"Multiplies Look saturation at night: below 1 the dark is less colorful,\n"
+				"as the eye sees it. Right-click for the default; 1 changes nothing.");
+			slider("Vibrance kept", &s.nightVibrance, 0.f, 1.f, d.nightVibrance, "%.2f",
+				"How much of Vibrance's boost (base adjustments) stays at night. In the\n"
+				"dark nearly everything is a dull color, which vibrance pushes hardest.\n"
+				"1 all of it, 0 none.");
+			slider("Gamma kept", &s.nightGamma, 0.f, 1.f, d.nightGamma, "%.2f",
+				"How much of Gamma's darkening of the darks (base adjustments, above 1)\n"
+				"stays at night. At night nearly everything is dark, so a gamma that adds\n"
+				"punch at noon crushes it to black. 1 all of it, 0 none.");
+			slider("Warmth##night", &s.nightWarmth, -1.f, 1.f, d.nightWarmth, "%+.3f",
+				"Added to the warmth at night: left cooler (the blue of a night shot), right warmer.");
+			slider("Exposure##night", &s.nightExposure, 0.25f, 4.f, d.nightExposure, "x%.2f",
+				"Multiplies the exposure at night, on top of the eye's own adjusting:\n"
+				"above 1 brighter nights, below darker.", ImGuiSliderFlags_Logarithmic);
+			if (ImGui::Button("Reset night")) { resetNight(s); }
+		}
 
 		heading("4. Lens and finish");
 		slider("Vignette", &s.vignette, 0.f, 1.f, 0.15f, "%.3f",
