@@ -3393,28 +3393,62 @@ void Renderer::renderEntities(
 
 	glm::mat4 handItemMatrix = glm::mat4{1.f};
 
-	// The held item's type (0 for none or a block), and the held block's when
-	// it is one drawn in the hand as its model (0 otherwise: any other held
-	// block draws nothing, as in GL).
+	// The held item's type (0 for none or a block), and the held block's (0
+	// for none or an item) with how it is drawn in the hand:
+	//  - a full block as a small cube, each face its own texture, as a
+	//    dropped block is (entities.wgsl's vs_cube; here as six one-face
+	//    items, since an item draws with one texture);
+	//  - stairs, slabs and walls as their block model, and furniture
+	//    (the torch among it) and fences as theirs, with the block's one
+	//    texture, as their inventory icons are drawn;
+	//  - anything else (grass, flowers and the other cross plants, vines)
+	//    as a flat picture of its texture, held as a pixel item is (the
+	//    apple's way, in the hand).
+	enum class HeldBlockLook { none, cube, model, torch, picture };
 	int heldItemType = 0;
-	int heldModelBlock = 0;
+	int heldBlock = 0;
+	HeldBlockLook heldBlockLook = HeldBlockLook::none;
+	int heldBlockModel = 0; // ModelsManager's block model, for model and torch
 	if (showHand) // with the UI hidden the held item goes with the hand
 	{
 		const int held = heldTypeOf(entityManager, currentHeldItemIndex);
 		if (held >= ItemsStartPoint) { heldItemType = held; }
-		// The wood torch for now.
-		else if (held == BlockTypes::torchWood) { heldModelBlock = held; }
+		else if (held > 0 && held < BlocksCount)
+		{
+			heldBlock = held;
+			const BlockType block = (BlockType)held;
+			if (isBlockMesh(block)) { heldBlockLook = HeldBlockLook::cube; }
+			else if (isStairsMesh(block)) { heldBlockLook = HeldBlockLook::model; heldBlockModel = ModelsManager::stairsModel; }
+			else if (isSlabMesh(block)) { heldBlockLook = HeldBlockLook::model; heldBlockModel = ModelsManager::slabModel; }
+			else if (isWallMesh(block)) { heldBlockLook = HeldBlockLook::model; heldBlockModel = ModelsManager::wallModel; }
+			else if (isDecorativeFurniture(block) || isFenceMesh(block))
+			{
+				heldBlockModel = getDefaultBlockShapeForFurniture(block);
+				heldBlockLook = heldBlockModel == ModelsManager::torchModel ? HeldBlockLook::torch : HeldBlockLook::model;
+			}
+			else { heldBlockLook = HeldBlockLook::picture; }
+			// A model that was not loaded draws as the picture.
+			if ((heldBlockLook == HeldBlockLook::model || heldBlockLook == HeldBlockLook::torch)
+				&& !blockModelMeshes[heldBlockModel])
+			{
+				heldBlockLook = HeldBlockLook::picture;
+			}
+		}
 	}
+	// A held block shown in its own shape (not as a picture), posed as the
+	// tools are, with the hand hidden.
+	const bool heldBlockShaped = heldBlockLook == HeldBlockLook::cube
+		|| heldBlockLook == HeldBlockLook::model || heldBlockLook == HeldBlockLook::torch;
 	// Pixel items that take the hand's pose: held, the hand isn't drawn and
 	// the item is where the hand would be, through its idle, running and
 	// swing poses. Every tool and weapon drawn as a picture (each picture
 	// runs handle bottom left to head top right, as the swords' do); the
 	// ones with a 3D model (assets/models/items/<name>.glb) keep the old
 	// way for now.
-	// And a held block drawn as its model, with poses of its own.
+	// And a held block drawn in its shape, with poses of its own.
 	const bool itemTakesHandPose = [&]()
 	{
-		if (heldModelBlock) { return true; }
+		if (heldBlockShaped) { return true; }
 		if (heldItemType < ItemsStartPoint) { return false; }
 		Item item(heldItemType);
 		if (!item.isTool() && !item.isWeapon()) { return false; }
@@ -3511,10 +3545,14 @@ void Renderer::renderEntities(
 			//handItemMatrix = glm::translate(glm::vec3{0,0,2});
 
 			// An item that takes the hand's pose: two poses of its own, after
-			// Minecraft's first-person held item. At rest it is at the
-			// screen's right edge, its flat turned sideways so the picture
-			// runs into the screen (seen at an angle from the middle, the
-			// near pixels big), the tip leaning back and off the edge. At
+			// Minecraft's first-person held item. At rest it is low at the
+			// right, the grip near the bottom edge and the tip leaning in
+			// toward the crosshair and away from the eye, its flat turned
+			// partly toward the screen's middle so the whole picture shows.
+			// (Minecraft's own rest pose, the flat edge on to the eye at
+			// the screen's right edge and the tip leaning back toward it,
+			// left only a slice of the blade on screen, its near pixels a
+			// big checker: snapshot 2026-11-26_17-24-49.) At
 			// the end of the swing it is in at the bottom middle, tipped
 			// forward toward the crosshair, nearly edge on. The swing goes
 			// from one to the other and back as the hand's does, with the
@@ -3526,21 +3564,33 @@ void Renderer::renderEntities(
 				// far in front of the camera; then the blade's lean (degrees,
 				// toward the left), tip (forward when negative) and twist about
 				// itself (-90: the flat toward the screen's middle).
-				// The numbers are Minecraft's handheld transform at 70 degrees
-				// and 16:9: at rest, and 0.4 of the way through its swing.
+				// The swing's numbers are Minecraft's handheld transform at 70
+				// degrees and 16:9, 0.4 of the way through its swing; the rest
+				// pose is our own (see above).
 				struct ItemPose { glm::vec2 screen; float depth; float lean, tip, twist; };
-				ItemPose atRest = {{0.68f, -1.1f}, 0.74f, 0.f, 20.f, -90.f};
+				ItemPose atRest = {{0.6f, -0.78f}, 0.8f, 15.f, -25.f, -55.f};
 				ItemPose swung = {{0.25f, -1.06f}, 0.9f, 44.f, -39.f, -64.f};
-				// A block's model (the torch): Minecraft holds its torch by the
-				// same transform, and that one stands upright in its picture
-				// where a sword lies along the diagonal. So it leans 25 degrees
-				// forward where the sword leans 20 back, held a third of the
-				// way up, and in the swing it is tipped right over toward the
-				// crosshair.
-				if (heldModelBlock)
+				// The torch: Minecraft holds its torch by the same transform,
+				// and that one stands upright in its picture where a sword lies
+				// along the diagonal. Held a third of the way up, it leans in
+				// toward the crosshair and away from the eye at rest (low at
+				// the right, all of it on screen, as the sword), and in the
+				// swing it is tipped right over toward the crosshair.
+				if (heldBlockLook == HeldBlockLook::torch)
 				{
-					atRest = {{0.9f, -1.28f}, 0.56f, 0.f, -25.f, -90.f};
+					atRest = {{0.6f, -0.75f}, 0.8f, 10.f, -20.f, -90.f};
 					swung = {{0.19f, -0.81f}, 0.88f, 110.f, -70.f, -7.f};
+				}
+				// A block (a cube, or stairs, a slab, a wall, furniture):
+				// as Minecraft's held block, low at the right, turned about
+				// 45 degrees so a corner faces the eye, and its top tipped
+				// a little toward the eye, so two sides and the top show,
+				// all of it on screen. The swing brings it in and down toward the
+				// middle, tipped forward, as a block being placed.
+				else if (heldBlockShaped)
+				{
+					atRest = {{0.58f, -0.6f}, 0.8f, 0.f, 12.f, 40.f};
+					swung = {{0.3f, -0.75f}, 0.85f, 10.f, -25.f, 30.f};
 				}
 
 				// How far through the swing the hand is, 0..1, along the way
@@ -3574,18 +3624,36 @@ void Renderer::renderEntities(
 				// longer shaft runs on down. The grip, on the handle, goes to
 				// the origin, the blade is turned
 				// to point up with its flat toward +z, and the picture is
-				// made 0.68 across, Minecraft's size in the hand.
+				// made 0.44 across (Minecraft's 0.68 filled half the screen's
+				// height with the sword).
 				const float picture = 16.f / 28.f;
 				const glm::vec3 grip = {-0.55f * picture, -0.55f * picture, 0.f};
 				glm::mat4 bladeUp = glm::rotate(glm::radians(45.f), glm::vec3(0, 0, 1))
-					* glm::scale(glm::vec3(0.34f / picture)) * glm::translate(-grip);
+					* glm::scale(glm::vec3(0.22f / picture)) * glm::translate(-grip);
 				// A block's model is in blocks, centred on its block (the
 				// torch stands on y -0.5) and already upright: the grip, 0.2 up
 				// from the middle of the block's floor, to the origin, and the
-				// block made 0.68 across, as the picture is.
-				if (heldModelBlock)
+				// block made 0.44 across, as the picture is.
+				if (heldBlockLook == HeldBlockLook::torch)
 				{
-					bladeUp = glm::scale(glm::vec3(0.68f)) * glm::translate(glm::vec3(0.f, 0.3f, 0.f));
+					bladeUp = glm::scale(glm::vec3(0.44f)) * glm::translate(glm::vec3(0.f, 0.3f, 0.f));
+				}
+				// A block, its middle (a model's, the middle of its bounds:
+				// a slab fills only the block's bottom half) to the origin,
+				// made 0.22 across; furniture bigger than a block is shrunk
+				// to fit one.
+				else if (heldBlockShaped)
+				{
+					float size = 1.f;
+					glm::vec3 middle = {};
+					if (heldBlockLook == HeldBlockLook::model)
+					{
+						BlockModel &blockModel = modelsManager.blockModels[heldBlockModel];
+						const glm::vec3 d = blockModel.getDimensions();
+						size = std::max(1.f, std::max(d.x, std::max(d.y, d.z)));
+						middle = (blockModel.minPos + blockModel.maxPos) * 0.5f;
+					}
+					bladeUp = glm::scale(glm::vec3(0.22f / size)) * glm::translate(-middle);
 				}
 
 				// The walking bob: the hand's change from its rest while it
@@ -3874,27 +3942,90 @@ void Renderer::renderEntities(
 
 
 		//hand item
-		// Items only: a held block draws nothing, as in GL.
 		if (heldItemType)
 		{
 			renderOneItem(heldItemType, {}, lightAt(from3DPointToBlock(glm::dvec3(posInt) + glm::dvec3(posFloat))),
 				&handItemMatrix);
 		}
-		// A block held as its model: the model's mesh and the block's texture,
-		// drawn as an item is.
-		else if (heldModelBlock)
+		// A held block (heldBlockLook says how), drawn as items are: a mesh
+		// and one of the block's textures each.
+		else if (heldBlock)
 		{
+			// The meshes made here, once: the cube's six faces (the cube of
+			// the dropped blocks, vertexDataOriginal, a face at a time, in
+			// getGpuIdIndexForBlock's face order), and the flat picture, a
+			// square seen from both sides the size of a pixel item's
+			// picture (16 of the 28 pixels of its padded square, -1..1).
+			static unsigned int cubeFaceMeshes[6] = {};
+			static unsigned int pictureMesh = 0;
+			if (!pictureMesh)
+			{
+				for (int face = 0; face < 6; face++)
+				{
+					const float *p = vertexDataOriginal + face * 18;
+					const float *uv = vertexUVOriginal + face * 12;
+					const glm::vec3 a(p[0], p[1], p[2]), b(p[3], p[4], p[5]), cc(p[6], p[7], p[8]);
+					const glm::vec3 normal = glm::normalize(glm::cross(b - a, cc - a));
+					float vertices[6 * 8];
+					for (int i = 0; i < 6; i++)
+					{
+						float *v = vertices + i * 8;
+						v[0] = p[i * 3]; v[1] = p[i * 3 + 1]; v[2] = p[i * 3 + 2];
+						v[3] = normal.x; v[4] = normal.y; v[5] = normal.z;
+						v[6] = uv[i * 2]; v[7] = uv[i * 2 + 1];
+					}
+					cubeFaceMeshes[face] = wgpuWorld::newMeshId();
+					wgpuWorld::setMesh(cubeFaceMeshes[face], vertices, sizeof(vertices), nullptr, 0, 0);
+				}
+
+				const float s = 16.f / 28.f;
+				const float picture[] = {
+					 s,  s, 0.f,  0, 0, 1,  1, 1,
+					-s,  s, 0.f,  0, 0, 1,  0, 1,
+					-s, -s, 0.f,  0, 0, 1,  0, 0,
+					-s, -s, 0.f,  0, 0, 1,  0, 0,
+					 s, -s, 0.f,  0, 0, 1,  1, 0,
+					 s,  s, 0.f,  0, 0, 1,  1, 1,
+
+					-s,  s, 0.f,  0, 0, -1,  0, 1,
+					 s,  s, 0.f,  0, 0, -1,  1, 1,
+					-s, -s, 0.f,  0, 0, -1,  0, 0,
+					 s, -s, 0.f,  0, 0, -1,  1, 0,
+					-s, -s, 0.f,  0, 0, -1,  0, 0,
+					 s,  s, 0.f,  0, 0, -1,  1, 1,
+				};
+				pictureMesh = wgpuWorld::newMeshId();
+				wgpuWorld::setMesh(pictureMesh, picture, sizeof(picture), nullptr, 0, 0);
+			}
+
 			wgpuWorld::ItemInstance item;
-			item.mesh = blockModelMeshes[getDefaultBlockShapeForFurniture(heldModelBlock)];
-			item.texture = blocksLoader.texturesIds[getGpuIdIndexForBlock(heldModelBlock, 0)];
 			decomposePosition(c.position, item.positionFloat, item.positionInt);
 			item.model = handItemMatrix;
 			item.light = lightAt(from3DPointToBlock(glm::dvec3(posInt) + glm::dvec3(posFloat)));
 			// A block that gives light is lit by itself, as where it stands
 			// in the world: full block light, or a torch is black at night.
-			if (isLightEmitor(heldModelBlock)) { item.light |= 0xF; }
+			if (isLightEmitor((BlockType)heldBlock)) { item.light |= 0xF; }
 			item.firstPerson = true;
-			wgpuItems.push_back(item);
+			auto textureOfFace = [&](int face)
+			{
+				return (uint32_t)blocksLoader.texturesIds[getGpuIdIndexForBlock(heldBlock, face)];
+			};
+
+			if (heldBlockLook == HeldBlockLook::cube)
+			{
+				for (int face = 0; face < 6; face++)
+				{
+					item.mesh = cubeFaceMeshes[face];
+					item.texture = textureOfFace(face);
+					wgpuItems.push_back(item);
+				}
+			}
+			else
+			{
+				item.mesh = heldBlockLook == HeldBlockLook::picture ? pictureMesh : blockModelMeshes[heldBlockModel];
+				item.texture = textureOfFace(0);
+				wgpuItems.push_back(item);
+			}
 		}
 
 
