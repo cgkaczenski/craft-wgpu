@@ -3402,8 +3402,7 @@ void Renderer::renderEntities(
 	//    (the torch among it) and fences as theirs, with the block's one
 	//    texture, as their inventory icons are drawn;
 	//  - anything else (grass, flowers and the other cross plants, vines)
-	//    as a flat picture of its texture, held as a pixel item is (the
-	//    apple's way, in the hand).
+	//    as a flat picture of its texture, held as a pixel item is.
 	enum class HeldBlockLook { none, cube, model, torch, picture };
 	int heldItemType = 0;
 	int heldBlock = 0;
@@ -3435,23 +3434,22 @@ void Renderer::renderEntities(
 			}
 		}
 	}
-	// A held block shown in its own shape (not as a picture), posed as the
-	// tools are, with the hand hidden.
+	// A held block shown in its own shape (not as a picture), with a pose
+	// of its own.
 	const bool heldBlockShaped = heldBlockLook == HeldBlockLook::cube
 		|| heldBlockLook == HeldBlockLook::model || heldBlockLook == HeldBlockLook::torch;
-	// Pixel items that take the hand's pose: held, the hand isn't drawn and
-	// the item is where the hand would be, through its idle, running and
-	// swing poses. Every tool and weapon drawn as a picture (each picture
-	// runs handle bottom left to head top right, as the swords' do); the
-	// ones with a 3D model (assets/models/items/<name>.glb) keep the old
-	// way for now.
-	// And a held block drawn in its shape, with poses of its own.
+	// Whatever is held takes the hand's pose, up close: the hand isn't
+	// drawn and the item is where the hand would be, through its idle,
+	// running and swing poses. Every item drawn as a picture, as the tools
+	// and weapons are (theirs run handle bottom left to head top right, as
+	// the swords' do), and a block's picture the same way; a block in its
+	// shape with poses of its own. The items with a 3D model
+	// (assets/models/items/<name>.glb) keep the old way for now, where the
+	// hand would hold them. The hand is drawn only with nothing held.
 	const bool itemTakesHandPose = [&]()
 	{
-		if (heldBlockShaped) { return true; }
+		if (heldBlock) { return true; }
 		if (heldItemType < ItemsStartPoint) { return false; }
-		Item item(heldItemType);
-		if (!item.isTool() && !item.isWeapon()) { return false; }
 		return blocksLoader.itemsGeometry[heldItemType - ItemsStartPoint + 1].model3D.count == 0;
 	}();
 
@@ -3545,14 +3543,10 @@ void Renderer::renderEntities(
 			//handItemMatrix = glm::translate(glm::vec3{0,0,2});
 
 			// An item that takes the hand's pose: two poses of its own, after
-			// Minecraft's first-person held item. At rest it is low at the
-			// right, the grip near the bottom edge and the tip leaning in
-			// toward the crosshair and away from the eye, its flat turned
-			// partly toward the screen's middle so the whole picture shows.
-			// (Minecraft's own rest pose, the flat edge on to the eye at
-			// the screen's right edge and the tip leaning back toward it,
-			// left only a slice of the blade on screen, its near pixels a
-			// big checker: snapshot 2026-11-26_17-24-49.) At
+			// Minecraft's first-person held item. At rest it is at the
+			// screen's right edge, its flat turned sideways so the picture
+			// runs into the screen (seen at an angle from the middle, the
+			// near pixels big), the tip leaning back and off the edge. At
 			// the end of the swing it is in at the bottom middle, tipped
 			// forward toward the crosshair, nearly edge on. The swing goes
 			// from one to the other and back as the hand's does, with the
@@ -3564,33 +3558,32 @@ void Renderer::renderEntities(
 				// far in front of the camera; then the blade's lean (degrees,
 				// toward the left), tip (forward when negative) and twist about
 				// itself (-90: the flat toward the screen's middle).
-				// The swing's numbers are Minecraft's handheld transform at 70
-				// degrees and 16:9, 0.4 of the way through its swing; the rest
-				// pose is our own (see above).
+				// The numbers are Minecraft's handheld transform at 70 degrees
+				// and 16:9: at rest, and 0.4 of the way through its swing.
 				struct ItemPose { glm::vec2 screen; float depth; float lean, tip, twist; };
-				ItemPose atRest = {{0.6f, -0.78f}, 0.8f, 15.f, -25.f, -55.f};
+				ItemPose atRest = {{0.68f, -1.1f}, 0.74f, 0.f, 20.f, -90.f};
 				ItemPose swung = {{0.25f, -1.06f}, 0.9f, 44.f, -39.f, -64.f};
-				// The torch: Minecraft holds its torch by the same transform,
-				// and that one stands upright in its picture where a sword lies
-				// along the diagonal. Held a third of the way up, it leans in
-				// toward the crosshair and away from the eye at rest (low at
-				// the right, all of it on screen, as the sword), and in the
-				// swing it is tipped right over toward the crosshair.
+				// A block's model (the torch): Minecraft holds its torch by the
+				// same transform, and that one stands upright in its picture
+				// where a sword lies along the diagonal. So it leans 25 degrees
+				// forward where the sword leans 20 back, held a third of the
+				// way up, and in the swing it is tipped right over toward the
+				// crosshair.
 				if (heldBlockLook == HeldBlockLook::torch)
 				{
-					atRest = {{0.6f, -0.75f}, 0.8f, 10.f, -20.f, -90.f};
+					atRest = {{0.9f, -1.28f}, 0.56f, 0.f, -25.f, -90.f};
 					swung = {{0.19f, -0.81f}, 0.88f, 110.f, -70.f, -7.f};
 				}
 				// A block (a cube, or stairs, a slab, a wall, furniture):
-				// as Minecraft's held block, low at the right, turned about
-				// 45 degrees so a corner faces the eye, and its top tipped
-				// a little toward the eye, so two sides and the top show,
-				// all of it on screen. The swing brings it in and down toward the
-				// middle, tipped forward, as a block being placed.
+				// Minecraft's held block (its first-person transform at 70
+				// degrees and 16:9: the middle at 0.56 right, 0.52 down,
+				// 0.72 in, turned 45 degrees), low at the right edge with a
+				// corner to the eye. The swing brings it in and down toward
+				// the middle, tipped forward, as a block being placed.
 				else if (heldBlockShaped)
 				{
-					atRest = {{0.58f, -0.6f}, 0.8f, 0.f, 12.f, 40.f};
-					swung = {{0.3f, -0.75f}, 0.85f, 10.f, -25.f, 30.f};
+					atRest = {{0.625f, -1.03f}, 0.72f, 0.f, 0.f, 45.f};
+					swung = {{0.3f, -0.95f}, 0.8f, 10.f, -35.f, 30.f};
 				}
 
 				// How far through the swing the hand is, 0..1, along the way
@@ -3624,23 +3617,22 @@ void Renderer::renderEntities(
 				// longer shaft runs on down. The grip, on the handle, goes to
 				// the origin, the blade is turned
 				// to point up with its flat toward +z, and the picture is
-				// made 0.44 across (Minecraft's 0.68 filled half the screen's
-				// height with the sword).
+				// made 0.68 across, Minecraft's size in the hand.
 				const float picture = 16.f / 28.f;
 				const glm::vec3 grip = {-0.55f * picture, -0.55f * picture, 0.f};
 				glm::mat4 bladeUp = glm::rotate(glm::radians(45.f), glm::vec3(0, 0, 1))
-					* glm::scale(glm::vec3(0.22f / picture)) * glm::translate(-grip);
+					* glm::scale(glm::vec3(0.34f / picture)) * glm::translate(-grip);
 				// A block's model is in blocks, centred on its block (the
 				// torch stands on y -0.5) and already upright: the grip, 0.2 up
 				// from the middle of the block's floor, to the origin, and the
-				// block made 0.44 across, as the picture is.
+				// block made 0.68 across, as the picture is.
 				if (heldBlockLook == HeldBlockLook::torch)
 				{
-					bladeUp = glm::scale(glm::vec3(0.44f)) * glm::translate(glm::vec3(0.f, 0.3f, 0.f));
+					bladeUp = glm::scale(glm::vec3(0.68f)) * glm::translate(glm::vec3(0.f, 0.3f, 0.f));
 				}
 				// A block, its middle (a model's, the middle of its bounds:
 				// a slab fills only the block's bottom half) to the origin,
-				// made 0.22 across; furniture bigger than a block is shrunk
+				// made 0.4 across, Minecraft's size; furniture bigger than a block is shrunk
 				// to fit one.
 				else if (heldBlockShaped)
 				{
@@ -3653,7 +3645,7 @@ void Renderer::renderEntities(
 						size = std::max(1.f, std::max(d.x, std::max(d.y, d.z)));
 						middle = (blockModel.minPos + blockModel.maxPos) * 0.5f;
 					}
-					bladeUp = glm::scale(glm::vec3(0.22f / size)) * glm::translate(-middle);
+					bladeUp = glm::scale(glm::vec3(0.4f / size)) * glm::translate(-middle);
 				}
 
 				// The walking bob: the hand's change from its rest while it
@@ -3697,7 +3689,8 @@ void Renderer::renderEntities(
 		}
 
 
-		if (showHand && !itemTakesHandPose)
+		// The hand only with nothing held.
+		if (showHand && !heldItemType && !heldBlock)
 		{
 			addModel(model, skinningMatrix.data(), skinningMatrix.size(), entityData.back(), true);
 		};
