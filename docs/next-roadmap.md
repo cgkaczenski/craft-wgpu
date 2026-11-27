@@ -100,6 +100,33 @@ fills `playerData.inventory` with a fixed kit every time),
 joining again shows the same hotbar and slot; both creative tabs scrolled to
 the end show every id, in screenshots.
 
+**Built (2026-11-26, branch `player-save`).**
+
+- **2a.** `world/inventory.bin`, beside `lastSpot.txt`, holds the inventory
+  (`PlayerInventory::formatIntoData`, plus the three armour slots) and the
+  selected hotbar slot. The client sends its slot with each player-data packet
+  (`Packer_SendPlayerData::hotbarSlot`), and the join returns it
+  (`Packet_ReceiveCIDAndData::hotbarSlot`). It's written whenever the last spot
+  is (every 5 s, on leaving, when the server stops), under the same rules:
+  never with `OURCRAFT_SPAWN`, never in a scripted run unless
+  `OURCRAFT_SAVE_LAST_SPOT=1`. A world with no save, or a run with
+  `OURCRAFT_STARTING_KIT=1`, gets the starting kit (`giveStartingKit`).
+  Deleting the file brings the kit back. Like the last spot, it's one save
+  per world (the first player), not one per player. Also fixed:
+  `Item::readFromData` read an item's metadata one byte late.
+- **2b.** Checked: `blockReorder` holds all 216 block ids, none twice, and every
+  item from `stick` to `lastItem` has a texture file (the three generated spawn
+  eggs aside). In screenshots, no block or item is drawn blank. The scroll
+  limits now stop exactly at the last row (one row too many before). The
+  Blocks tab's hover check no longer reads past `blockReorder`. The grass
+  flowers (M6) are drawn decorations, not block ids, so they have no
+  inventory cell; making them placeable would mean new blocks with models.
+  Test env: `OURCRAFT_CREATIVE_TAB=blocks|items` and
+  `OURCRAFT_CREATIVE_ROW=<row>[,<row>...]` (one row per opening).
+- **2c.** The first frame after any menu (the inventory, chat, the map, Escape)
+  only reads the cursor and doesn't turn the camera, as the first frame of
+  play does.
+
 ## 3. `grass-cover`: grass under what is placed
 
 **Files:** the server's block placement (`enetServerFunction.cpp` /

@@ -25,6 +25,7 @@
 #include <profiler.h>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 
 //todo add to a struct
 ENetHost *server = 0;
@@ -295,9 +296,56 @@ static bool savesLastSpot()
 static bool hasJoinSpot = false;
 static WorldSaver::LastSpot joinSpot;
 
+// The player's inventory and hotbar slot (2026-11-26), saved with the last
+// spot and under the same rules: a player with a save gets it back on join,
+// one without gets the starting kit (giveStartingKit).
+static bool hasJoinInventory = false;
+static PlayerInventory joinInventory;
+static int joinHotbarSlot = 0;
+
+static void saveInventoryOf(Client &client)
+{
+	if (!serverWorldSaver || !savesLastSpot()) { return; }
+	serverWorldSaver->savePlayerInventory(client.playerData.inventory, client.hotbarSlot);
+	joinInventory = client.playerData.inventory;
+	joinHotbarSlot = client.hotbarSlot;
+	hasJoinInventory = true;
+}
+
+static void giveStartingKit(PlayerInventory &inventory)
+{
+	inventory = {};
+	inventory.items[0] = itemCreator(ItemTypes::trainingSword);
+	inventory.items[1] = itemCreator(ItemTypes::apple, 20);
+	inventory.items[2] = itemCreator(ItemTypes::goblinSpawnEgg, 400);
+	inventory.items[13] = Item(BlockTypes::clothBlock, 64);
+	inventory.items[21] = Item(BlockTypes::woodLog, 64);
+	inventory.items[22] = Item(BlockTypes::palm_log, 64);
+	inventory.items[23] = Item(BlockTypes::glowstone, 64);
+	inventory.items[24] = Item(BlockTypes::stoneBrick, 64);
+	inventory.items[26] = Item(BlockTypes::mud, 64);
+	inventory.items[27] = Item(BlockTypes::birch_log, 64);
+	inventory.items[28] = Item(BlockTypes::wooden_plank, 64);
+	inventory.items[29] = Item(BlockTypes::cobblestone, 64);
+	inventory.items[30] = Item(ItemTypes::cloth, 64);
+	inventory.items[36] = Item(ItemTypes::fang, 64);
+	inventory.items[37] = Item(BlockTypes::torchWood, 64);
+	inventory.items[38] = Item(ItemTypes::arrow, 64);
+	inventory.items[39] = Item(ItemTypes::copperIngot, 64);
+	inventory.items[40] = Item(ItemTypes::leadIngot, 64);
+	inventory.items[31] = itemCreator(ItemTypes::catSpawnEgg);
+	inventory.items[32] = itemCreator(ItemTypes::zombieSpawnEgg);
+	inventory.items[33] = itemCreator(ItemTypes::pigSpawnEgg);
+	inventory.items[34] = Item(BlockTypes::clay);
+	inventory.items[35] = Item(BlockTypes::glass);
+
+	inventory.items[PlayerInventory::COINS_START_INDEX] = Item(ItemTypes::copperCoin);
+}
+
 static void saveLastSpotOf(Client &client)
 {
 	if (!serverWorldSaver || !savesLastSpot()) { return; }
+	saveInventoryOf(client);
 	WorldSaver::LastSpot spot;
 	spot.position = client.playerData.entity.position;
 	spot.bodyOrientation = client.playerData.entity.bodyOrientation;
@@ -340,31 +388,15 @@ void addConnection(ENetHost *server, ENetEvent &event, WorldSaver &worldSaver)
 
 		c.playerData.otherPlayerSettings.gameMode = OtherPlayerSettings::CREATIVE;
 
-		c.playerData.inventory.items[0] = itemCreator(ItemTypes::trainingSword);
-		c.playerData.inventory.items[1] = itemCreator(ItemTypes::apple, 20);
-		c.playerData.inventory.items[2] = itemCreator(ItemTypes::goblinSpawnEgg, 400);
-		c.playerData.inventory.items[13] = Item(BlockTypes::clothBlock, 64);
-		c.playerData.inventory.items[21] = Item(BlockTypes::woodLog, 64);
-		c.playerData.inventory.items[22] = Item(BlockTypes::palm_log, 64);
-		c.playerData.inventory.items[23] = Item(BlockTypes::glowstone, 64);
-		c.playerData.inventory.items[24] = Item(BlockTypes::stoneBrick, 64);
-		c.playerData.inventory.items[26] = Item(BlockTypes::mud, 64);
-		c.playerData.inventory.items[27] = Item(BlockTypes::birch_log, 64);
-		c.playerData.inventory.items[28] = Item(BlockTypes::wooden_plank, 64);
-		c.playerData.inventory.items[29] = Item(BlockTypes::cobblestone, 64);
-		c.playerData.inventory.items[30] = Item(ItemTypes::cloth, 64);
-		c.playerData.inventory.items[36] = Item(ItemTypes::fang, 64);
-		c.playerData.inventory.items[37] = Item(BlockTypes::torchWood, 64);
-		c.playerData.inventory.items[38] = Item(ItemTypes::arrow, 64);
-		c.playerData.inventory.items[39] = Item(ItemTypes::copperIngot, 64);
-		c.playerData.inventory.items[40] = Item(ItemTypes::leadIngot, 64);
-		c.playerData.inventory.items[31] = itemCreator(ItemTypes::catSpawnEgg);
-		c.playerData.inventory.items[32] = itemCreator(ItemTypes::zombieSpawnEgg);
-		c.playerData.inventory.items[33] = itemCreator(ItemTypes::pigSpawnEgg);
-		c.playerData.inventory.items[34] = Item(BlockTypes::clay);
-		c.playerData.inventory.items[35] = Item(BlockTypes::glass);
-
-		c.playerData.inventory.items[PlayerInventory::COINS_START_INDEX] = Item(ItemTypes::copperCoin);
+		if (hasJoinInventory)
+		{
+			c.playerData.inventory = joinInventory;
+			c.hotbarSlot = joinHotbarSlot;
+		}
+		else
+		{
+			giveStartingKit(c.playerData.inventory);
+		}
 
 		insertConnection(id, c);
 	}
@@ -379,6 +411,7 @@ void addConnection(ENetHost *server, ENetEvent &event, WorldSaver &worldSaver)
 		packetToSend.yourPlayerEntityId = id;
 		packetToSend.timer = getTimer();
 		packetToSend.otherSettings = getClient(id).playerData.otherPlayerSettings;
+		packetToSend.hotbarSlot = getClient(id).hotbarSlot;
 
 		//send own cid
 		sendPacket(event.peer, p, (const char *)&packetToSend,
@@ -607,6 +640,7 @@ void recieveData(ENetHost *server, ENetEvent &event, std::vector<ServerTask> &se
 				}
 
 				connection->second.playerData.entity = packetData.playerData;
+				connection->second.hotbarSlot = std::clamp(packetData.hotbarSlot, 0, 8);
 
 			}
 
@@ -1075,6 +1109,14 @@ void enetServerFunction(std::string path)
 	worldSaver.loadPlaces();
 	serverWorldSaver = &worldSaver;
 	hasJoinSpot = joinsAtLastSpot() && worldSaver.loadLastSpot(joinSpot);
+	joinInventory = {};
+	joinHotbarSlot = 0;
+	// OURCRAFT_STARTING_KIT=1 joins with the starting kit even when there is a
+	// save (the save is still written on leaving, unless a scripted run).
+	const char *kitEnv = std::getenv("OURCRAFT_STARTING_KIT");
+	const bool forceKit = kitEnv && std::strcmp(kitEnv, "1") == 0;
+	hasJoinInventory = joinsAtLastSpot() && !forceKit && worldSaver.loadPlayerInventory(joinInventory, joinHotbarSlot);
+	std::cout << (hasJoinInventory ? "Inventory: loaded the saved one\n" : "Inventory: the starting kit\n");
 	if (hasJoinSpot)
 	{
 		std::cout << "Last spot: " << joinSpot.position.x << ", " << joinSpot.position.y << ", "

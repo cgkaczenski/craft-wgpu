@@ -16,6 +16,9 @@
 #include <chunkSystem.h>
 #include <sstream>
 #include <iomanip>
+#include <cstring>
+#include <cstdlib>
+#include <algorithm>
 
 
 float determineTextSize(gl2d::Renderer2D &renderer, const std::string &str,
@@ -355,6 +358,40 @@ void UiENgine::renderGameUI(float deltaTime, int w, int h
 		currentInventoryTab = INVENTORY_TAB_DEFAULT;
 	}
 
+	// The creative tabs' scroll rows, kept while the game runs.
+	static int creativeBlocksRow = 0;
+	static int creativeItemsRow = 0;
+
+	// For test runs (2026-11-26), since scripted input can't scroll:
+	// OURCRAFT_CREATIVE_TAB=blocks|items opens the inventory on that tab in
+	// creative, and OURCRAFT_CREATIVE_ROW=<row> scrolls it there each time
+	// the inventory opens (a large number: the last row); a list "0,7,14,99"
+	// gives each opening the next row, the last one repeating.
+	{
+		static bool wasInsideInventory = false;
+		static int openings = 0;
+		if (insideInventory && !wasInsideInventory && isCreative)
+		{
+			const char *tab = std::getenv("OURCRAFT_CREATIVE_TAB");
+			const char *row = std::getenv("OURCRAFT_CREATIVE_ROW");
+			if (tab && std::strcmp(tab, "blocks") == 0) { currentInventoryTab = INVENTORY_TAB_BLOCKS; }
+			if (tab && std::strcmp(tab, "items") == 0) { currentInventoryTab = INVENTORY_TAB_ITEMS; }
+			if (row)
+			{
+				const char *at = row;
+				for (int i = 0; i < openings; i++)
+				{
+					const char *comma = std::strchr(at, ',');
+					if (!comma) { break; }
+					at = comma + 1;
+				}
+				creativeBlocksRow = creativeItemsRow = std::max(0, std::atoi(at));
+			}
+			openings++;
+		}
+		wasInsideInventory = insideInventory;
+	}
+
 	cursorItemIndex = -1;
 	glm::vec4 cursorItemIndexBox = {};
 	std::optional<Item> currentItemHovered = {};
@@ -509,6 +546,7 @@ void UiENgine::renderGameUI(float deltaTime, int w, int h
 						for (int i = start; i < start + 9; i++)
 						{
 							if (!isItem(i) && !isBlock(i)) { continue; }
+							if (i >= lastItem) { continue; } // past the last item: an empty cell
 
 							itemBox.x = box.x + itemBox.z * (i - start);
 							if (glui::aabb(itemBox, mousePos))
@@ -528,7 +566,7 @@ void UiENgine::renderGameUI(float deltaTime, int w, int h
 						itemBox.z = itemBox.w;
 						for (int i = start; i < start + 9; i++)
 						{
-							if (!isItem(i) && !isBlock(i)) { continue; }
+							if (i <= 0 || i >= BlocksCount) { continue; } // a place in blockReorder
 
 							itemBox.x = box.x + itemBox.z * (i - start);
 							if (glui::aabb(itemBox, mousePos))
@@ -1111,11 +1149,12 @@ void UiENgine::renderGameUI(float deltaTime, int w, int h
 						auto inventoryBars = glui::Box().xCenter().yBottomPerc(-0.17).xDimensionPercentage(0.9).
 							yAspectRatio(itemsBarInventorySize.y / itemsBarInventorySize.x)();
 
-						static int currentStartRow = 0;
+						// Blocks 1..BlocksCount-1 (air is left out), 9 a row: the
+						// last scroll row shows the last block in the bottom bar.
+						int &currentStartRow = creativeBlocksRow;
+						const int blockRows = ((int)BlocksCount - 1 + 8) / 9;
 						currentStartRow += renderSideSlider(inventoryBars);
-						currentStartRow = glm::clamp(currentStartRow, 0,
-							(((int)BlocksCount / 9) - BARS_COUNT) + 1);
-						if (currentStartRow < 0) { currentStartRow = 0; }
+						currentStartRow = glm::clamp(currentStartRow, 0, std::max(blockRows - BARS_COUNT, 0));
 
 						//render items
 						auto renderCreativeBlocks = [&](int start, glm::ivec4 box)
@@ -1164,11 +1203,11 @@ void UiENgine::renderGameUI(float deltaTime, int w, int h
 						auto inventoryBars = glui::Box().xCenter().yBottomPerc(-0.17).xDimensionPercentage(0.9).
 							yAspectRatio(itemsBarInventorySize.y / itemsBarInventorySize.x)();
 
-						static int currentStartRow = 0;
+						// Items ItemsStartPoint..lastItem-1, 9 a row, as the blocks.
+						int &currentStartRow = creativeItemsRow;
+						const int itemRows = ((int)(lastItem - ItemsStartPoint) + 8) / 9;
 						currentStartRow += renderSideSlider(inventoryBars);
-						currentStartRow = glm::clamp(currentStartRow, 0,
-							(((int)(lastItem - ItemsStartPoint) / 9) - BARS_COUNT) + 1);
-						if (currentStartRow < 0) { currentStartRow = 0; }
+						currentStartRow = glm::clamp(currentStartRow, 0, std::max(itemRows - BARS_COUNT, 0));
 
 						for (int i = 0; i < BARS_COUNT; i++)
 						{

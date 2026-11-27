@@ -229,7 +229,8 @@ static std::filesystem::path bugSnapshotFolder()
 // OURCRAFT_VIEW_DISTANCE or the grass bench's preset (viewDistanceInEffect).
 static int viewDistanceSetting() { return viewDistanceInEffect(); }
 
-// Set when a world is joined; the first frame of mouse look clears it.
+// Set when a world is joined and while a menu is open; the first frame of
+// mouse look after it clears it, without turning.
 static bool firstMouseFrameOfPlay = true;
 
 bool initGameplay(ProgramData &programData, const char *c) //GAME STUFF!
@@ -257,6 +258,7 @@ bool initGameplay(ProgramData &programData, const char *c) //GAME STUFF!
 	gameData.entityManager.localPlayer.entity = playerData.entity;
 	gameData.entityManager.localPlayer.entityId = playerData.yourPlayerEntityId;
 	gameData.entityManager.localPlayer.otherPlayerSettings = playerData.otherSettings;
+	gameData.currentItemSelected = std::clamp(playerData.hotbarSlot, 0, 8); // the saved slot
 
 	// The camera looks where the player looked when they left (the server's
 	// last spot, 2026-11-26). Camera::rotateCamera's view is (-sin yaw,
@@ -621,6 +623,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 				//todo SET THIS ALSO SOMEWHERE ELSE LOL!!!!
 				gameData.entityManager.localPlayer.entity.chunkDistance = gameData.chunkSystem.effectiveSquare();
 				data.playerData = gameData.entityManager.localPlayer.entity;
+				data.hotbarSlot = gameData.currentItemSelected;
 
 				sendPacket(getServer(),
 					formatPacket(headerSendPlayerData), (char *)&data, sizeof(data), 0,
@@ -733,6 +736,14 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 	//inventory and menu stuff
 
 	gameData.c.fovRadians = glm::radians(70.f);
+
+	// While a menu is open (the inventory, chat, the map, Escape) the camera
+	// doesn't follow the cursor, which moves freely. The first frame back
+	// only takes the cursor's position, as the first frame of play does, so
+	// closing the inventory doesn't swing the view by the cursor's distance
+	// from the window's middle (hardertodos: "camera move when exiting
+	// inventory", 2026-11-26).
+	if (stopMainInput) { firstMouseFrameOfPlay = true; }
 
 	glm::vec3 movementForCameraShake = {};
 	if (!stopMainInput)

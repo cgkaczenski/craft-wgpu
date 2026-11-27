@@ -256,6 +256,7 @@ struct Packet_ReceiveCIDAndData
 	OtherPlayerSettings otherSettings = {};
 	std::uint64_t timer = 0;
 	std::uint64_t yourPlayerEntityId = 0;
+	int hotbarSlot = 0; // the hotbar slot selected when the player left (0-8)
 
 };
 
@@ -292,6 +293,7 @@ struct Packer_SendPlayerData
 {
 	Player playerData = {};
 	std::uint64_t timer = 0;
+	int hotbarSlot = 0; // the selected hotbar slot, kept in the player's save
 
 };
 
