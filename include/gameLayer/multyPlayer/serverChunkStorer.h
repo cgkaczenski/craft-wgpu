@@ -101,6 +101,13 @@ struct SavedChunk
 	// ticks wake unsettled water again after a load.
 	std::unordered_map<std::uint32_t, std::uint64_t> waterUpdates;
 
+	// Bare dirt growing back into the grass it was (tick.cpp, track 3): the
+	// block's position in the chunk (packWaterPosition) and the seconds left.
+	// The dirt's own flag (Block::getRegrowGrass) is what is saved; the timers
+	// are found again by scanning the chunk once after it loads.
+	std::unordered_map<std::uint32_t, float> grassRegrowth;
+	bool grassRegrowthScanned = false;
+
 	//removes the data for a block with data
 	void removeBlockWithData(glm::ivec3 pos, std::uint16_t blockType);
 
