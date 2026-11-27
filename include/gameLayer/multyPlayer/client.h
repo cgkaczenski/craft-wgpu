@@ -14,6 +14,7 @@ struct Client
 	RevisionNumber revisionNumber = 1;
 
 	PlayerServer playerData;
+	int hotbarSlot = 0; // the client's selected hotbar slot (0-8), for the save
 
 	std::vector<unsigned char> skinData;
 	bool skinDataCompressed = false;

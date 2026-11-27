@@ -4,7 +4,7 @@
 
 todo the server should sent only one validate event message that is the latest, if possible, maybe will fix after we unify the messages.
 todo when a player joins, send him all of the entities
-todo also save player info stuff.
+done (2026-11-26, player-save): save player info stuff: the inventory and hotbar slot, in world/inventory.bin.
 todo also save server stuff like current entity id
 
 
@@ -28,7 +28,7 @@ todo propper line drawing for placing blocks and for drawing collisions and othe
 
 # Smaller:
 
-- todo: fix camera move when exiting inventory
+- done (2026-11-26, player-save): fix camera move when exiting inventory
 - todo: send player other info function
 - todo: start working at item dropping + survival mode, don't forget that rejecting a dropped item should recreate inventory
 

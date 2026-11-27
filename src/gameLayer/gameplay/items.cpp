@@ -155,7 +155,9 @@ int Item::readFromData(void *data, size_t size)
 		}
 
 		metaData.resize(metaDataSize);
-		readDataIntoVectorUnsafeUnresized((unsigned char *)data + 7, 0, metaDataSize, metaData);
+		// The metadata starts right after type, counter and its size (6 bytes);
+		// it was read from byte 7, one byte late, until 2026-11-26.
+		readDataIntoVectorUnsafeUnresized((unsigned char *)data + 6, 0, metaDataSize, metaData);
 
 		//if (hasDurability())
 		//{

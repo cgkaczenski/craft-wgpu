@@ -9,6 +9,7 @@
 
 struct SavedChunk;
 struct EntityData;
+struct PlayerInventory;
 
 struct WorldSaver
 {
@@ -52,6 +53,12 @@ struct WorldSaver
 	};
 	void saveLastSpot(const LastSpot &spot);
 	bool loadLastSpot(LastSpot &spot);
+
+	// The player's inventory and selected hotbar slot (2026-11-26), in
+	// inventory.bin next to lastSpot.txt. A world joined again gives them
+	// back; a world with no save gives the starting kit.
+	void savePlayerInventory(PlayerInventory &inventory, int hotbarSlot);
+	bool loadPlayerInventory(PlayerInventory &inventory, int &hotbarSlot);
 
 	// Named places for /tp <name> (2026-11-26), in places.txt: a line
 	// "name x y z" each, feet position. The file can be edited by hand.

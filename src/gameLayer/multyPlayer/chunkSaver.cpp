@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <glm/glm.hpp>
+#include <gameplay/items.h>
 
 constexpr unsigned int CHUNK_PACK = 4;
 
@@ -753,6 +754,82 @@ bool WorldSaver::loadLastSpot(LastSpot &spot)
 	}
 
 	spot = loaded;
+	return true;
+}
+
+// inventory.bin: a header (magic, version, hotbar slot, payload size), then
+// the inventory as it goes over the network (PlayerInventory::formatIntoData)
+// and the three armour slots, which that leaves out. Written to a temporary
+// file first, so a crash mid-write keeps the last good save.
+static constexpr std::uint32_t inventoryFileMagic = 0x56494F43; // "COIV"
+static constexpr std::uint32_t inventoryFileVersion = 1;
+
+void WorldSaver::savePlayerInventory(PlayerInventory &inventory, int hotbarSlot)
+{
+	std::vector<unsigned char> payload;
+	inventory.formatIntoData(payload);
+	inventory.headArmour.formatIntoData(payload);
+	inventory.chestArmour.formatIntoData(payload);
+	inventory.bootsArmour.formatIntoData(payload);
+
+	std::string fileName = savePath + "/inventory.bin";
+	std::string tmpName = fileName + ".tmp";
+	{
+		std::ofstream f(tmpName, std::ios::binary | std::ios::trunc);
+		if (!f.is_open()) { return; }
+		std::uint32_t header[4] = {inventoryFileMagic, inventoryFileVersion,
+			(std::uint32_t)std::clamp(hotbarSlot, 0, 8), (std::uint32_t)payload.size()};
+		f.write((const char *)header, sizeof(header));
+		f.write((const char *)payload.data(), payload.size());
+		if (!f) { return; }
+	}
+	std::error_code err;
+	std::filesystem::rename(tmpName, fileName, err);
+}
+
+bool WorldSaver::loadPlayerInventory(PlayerInventory &inventory, int &hotbarSlot)
+{
+	std::ifstream f(savePath + "/inventory.bin", std::ios::binary);
+	if (!f.is_open()) { return false; }
+
+	std::uint32_t header[4] = {};
+	f.read((char *)header, sizeof(header));
+	if (!f || header[0] != inventoryFileMagic || header[1] != inventoryFileVersion) { return false; }
+	if (header[3] == 0 || header[3] > 1024 * 1024) { return false; }
+
+	std::vector<unsigned char> payload(header[3]);
+	f.read((char *)payload.data(), payload.size());
+	if (!f) { return false; }
+
+	PlayerInventory loaded;
+	if (!loaded.readFromData(payload.data(), payload.size())) { return false; }
+
+	// The armour after the inventory: find where the inventory ended by
+	// writing it again (the format has no lengths of its own).
+	std::vector<unsigned char> again;
+	loaded.formatIntoData(again);
+	size_t at = again.size();
+	Item *armour[3] = {&loaded.headArmour, &loaded.chestArmour, &loaded.bootsArmour};
+	for (Item *a : armour)
+	{
+		if (at >= payload.size()) { break; }
+		int read = a->readFromData(payload.data() + at, payload.size() - at);
+		if (read <= 0) { *a = {}; break; }
+		at += read;
+	}
+
+	// An item left on the cursor goes back into the inventory where it fits.
+	if (loaded.heldInMouse.type && loaded.heldInMouse.counter)
+	{
+		Item held = loaded.heldInMouse;
+		loaded.heldInMouse = {};
+		loaded.tryPickupItem(held);
+	}
+
+	loaded.sanitize();
+	loaded.revisionNumber = 0;
+	inventory = loaded;
+	hotbarSlot = std::clamp((int)header[2], 0, 8);
 	return true;
 }
 
