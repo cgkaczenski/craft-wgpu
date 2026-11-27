@@ -1161,6 +1161,13 @@ Block *ChunkSystem::rayCast(glm::dvec3 from, glm::vec3 dir, glm::ivec3 &outPos,
 					outPos = intPos;
 					return b;
 				}
+				else if (b->isCrossMesh())
+				{
+					// Through a plant without touching it: a block placed on
+					// what is behind goes into the plant's cell, replacing
+					// the plant (docs/next-roadmap.md, track 3c).
+					prevBlockForPlace = intPos;
+				}
 				else
 				{
 					prevBlockForPlace = std::nullopt;

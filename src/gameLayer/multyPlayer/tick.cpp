@@ -417,6 +417,154 @@ void killEntity(WorldSaver &worldSaver, std::uint64_t entity, ServerChunkStorer 
 
 
 
+#pragma region grass under placed blocks
+
+// docs/next-roadmap.md, track 3. The curved blades are drawn on every
+// exposed grass top, so a block set on grass turns it to dirt at once (the
+// dirt keeps which grass it was, Block::getRegrowGrass). Once the cell above
+// is empty again the dirt grows back after GRASS_REGROW_SECONDS, on a timer
+// of its own rather than the random tick.
+
+constexpr float GRASS_REGROW_SECONDS = 2.5f;
+
+static std::uint32_t packGrassRegrowPosition(int x, int y, int z)
+{
+	return (std::uint32_t)x | ((std::uint32_t)z << 4) | ((std::uint32_t)y << 8);
+}
+
+static bool isRegrowableGrass(BlockType type)
+{
+	return type == BlockTypes::grassBlock || type == BlockTypes::yellowGrass;
+}
+
+// For the random tick: a block standing on grass that the grass under it
+// dies of, besides the ones that stop it growing (stopsGrassFromGrowingIfOnTop
+// leaves out torches and furniture, so grass placed under them before track 3
+// kept its blades). Plants, leaves and water are left as world generation
+// sets them on grass.
+static bool coversGrass(Block top)
+{
+	return !top.air() && !top.isCrossMesh() && !isAnyLeaves(top.getType())
+		&& top.getType() != BlockTypes::water;
+}
+
+// Something now stands at pos: the grass below it turns to dirt (and the
+// change goes out with this tick's blocks), and dirt below that was waiting
+// to grow back stops waiting.
+static void coverGrassUnder(ServerChunkStorer &chunkCache, glm::ivec3 pos,
+	std::unordered_map<glm::ivec3, Block> &modifiedBlocks)
+{
+	glm::ivec3 below = pos - glm::ivec3(0, 1, 0);
+	if (below.y < 0) { return; }
+
+	SavedChunk *chunk = 0;
+	Block *b = chunkCache.getBlockSafeAndChunk(below, chunk);
+	if (!b || !chunk) { return; }
+
+	std::uint32_t key = packGrassRegrowPosition(modBlockToChunk(below.x), below.y, modBlockToChunk(below.z));
+	auto type = b->getType();
+
+	if (isRegrowableGrass(type))
+	{
+		b->setType(BlockTypes::dirt);
+		b->setRegrowGrass(type == BlockTypes::yellowGrass ? 2 : 1);
+		chunk->otherData.dirty = true;
+		modifiedBlocks[below] = *b;
+		chunk->grassRegrowth.erase(key);
+	}
+	else if (type == BlockTypes::dirt && b->getRegrowGrass())
+	{
+		chunk->grassRegrowth.erase(key);
+	}
+}
+
+// The cell at pos was emptied: dirt below it that was grass starts growing
+// back.
+static void uncoverDirtUnder(ServerChunkStorer &chunkCache, glm::ivec3 pos)
+{
+	glm::ivec3 below = pos - glm::ivec3(0, 1, 0);
+	if (below.y < 0) { return; }
+
+	SavedChunk *chunk = 0;
+	Block *b = chunkCache.getBlockSafeAndChunk(below, chunk);
+	if (!b || !chunk) { return; }
+
+	if (b->getType() == BlockTypes::dirt && b->getRegrowGrass())
+	{
+		chunk->grassRegrowth[packGrassRegrowPosition(modBlockToChunk(below.x), below.y,
+			modBlockToChunk(below.z))] = GRASS_REGROW_SECONDS;
+	}
+}
+
+// A block was set at pos (air when it was broken or picked up).
+static void grassCoverAfterPlacing(ServerChunkStorer &chunkCache, glm::ivec3 pos, Block placed,
+	std::unordered_map<glm::ivec3, Block> &modifiedBlocks)
+{
+	if (placed.air())
+	{
+		uncoverDirtUnder(chunkCache, pos);
+	}
+	else
+	{
+		coverGrassUnder(chunkCache, pos, modifiedBlocks);
+	}
+}
+
+// Once a tick: chunks loaded since the last tick are scanned for flagged dirt
+// with nothing above it (the timers aren't saved, the flags are), and the
+// timers that run out turn their dirt back into its grass.
+static void updateGrassRegrowth(ServerChunkStorer &chunkCache, float deltaTime,
+	std::unordered_map<glm::ivec3, Block> &modifiedBlocks)
+{
+	for (auto &c : chunkCache.savedChunks)
+	{
+		SavedChunk &chunk = *c.second;
+
+		if (!chunk.grassRegrowthScanned)
+		{
+			chunk.grassRegrowthScanned = true;
+
+			for (int x = 0; x < CHUNK_SIZE; x++)
+				for (int z = 0; z < CHUNK_SIZE; z++)
+					for (int y = 0; y < CHUNK_HEIGHT - 1; y++)
+					{
+						auto &b = chunk.chunk.unsafeGet(x, y, z);
+						if (b.getType() == BlockTypes::dirt && b.getRegrowGrass()
+							&& chunk.chunk.unsafeGet(x, y + 1, z).air())
+						{
+							chunk.grassRegrowth[packGrassRegrowPosition(x, y, z)] = GRASS_REGROW_SECONDS;
+						}
+					}
+		}
+
+		for (auto it = chunk.grassRegrowth.begin(); it != chunk.grassRegrowth.end();)
+		{
+			it->second -= deltaTime;
+			if (it->second > 0) { ++it; continue; }
+
+			int x = it->first & 0xF;
+			int z = (it->first >> 4) & 0xF;
+			int y = it->first >> 8;
+
+			auto &b = chunk.chunk.unsafeGet(x, y, z);
+			Block *top = chunk.chunk.safeGet(x, y + 1, z);
+
+			if (b.getType() == BlockTypes::dirt && b.getRegrowGrass() && (!top || top->air()))
+			{
+				b.setType(b.getRegrowGrass() == 2 ? BlockTypes::yellowGrass : BlockTypes::grassBlock);
+				b.setRegrowGrass(0);
+				chunk.otherData.dirty = true;
+				modifiedBlocks[{x + c.first.x * CHUNK_SIZE, y, z + c.first.y * CHUNK_SIZE}] = b;
+			}
+
+			it = chunk.grassRegrowth.erase(it);
+		}
+	}
+}
+
+#pragma endregion
+
+
 #define ENTITY_UPDATES(X) genericLoopOverEntities(*entityData.entityGetter<X>(), *orphanEntities.entityGetter<X>(), [](auto &entityData) { return entityData.template entityGetter<X>(); });
 #define ENTITY_MARK_NOTPDATED(X) genericMarkEntitiesNotUpdated(*entityData.entityGetter<X>());
 #define ENTITY_ADD_TO_CACHE(X) genericAdd(*entityData.entityGetter<X>());
@@ -659,6 +807,7 @@ void doGameTick(float deltaTime, int deltaTimeMs, std::uint64_t currentTimer,
 								*b = block;
 								chunk->otherData.dirty = true;
 								wakeWaterAround(chunkCache, i.t.pos);
+								grassCoverAfterPlacing(chunkCache, i.t.pos, block, modifiedBlocks);
 
 								{
 									Packet packet;
@@ -852,6 +1001,7 @@ void doGameTick(float deltaTime, int deltaTimeMs, std::uint64_t currentTimer,
 									*b = actualPlacedBLock;
 									chunk->otherData.dirty = true;
 									wakeWaterAround(chunkCache, i.t.pos);
+									grassCoverAfterPlacing(chunkCache, i.t.pos, actualPlacedBLock, modifiedBlocks);
 
 									{
 										Packet packet;
@@ -2159,8 +2309,12 @@ void doGameTick(float deltaTime, int deltaTimeMs, std::uint64_t currentTimer,
 				if (type == BlockTypes::dirt)
 				{
 
+					// Grass spreads only onto bare dirt: the blades would draw
+					// through anything standing on it (a torch, a flower).
+					// Dirt that was grass under a placed block grows back on its
+					// own timer instead (updateGrassRegrowth).
 					auto top = c.second->chunk.safeGet(x, y + 1, z);
-					if (top && top->stopsGrassFromGrowingIfOnTop())
+					if ((top && !top->air()) || b.getRegrowGrass())
 					{
 						//don't try to update block
 					}
@@ -2219,10 +2373,11 @@ void doGameTick(float deltaTime, int deltaTimeMs, std::uint64_t currentTimer,
 				else if (type == BlockTypes::grassBlock)
 				{
 					auto top = c.second->chunk.safeGet(x, y + 1, z);
-					if (top && top->stopsGrassFromGrowingIfOnTop())
+					if (top && (top->stopsGrassFromGrowingIfOnTop() || coversGrass(*top)))
 					{
 						//update block
 						b.setType(BlockTypes::dirt);
+						b.setRegrowGrass(1);
 						modifiedBlocks[{x + c.first.x * CHUNK_SIZE, y, z + c.first.y * CHUNK_SIZE}] = b;
 						c.second->otherData.dirty = true;
 					}
@@ -2235,10 +2390,11 @@ void doGameTick(float deltaTime, int deltaTimeMs, std::uint64_t currentTimer,
 				else if (type == BlockTypes::yellowGrass)
 				{
 					auto top = c.second->chunk.safeGet(x, y + 1, z);
-					if (top && top->stopsGrassFromGrowingIfOnTop())
+					if (top && (top->stopsGrassFromGrowingIfOnTop() || coversGrass(*top)))
 					{
 						//update block
 						b.setType(BlockTypes::dirt);
+						b.setRegrowGrass(2);
 						modifiedBlocks[{x + c.first.x * CHUNK_SIZE, y, z + c.first.y * CHUNK_SIZE}] = b;
 						c.second->otherData.dirty = true;
 					}
@@ -2252,6 +2408,10 @@ void doGameTick(float deltaTime, int deltaTimeMs, std::uint64_t currentTimer,
 
 #pragma endregion
 	if (profiler) { profiler->endSubProfile("Random Tick Update"); }
+
+	if (profiler) { profiler->startSubProfile("Grass regrowth"); }
+	updateGrassRegrowth(chunkCache, deltaTime, modifiedBlocks);
+	if (profiler) { profiler->endSubProfile("Grass regrowth"); }
 
 	if (profiler) { profiler->startSubProfile("Water"); }
 	updateWater(chunkCache, modifiedBlocks);

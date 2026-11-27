@@ -1601,6 +1601,19 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 						}
 
+						// What a placed block goes on: the targeted block, or, when
+						// that is a plant (tall grass, a flower), the block under it,
+						// and the block goes into the plant's cell (track 3c).
+						glm::ivec3 placeAgainstPos = rayCastPos;
+						Block *placeAgainstBlock = raycastBlock;
+						if (!didAction && item.isBlock() && raycastBlock && raycastBlock->isCrossMesh())
+						{
+							blockToPlace = rayCastPos;
+							placeAgainstPos = rayCastPos - glm::ivec3(0, 1, 0);
+							placeAgainstBlock = gameData.chunkSystem.getBlockSafe(placeAgainstPos.x,
+								placeAgainstPos.y, placeAgainstPos.z);
+						}
+
 						if (!didAction)
 						{
 
@@ -1728,7 +1741,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 										bool skipNextStep = 0;
 										if (isWallMountedOrStangingBlock(item.type))
 										{
-											glm::ivec3 placeDiff = *blockToPlace - rayCastPos;
+											glm::ivec3 placeDiff = *blockToPlace - placeAgainstPos;
 
 											if (placeDiff == glm::ivec3(0, 1, 0))
 											{
@@ -1747,7 +1760,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 										if (!skipNextStep)
 										{
-											glm::ivec3 placeDiff = *blockToPlace - rayCastPos;
+											glm::ivec3 placeDiff = *blockToPlace - placeAgainstPos;
 
 											if (placeDiff == glm::ivec3(1, 0, 0) ||
 												placeDiff == glm::ivec3(-1, 0, 0) ||
@@ -1755,8 +1768,8 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 												placeDiff == glm::ivec3(0, 0, -1))
 											{
 												//todo walls as well
-												if (raycastBlock &&
-													raycastBlock->canWallMountedBlocksBePlacedOn())
+												if (placeAgainstBlock &&
+													placeAgainstBlock->canWallMountedBlocksBePlacedOn())
 												{
 													isOnWall = true;
 													//good
@@ -1800,8 +1813,22 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 								if (!dontPlace)
 								{
+									// The plant in the cell and the blades on grass below
+									// it go as the block is placed (track 3a, 3c); the
+									// server turns the grass to dirt.
+									BlockType replacedType = 0;
+									BlockType belowType = 0;
+									{
+										Block *replaced = gameData.chunkSystem.getBlockSafe(blockToPlace->x,
+											blockToPlace->y, blockToPlace->z);
+										Block *below = gameData.chunkSystem.getBlockSafe(blockToPlace->x,
+											blockToPlace->y - 1, blockToPlace->z);
+										if (replaced) { replacedType = replaced->getType(); }
+										if (below) { belowType = below->getType(); }
+									}
+
 									//place block
-									gameData.chunkSystem.placeBlockByClient(*blockToPlace,
+									bool placed = gameData.chunkSystem.placeBlockByClient(*blockToPlace,
 										gameData.currentItemSelected,
 										gameData.undoQueue,
 										gameData.entityManager.localPlayer.entity.position,
@@ -1810,6 +1837,21 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 										player.otherPlayerSettings.gameMode == OtherPlayerSettings::SURVIVAL,
 										faceDirection, topPartForSlabs, isOnWall, gameData.entityManager
 									);
+
+									if (placed)
+									{
+										const glm::dvec3 cell = glm::dvec3(*blockToPlace);
+										if (isCrossMesh(replacedType))
+										{
+											impact::play(impact::getBlockMaterial(replacedType), impact::sourceHand,
+												impact::eventBreak, cell, glm::vec3(0, 1, 0), replacedType);
+										}
+										if (belowType == BlockTypes::grassBlock || belowType == BlockTypes::yellowGrass)
+										{
+											impact::play(impact::materialPlant, impact::sourceHand, impact::eventBreak,
+												cell - glm::dvec3(0, 0.35, 0), glm::vec3(0, 1, 0), BlockTypes::grass);
+										}
+									}
 
 
 									std::vector<unsigned char> blockData;

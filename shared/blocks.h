@@ -448,6 +448,21 @@ struct Block
 		colorAndOtherFlags |= color;
 	}
 
+	// Grass under a placed block (docs/next-roadmap.md, track 3): a dirt
+	// block that was grass until something was set on it keeps which grass
+	// in bits 5-6, so it grows back as the same grass. 0 none,
+	// 1 grassBlock, 2 yellowGrass. Saved with the block.
+	unsigned char getRegrowGrass()
+	{
+		return (colorAndOtherFlags >> 5) & 0b11;
+	}
+
+	void setRegrowGrass(unsigned char kind)
+	{
+		colorAndOtherFlags &= 0b1001'1111;
+		colorAndOtherFlags |= (kind & 0b11) << 5;
+	}
+
 	bool normalize();
 
 	BlockType getType()
