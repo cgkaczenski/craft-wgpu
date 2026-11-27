@@ -2313,6 +2313,18 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		return glm::mix(evening, night, std::powf(glm::clamp((x - duskAt) / (1.f - duskAt), 0.f, 1.f), 0.5f));
 	};
 
+	// The night grade's brightness and warmth of the night's light
+	// (colorCorrection::nightLightScale), by the night sky's weight.
+	glm::vec3 nightLight(1.f);
+	float nightSkyBrightness = 1.f; // at full night: the night sky's weight fades it in
+	{
+		::ShadingSettings cc = getShadingSettings();
+		colorCorrection::applyTestOverrides(cc);
+		nightLight = colorCorrection::nightLightScale(cc, skyWeightsFor(dayTime).z);
+		nightSkyBrightness = glm::dot(colorCorrection::nightLightScale(cc, 1.f),
+			glm::vec3(0.2126f, 0.7152f, 0.0722f));
+	}
+
 	glm::vec3 sunLightColor = {1,1,1};
 	{
 		glm::vec3 day(1.5f);
@@ -2320,7 +2332,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		glm::vec3 dusk = glm::vec3(0.50f, 0.55f, 0.75f) * 0.20f;
 		glm::vec3 night = glm::vec3(0.60f, 0.70f, 0.95f) * 0.20f; // the moon
 
-		sunLightColor = lightThroughDay(day, twilight, dusk, night) * weather.sunStrength;
+		sunLightColor = lightThroughDay(day, twilight, dusk, night) * weather.sunStrength * nightLight;
 	}
 
 	glm::vec3 ambientColor = {1,1,1};
@@ -2330,7 +2342,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		glm::vec3 dusk = glm::vec3(0.45f, 0.55f, 0.85f) * 1.0f;
 		glm::vec3 night = glm::vec3(0.50f, 0.60f, 0.85f) * 0.55f;
 
-		ambientColor = lightThroughDay(day, twilight, dusk, night) * weather.ambientStrength;
+		ambientColor = lightThroughDay(day, twilight, dusk, night) * weather.ambientStrength * nightLight;
 	}
 
 	
@@ -2604,6 +2616,9 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	// Milestone 14: the sky, the sun and moon, and the fog, from what
 	// drawBefore, renderSun and the fog uniforms use.
 	lighting.skyWeights = skyWeightsFor(dayTime);
+	// The night grade's night brightness on the night sky too (the moon
+	// itself stays).
+	lighting.nightSkyBrightness = nightSkyBrightness;
 	lighting.daySkyColor = programData.skyBoxLoaderAndDrawer.skyConfig.a1;
 	lighting.daySkyHorizon = programData.skyBoxLoaderAndDrawer.skyConfig.a2;
 	lighting.daySkyG = programData.skyBoxLoaderAndDrawer.skyConfig.g;

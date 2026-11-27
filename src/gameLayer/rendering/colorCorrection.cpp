@@ -483,8 +483,21 @@ void applyNightGrade(ShadingSettings &s, float night)
 	// Vibrance and gamma: how far from neutral (1) they go stays in part.
 	s.toneMapVibrance = 1.f + (s.toneMapVibrance - 1.f) * glm::mix(1.f, s.nightVibrance, n);
 	s.toneMapGamma = 1.f + (s.toneMapGamma - 1.f) * glm::mix(1.f, s.nightGamma, n);
-	s.gradeWarmth += s.nightWarmth * n;
-	s.ccExposure *= glm::mix(1.f, s.nightExposure, n);
+	// The brightness and warmth go on the night's light (nightLightScale),
+	// so a darker, cooler night leaves torches bright and warm.
+}
+
+glm::vec3 nightLightScale(const ShadingSettings &s, float night)
+{
+	const float n = glm::clamp(night, 0.f, 1.f);
+	if (!s.colorCorrection || !s.nightGrade || n <= 0.f) { return glm::vec3(1.f); }
+	// Warmth -1 a strong moonlight blue, 1 a lamp's orange, as a tint
+	// whose luminance is 1.
+	const float w = glm::clamp(s.nightWarmth, -1.f, 1.f);
+	const glm::vec3 toward = w < 0.f ? glm::vec3(0.70f, 0.85f, 1.25f) : glm::vec3(1.25f, 1.0f, 0.70f);
+	glm::vec3 tint = glm::pow(toward, glm::vec3(std::abs(w)));
+	tint /= glm::dot(tint, glm::vec3(0.2126f, 0.7152f, 0.0722f));
+	return glm::mix(glm::vec3(1.f), tint * s.nightExposure, n);
 }
 
 bool panelOpen() { return open; }
@@ -999,11 +1012,15 @@ void panel()
 				"How much of Gamma's darkening of the darks (base adjustments, above 1)\n"
 				"stays at night. At night nearly everything is dark, so a gamma that adds\n"
 				"punch at noon crushes it to black. 1 all of it, 0 none.");
-			slider("Warmth##night", &s.nightWarmth, -1.f, 1.f, d.nightWarmth, "%+.3f",
-				"Added to the warmth at night: left cooler (the blue of a night shot), right warmer.");
-			slider("Exposure##night", &s.nightExposure, 0.25f, 4.f, d.nightExposure, "x%.2f",
-				"Multiplies the exposure at night, on top of the eye's own adjusting:\n"
-				"above 1 brighter nights, below darker.", ImGuiSliderFlags_Logarithmic);
+			slider("Moonlight warmth", &s.nightWarmth, -1.f, 1.f, d.nightWarmth, "%+.3f",
+				"The color of the night's light (the moon and the sky light): left\n"
+				"cooler, bluer moonlight, right warmer. Torches and other lights keep\n"
+				"their own warm color, so a cool night sets them off.");
+			slider("Night brightness", &s.nightExposure, 0.25f, 4.f, d.nightExposure, "x%.2f",
+				"How bright the night's light is: the moon, the sky light and the night\n"
+				"sky. Below 1 darker nights, above brighter. Torches and other lights\n"
+				"stay as bright as they are, so a dark night makes them matter.",
+				ImGuiSliderFlags_Logarithmic);
 			if (ImGui::Button("Reset night")) { resetNight(s); }
 		}
 

@@ -340,6 +340,9 @@ namespace wgpuWorld
 		// the main light: the moon is drawn opposite it) and its twilight
 		// tint; the sun and moon textures (wgpu2d ids); and the fog.
 		glm::vec3 skyWeights = {1, 0, 0};
+		// The night grade's brightness of the night (2026-11-26): the night
+		// sky drawn this much as bright (its weight in skyWeights stays).
+		float nightSkyBrightness = 1.f;
 		glm::vec3 daySkyColor = glm::vec3{9, 47, 116} / 255.f;
 		glm::vec3 daySkyHorizon = glm::vec3{33, 38, 44} / 255.f;
 		float daySkyG = 0.4f;

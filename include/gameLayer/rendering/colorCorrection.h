@@ -94,4 +94,12 @@ namespace colorCorrection
 	// the panel's readout. OURCRAFT_CC takes nightGrade, nightSaturation,
 	// nightVibrance, nightGamma, nightWarmth and nightExposure.
 	void applyNightGrade(ShadingSettings &s, float night);
+
+	// The night grade's brightness and warmth (nightExposure, nightWarmth)
+	// act on the night's light, not the picture: the moon, the sky light
+	// and the night sky, so torches and other block light stay as bright
+	// and warm as they are. The multiplier for the night's light colours,
+	// by `night`; 1 with the night grade or the grading off. Its luminance
+	// is the brightness alone (the warmth only tints).
+	glm::vec3 nightLightScale(const ShadingSettings &s, float night);
 }

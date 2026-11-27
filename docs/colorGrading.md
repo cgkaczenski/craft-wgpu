@@ -263,8 +263,10 @@ A grade made at noon is made for bright, white light. At night nearly everything
 - **Saturation**: multiplies Look saturation at night (default ×0.85; 1 changes nothing). The eye sees less color in the dark.
 - **Vibrance kept**: how much of Vibrance's boost stays at night (default 0.4).
 - **Gamma kept**: how much of Gamma's darkening of the darks stays at night (default 0.5). Lower opens up the shadows.
-- **Warmth**: added at night (default −0.08, a touch cooler, as in a night shot).
-- **Exposure**: multiplies the exposure at night, on top of the eye adjusting (default ×1).
+- **Moonlight warmth**: the color of the night's light, the moon and the sky light (default −0.08, a touch cooler). Torches and other lights keep their own warm color, so a cool night sets them off.
+- **Night brightness**: how bright the night's light is: the moon, the sky light and the night sky (default ×1). Torches and other lights stay as bright as they are, so a dark night makes them matter.
+
+These last two change the light, not the picture: lowering the picture's exposure at night would dim a torch as much as the moonlit ground.
 
 With grading turned off (the On box at the top) the night grade is off too.
 

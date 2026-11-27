@@ -7192,6 +7192,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	SkyUniforms sky;
 	sky.inverseViewProjection = glm::inverse(projection * camera.getViewMatrix());
 	sky.weights = glm::vec4(lighting.skyWeights, 0.f);
+	sky.weights.z *= lighting.nightSkyBrightness;
 	sky.sunMatrix = sunMatrix(camera, lighting.sunPosition, 0.9f);
 	sky.moonMatrix = sunMatrix(camera, -lighting.sunPosition, 0.6f);
 	// Milestone G1: clouds hide the sun and the moon, and so their god rays.
