@@ -48,6 +48,11 @@ file. Where two tracks share a file, it is named under **Shares**.
 | 13 | `audio`           | Acoustic spaces, location music, missing sounds                | Medium | Gameplay  |
 | 14 | `ai-systems`      | Conditions, AI schedules, stealth, loot, needs, perks          | Large  | Gameplay  |
 
+Speed work (greedy meshing, GPU and Hi-Z culling, threaded world gen, more
+LOD levels) has its own plan, with its own tracks A to D and a learnings
+block per item: [`optimization-roadmap.md`](optimization-roadmap.md). Its
+track D is part of track 9 here.
+
 **Start with:** tracks 1 to 4, which fix things already in the game. They are
 small and touch separate files, so all four can run at once. Then any of
 5 to 13. Track 14 is a chain, best left to a single session.

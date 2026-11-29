@@ -1,0 +1,536 @@
+# Optimization roadmap and learning outline
+
+Drafted 2026-11-29 from
+[`Sandbox game techniques I found or Invented.txt`](Sandbox%20game%20techniques%20I%20found%20or%20Invented.txt)
+(a transcript of another voxel engine's write-up), checked against ourCraft's
+code at commit `d6286ca`. It is two things at once:
+
+- **A roadmap.** Items O0 to O14, in the order to build them, grouped into
+  tracks (one branch and one session each, as in
+  [`next-roadmap.md`](next-roadmap.md)).
+- **A learning outline.** Each item says what the technique is, how it works,
+  and what ourCraft does today. As each item is built, what was learned goes
+  into its **Learnings** block (see "Keeping the learnings" below).
+
+The source's numbers are for its engine, not ours. Where it says "3 to 10
+percent", read it as a reason to try, not a promise.
+
+---
+
+## How to read this
+
+Each item is: **what it is → how it works → in ourCraft today → the plan →
+done when → learnings**.
+
+| Word | Meaning here |
+| --- | --- |
+| Chunk | ourCraft's: 16×16 columns, 256 tall (`CHUNK_SIZE`, `CHUNK_HEIGHT` in `include/gameLayer/metrics.h`). The source's are 64×64×64 cubes |
+| Face | One square side of a block, as the chunk mesh stores it: 16 bytes (`faceBytes` in `wgpuWorld.cpp`), drawn as one instance of 4 vertices (two triangles) |
+| Quad | A rectangle on screen made of triangles. Greedy meshing makes quads bigger than one face |
+| Mesh / bake | Turning a chunk's blocks into faces. ourCraft calls it baking (`Chunk::bake`, `chunk.cpp`) |
+| LOD | Level of detail. ourCraft has two: full, and half (`chunkLod1`, blocks twice as big) past `lodFullDetailChunks()` |
+| Binary mask | One bit per block: solid or not, water or not. 64 blocks in one `uint64_t` |
+| Count | Something the game can print without timing: faces, chunks drawn, chunks culled. Needs no OK to measure |
+| Timing | Milliseconds. Needs the user's OK first (see "Measuring") |
+
+## Measuring
+
+Two rules from the user hold for every item:
+
+- **Ask before any timed test.** Frame times and GPU pass timings need an OK
+  first. Until then, show each item worked with **counts** (faces drawn,
+  chunks culled, chunks generated per second of a scripted walk) and one
+  short **screenshot run** that shows nothing changed on screen.
+- **An optimization must not change the look,** unless the user agrees to the
+  change. The check is a screenshot before and after from the same spot
+  (`OURCRAFT_SPAWN`, `OURCRAFT_LOOK`, `WGPU_SCREENSHOT_FRAME`), compared by
+  eye or by a pixel diff.
+
+When a timing is OK'd, follow `measuring-frame-cost` (memory):
+`OURCRAFT_VSYNC=0`, `OURCRAFT_FRAME_CAP=0`, borderless full screen, read the
+frame pacing line, not the mean, and state the frame size with every number.
+
+## Keeping the learnings
+
+When a session builds an item, it adds to that item's **Learnings** block,
+before the user reviews the work:
+
+- One bullet per thing learned, dated and with the branch:
+  `- 2026-12-02, opt-meshing: ...`
+- What was **measured** (the count or timing, the spot, the frame size),
+  what **surprised** us, what **didn't work** and why, and what the next
+  item should know.
+- If the plan for a later item changed because of it, edit that item too and
+  say so in the bullet.
+- Write it as for someone learning the technique: what the code does, which
+  function, and why. Not a commit log.
+
+The **Learnings so far** section at the end gathers the ones that matter
+beyond their own item, one line each with a link back.
+
+---
+
+## Tracks at a glance
+
+| Track | Branch | Items | Files | Shares |
+| --- | --- | --- | --- | --- |
+| A | `opt-meshing` | O1 O2 O3 O4 O5 | `chunk.cpp`, `chunkSystem.cpp`, `chunkFaces.wgsl` / `world.wgsl`, the face upload in `wgpuWorld.cpp` | `chunk.cpp` with track 9 (`lod-water`); `chunkFaces.wgsl` with track 5 (`grass-finish`) |
+| B | `opt-culling` | O6 O7 O8 | `renderer.cpp` (the culling loop), `wgpuWorld.cpp` (draw records), new compute WGSL | `wgpuWorld.cpp` with most look tracks (different parts) |
+| C | `opt-worldgen` | O9 O10 O11 O12 O13 | `worldGenerator.cpp`, `serverChunkStorer.cpp`, `structure.cpp`, `physics.cpp` | `worldGenerator.cpp` with track 11 (`worldgen`) |
+| D | `lod-water` (track 9) | O14 | `chunk.cpp`, `chunkSystem.cpp` | Is track 9's "Distant LOD terrain"; do after A |
+
+O0 comes first and is small; it can go on whichever track starts first.
+A, B and C touch separate files and can run at once. A before D.
+
+**Recommended order inside the plan:** O0 → O1 → O2 (biggest win the source
+names) → O3 → O6 → O7 → O8, with track C in parallel. O4, O13 and O14 last.
+
+---
+
+## O0. Counts first
+
+**What.** Before changing how anything is drawn or made, print the numbers
+that each later item will move.
+
+**In ourCraft today.** `wgpuWorld.cpp` already prints per-cascade shadow
+chunk and face counts (`lastShadowChunks`, `lastShadowFaces`) and has
+per-pass GPU timestamps (the grass bench). The culling loop in `renderer.cpp`
+sets `Culled` per chunk, and the debug chunk map in `gamePlayLogic.cpp` draws
+it. There is no log line for: faces drawn in the main pass, chunks drawn vs
+culled vs loaded, chunks baked per frame and how long the frame waited for
+them, chunks generated per second on the server.
+
+**The plan.** One stats line (an env var, as the others) with: chunks
+loaded / in frustum / drawn; opaque faces drawn; triangles drawn; chunks
+baked this frame; chunks generated this second. Wall-clock times for bake
+and generation go in too, but are only read with the user's OK.
+
+**Done when.** A scripted run at a fixed spot prints the line, and the
+numbers match the chunk map.
+
+**Learnings.** _None yet._
+
+---
+
+## Track A: `opt-meshing`
+
+### O1. Bake off the frame (found in the code, not in the source)
+
+**What.** Meshing a chunk on worker threads while frames keep drawing, and
+swapping the new mesh in when it is ready.
+
+**In ourCraft today.** `ChunkSystem::update` (`chunkSystem.cpp`) hands up to
+`100 + threads` dirty chunks to the bake pool, bakes on the main thread too,
+then calls `threadPool.waitForEveryoneToFinish()` before the frame goes on.
+So a frame that has chunks to bake waits for all of them. This is the likely
+cause of hitches while walking into new land, and it makes every later
+meshing cost (O2's greedy pass) land in the frame.
+
+**The plan.** Bake into per-thread results that the main thread picks up on
+a later frame (a ready queue). The old mesh stays drawn until the new one is
+uploaded. Block edits near the player keep priority so a broken block
+disappears in the same frame as today; check this with a scripted break.
+
+**Done when.** The O0 line shows frames no longer wait on bakes (or only for
+the edited chunk), and a scripted walk into new land shows no holes or old
+meshes left behind.
+
+**Learnings.** _None yet._
+
+### O2. Greedy meshing
+
+**What.** Merging neighbouring faces that look the same into one bigger
+rectangle, so a flat field of grass tops is a few quads instead of hundreds.
+The source measured 25 to 35 percent faster drawing.
+
+**How.** For each of the six face directions, take one slice of the chunk at
+a time. In the slice, start at a visible face, grow it along one axis while
+the next face matches, then grow that row along the other axis while every
+face in the next row matches. Mark the covered faces used. Faces "match" only
+if everything the shader reads from them is the same: texture, light level,
+ambient occlusion corners, tint. The texture then has to repeat across the
+rectangle: the UV goes from 0 to the rectangle's width, and the shader takes
+`fract()` of it inside the texture array layer.
+
+**In ourCraft today.** One face per visible block side. A face is 4 `int`s
+read per instance (`faceBytes`), with a corner table and UV table in storage
+buffers. Several things read faces one block at a time and would break if a
+face covered many blocks: the grass blades and turf drawn on top of every
+exposed grass block, the grass cells `Renderer` works out from the blocks,
+per-face light and AO, water's per-corner heights, the snow cover, the
+block-breaking crack.
+
+**The plan.**
+1. Merge only faces that are truly the same for the shader (same texture,
+   light, AO and tint), so the look does not change. Leave out of merging
+   anything with per-block extras (grass tops with blades, water, snow, any
+   face with decals).
+2. A new face record (or a flag in the existing one) for "w × h blocks",
+   the vertex shader stretching the corners and the fragment shader
+   repeating the texture. Mipmaps and the texture array need the repeat done
+   by hand (`fract` + `textureSampleGrad` so the mip level doesn't jump at
+   the seams).
+3. A setting (`greedyMeshing`, on by default, off brings back one face per
+   block side), per `new-work-is-default`.
+4. LOD 1 (half detail) too.
+
+**Ask the user before building:** whether merging may change the look
+slightly (smooth light and AO across a merged face are interpolated over the
+whole rectangle, not per block), or must stay pixel-identical (merge less).
+
+**Done when.** O0's face count drops (expect most in flat land and walls of
+stone), screenshots before/after at three spots (a meadow, a cliff, a cave)
+look the same, and breaking a block in a merged face shows the right faces
+at once.
+
+**Learnings.** _None yet._
+
+### O3. Binary greedy meshing
+
+**What.** The same result as O2, but found with bit operations on rows of
+64 blocks at a time instead of checking blocks one by one, which makes greedy
+meshing cheaper than plain meshing. The source links Tantan's video on it.
+
+**How.** Keep one bit per solid block along each axis (a binary mask, see
+O12). A face is visible where a block is solid and its neighbour isn't:
+`solid & ~(solid >> 1)` gives every visible +x face in a row in one
+operation. Then the greedy step works on bits: the run length of a face is
+the count of trailing ones (`std::countr_one`), and a row can be merged with
+the next when `(rowA & mask) == (rowB & mask)`. Faces that differ in texture
+or light are split into one mask per kind.
+
+**In ourCraft today.** Nothing binary in meshing. A chunk is 16 wide (a row
+plus its two neighbours' edges is 18 bits: fits a `uint32_t`) and 256 tall
+(4 `uint64_t` per column).
+
+**The plan.** After O2 works, swap its face search for the binary one, with
+O2's result as the check: both must give the same faces. Keep O2's code
+until the user says to drop it.
+
+**Done when.** The same faces as O2 (compared in a test), and the bake time
+per chunk, if the user OKs a timing, is lower than one face per block side
+was before O2.
+
+**Learnings.** _None yet._
+
+### O4. One triangle per quad
+
+**What.** Drawing each rectangle with one big triangle instead of two, and
+cutting off the parts outside the rectangle. The source measured 3 to 10
+percent on top of greedy meshing.
+
+**How.** Take the rectangle's corner, and make a triangle with legs twice
+the rectangle's width and height. The triangle covers the whole rectangle
+plus two small corners outside it. Those are cut away. The cut is the part
+to get right:
+
+- **Clip distances** (`WGPUFeatureName_ClipDistances` is in the vendored
+  `webgpu.h`; WGSL `enable clip_distances;`): the rasterizer drops the
+  extra corners before the fragment shader runs. This is the cheap way.
+- **`discard` in the fragment shader**: works everywhere but on Apple's GPUs
+  (tile-based, with hidden surface removal) a `discard` can switch off the
+  early depth test for that pipeline, which could cost more than it saves.
+
+**In ourCraft today.** Each face is an instance of 4 vertices (a strip, two
+triangles). Saving is one vertex per face, and the long thin triangles
+between two triangles are gone (GPUs shade 2×2 pixel groups, so the shared
+diagonal is shaded twice).
+
+**The plan.** After O2/O3 (the gain is per quad, so measure it on the
+merged mesh). Clip distances only; if the feature is missing, skip the item
+rather than use `discard`. A setting to switch back.
+
+**Done when.** Screenshots match O2's. Whether it is faster can only be
+known by timing, so ask; if it isn't faster on this Mac, write that down
+here and switch it off by default.
+
+**Learnings.** _None yet._
+
+### O5. Fill and copy whole columns
+
+**What.** Writing many blocks with one `std::fill` / `std::copy` instead of
+one `setType` per block, by keeping each column's blocks next to each other
+in memory. The source measured about 4 times faster block placement.
+
+**In ourCraft today.** Already laid out for it: `ChunkData::blocks` is
+`[x][z][y]`, so a column's 256 blocks are contiguous. But the generator
+(`worldGenerator.cpp`) sets blocks one at a time (`startPos[y].setType(...)`
+in loops over `y`). `Block` is 4 bytes (type and flags, light, colour), so a
+fill writes whole `Block` values, not only the type.
+
+**The plan.** In the generator's hot loops (the stone below the surface, the
+water fill, air above), replace the per-`y` loops with `std::fill` of a
+prepared `Block`. Keep the output identical: a test generates chunks with
+the old and new loops from the same seed and compares the bytes. Belongs
+with track C (it is `worldGenerator.cpp`), listed here because the source
+groups it with meshing.
+
+**Done when.** The byte-for-byte test passes on a few hundred chunks.
+
+**Learnings.** _None yet._
+
+---
+
+## Track B: `opt-culling`
+
+### O6. Tighter boxes for the chunks
+
+**What.** Culling against boxes that fit what is in a chunk, not the whole
+column.
+
+**In ourCraft today.** The frustum test in `renderer.cpp` uses a box from
+y = 0 to y = 257 for every chunk column. A column that is only visible
+because its empty sky is in view is drawn, all 256 blocks of it. Nothing is
+culled below the ground either.
+
+**The plan.** Keep, per chunk, the lowest and highest y that has a face
+(from the bake), and test against that. Then split each column's draw into
+vertical sections (16 tall, say) with their own box and their own range in
+the face arena, so looking down a cliff doesn't draw the cave system under
+it. The second part changes the arena layout, so agree on it with track A.
+
+**Done when.** O0's "drawn" count drops when looking at the sky or down, the
+frame is the same.
+
+**Learnings.** _None yet._
+
+### O7. Frustum culling on the GPU
+
+**What.** Testing every chunk (or section) against the view in a compute
+shader, which writes the draw arguments, so the CPU never loops over chunks.
+The source says GPU culling nearly doubled its speed, but that is against no
+culling at all.
+
+**In ourCraft today.** Culling is on the CPU, one test per loaded column
+(`CheckFrustumVsAABB`), then the CPU builds one indirect record per chunk and
+draws them with `multiDrawIndirect`. The CPU loop is cheap at today's
+counts; this item matters once O6's sections make the count ×16 and once O8
+needs the boxes on the GPU anyway.
+
+**The plan.** A storage buffer of boxes and their draw records. A compute
+pass sets `instanceCount` to 0 for each culled record. Later, with
+`WGPUNativeFeature_MultiDrawIndirectCount` (in the vendored `wgpu.h`), pack
+the visible records together and draw only those. The shadow cascades get
+their own pass with their own box (as `lighting.shadowCascades` does today).
+
+**Done when.** The same chunks are drawn as the CPU path (compared by
+reading the buffer back in a test run), with a setting to go back to the CPU
+path.
+
+**Learnings.** _None yet._
+
+### O8. Hi-Z occlusion culling
+
+**What.** Not drawing chunks that are hidden behind nearer ground or walls.
+Frustum culling only knows what is in front of the camera; Hi-Z also knows
+what is behind a hill.
+
+**How.** The depth buffer holds, per pixel, how far the nearest surface is.
+Make a mip pyramid of it where each level keeps the *farthest* depth of the
+four pixels under it. To test a box: project it to the screen, pick the mip
+level where the box covers about 2×2 texels, read them, and if the box's
+nearest point is farther than all of them, it is hidden. The usual order is
+two passes: draw what was visible last frame, build the pyramid from that
+depth, test everything else against it, draw what passed. That keeps chunks
+from popping in for a frame when you turn.
+
+**In ourCraft today.** None. The source's demo is walking behind a house;
+for ourCraft the big case is caves and the land behind hills and mountains.
+The G-buffer and depth are already in compute-friendly textures (HBAO reads
+depth).
+
+**The plan.** After O7 (it uses the same boxes and records). Main camera
+only; shadows keep frustum culling. A setting to switch it off, and a freeze
+key (as the source shows) that stops updating the culling so you can walk
+around and see what was dropped.
+
+**Done when.** Standing in a valley or behind a hill, O0's drawn count
+drops a lot; turning quickly shows no missing chunks in screenshots taken
+during a scripted turn (`OURCRAFT_LOOK_TURN`).
+
+**Learnings.** _None yet._
+
+---
+
+## Track C: `opt-worldgen`
+
+### O9. Generation off the server's thread, in parallel
+
+**What.** Generating many chunks at once on worker threads.
+
+**In ourCraft today.** `ServerChunkStorer::getOrCreateChunk`
+(`serverChunkStorer.cpp`) loads or generates one chunk at a time, in the
+server's thread, then stamps structures. `generateChunk` keeps its noise in
+`static` arrays (`cavesNoise` and others), so two calls at once would write
+over each other. FastNoiseSIMD objects are shared in `WorldGenerator`.
+
+**The plan.**
+1. Make `generateChunk` safe to call from several threads: its buffers per
+   thread (`thread_local` or a scratch struct per worker), and check that the
+   noise objects are only read.
+2. A small pool: the server queues chunk requests, workers generate, the
+   server thread takes finished chunks, does structures (O10) and sends them.
+3. Same output: chunks generated with 1 thread and with 8 compare
+   byte-for-byte.
+
+**Done when.** The byte test passes, and O0's "chunks generated per
+second" goes up on a scripted fast walk (`OURCRAFT_WALK`) in a fresh world.
+
+**Learnings.** _None yet._
+
+### O10. Structures decided from the height map, before the chunks
+
+**What.** Working out where every tree and building goes from the column
+data alone, and handing each chunk the pieces of structures that fall in it,
+so no chunk has to wait for or write into another.
+
+**How (the source).** A pre-pass makes the height map, biomes and structure
+spots for a column. Since the height map says exactly where the ground is,
+each structure's position is known before any chunk is generated. Each
+structure is cut into per-chunk pieces and the pieces go into a thread-safe
+map keyed by chunk; a chunk applies its pieces when it generates.
+
+**In ourCraft today.** Half of this is there. `generateChunk` returns
+`StructureToGenerate` requests; `generateStructure` stamps them into the
+chunks already loaded and stores the rest as **ghost blocks**, which
+`placeGhostBlocksForChunk` applies when the missing chunk comes. That is the
+source's "pieces in a map". What differs: the request is made while the
+chunk is generated (from its blocks), not from a height map beforehand, and
+stamping happens after, in the server thread.
+
+**The plan.** Keep ghost blocks as the map. Make it thread-safe for O9.
+Decide structure spots in the per-column part of `generateChunk` (it already
+has `interpolateValues` and the height level per column) so stamping needs
+only the structure's own data. Trees must land on the same blocks as today,
+or the user agrees to a change (existing worlds keep what is saved; new
+chunks beside them would differ).
+
+**Done when.** O9's byte test still passes with structures on.
+
+**Learnings.** _None yet._
+
+### O11. Caves from interpolated noise
+
+**What.** Making the 3D cave noise at a coarse grid and filling in between
+by trilinear interpolation, which is far cheaper than noise at every block.
+
+**How.** Sample the noise every 4 blocks (a 5 × 65 × 5 grid for a chunk,
+with the edges shared) instead of 16 × 256 × 16. Each block's value is the
+weighted mix of the 8 grid points around it. About 40 times fewer noise
+samples. Caves get smoother at the small scale.
+
+**In ourCraft today.** `cavesNoise` is filled at every block
+(`FillNoiseSet` over `CHUNK_SIZE × CHUNK_HEIGHT × CHUNK_SIZE`), then shaped
+(power, spline) per block.
+
+**The plan.** Behind a world generator setting so the look can be compared
+with the world gen map tool and cave screenshots in a fresh world.
+**Ask the user first:** it changes caves in every chunk not yet generated, so
+an existing world would get a seam where old chunks meet new ones. Either it
+applies to new worlds only (a generator version saved with the world), or
+the user accepts the seams.
+
+**Done when.** Side-by-side cave shots the user accepts, and the noise time
+per chunk is down (a timing, so with an OK).
+
+**Learnings.** _None yet._
+
+### O12. Binary masks
+
+**What.** One bit per block for "solid", "water" and so on, kept per chunk,
+so questions like "is the player in water" or "what does the player bump
+into" are a few bit operations.
+
+**In ourCraft today.** Collision (`physics.cpp`) and the underwater check
+(`gamePlayLogic.cpp`) read blocks one at a time through the chunk system. Meshing doesn't use
+masks either (O3 will).
+
+**The plan.** A solid mask and a water mask per chunk (16 × 16 × 256 bits:
+8 KB each), built at generation or load, kept up to date on every block
+change (both server and client copies). First user: O3's meshing. Then
+collision and the underwater check, if O0 or a profile shows they cost
+anything. The source also ray-traces shadows through its mask; ourCraft uses
+shadow maps, so that part doesn't apply.
+
+**Done when.** A test that changes random blocks checks the mask against the
+blocks after every change.
+
+**Learnings.** _None yet._
+
+### O13. Binary cellular automata caves (experiment)
+
+**What.** The source's own idea, unfinished there: grow caves with
+Game-of-Life-like rules run on bit masks, about 10 times faster than its
+simplex noise.
+
+**How.** Start from a random bit mask, then a few steps of a rule like "a
+block becomes air if 5 or more of its neighbours are air", done for 64
+blocks at once with shifts and adds of bits. The result is blobby caves with
+no noise calls.
+
+**In ourCraft today.** None.
+
+**The plan.** A trial only, outside the game first: a small program (as the
+terrain outline's test programs) that makes a chunk's caves this way and
+writes slices as PNGs, for the user to judge the look. Only if the user
+likes it does it go into the generator, behind the same new-worlds-only rule
+as O11.
+
+**Done when.** The user has seen the slices and decided.
+
+**Learnings.** _None yet._
+
+---
+
+## Track D: in `lod-water` (track 9)
+
+### O14. More LOD levels, out to the far land
+
+**What.** Each LOD level twice the size of the last, with blocks twice as
+big, so the far land is drawn with few faces. The source loads its whole
+world this way at once.
+
+**In ourCraft today.** Two levels: full and half detail (`chunkLod1`, blocks
+2× in every direction), switched per chunk with a one-chunk band of give
+(`determineLodLevel`). Past the view distance there is nothing. Track 9
+already holds "Distant LOD terrain: a coarse mesh per region past the view
+distance".
+
+**The plan.** This is track 9's item; the source adds two ideas to it:
+1. Levels at 4×, 8×, 16× (each covering twice the distance of the last),
+   meshed with O2/O3 so a far mountain is a handful of quads.
+2. Where the coarse data comes from. Either the server sends downsampled
+   chunks, or the client makes the far land itself from the seed with the
+   generator's height map part only (no caves, no structures). **Ask the
+   user** which: the first is exact but costs bandwidth and server time; the
+   second is cheap but won't show what players built far away.
+
+Not taking from the source: loading the whole world at once. ourCraft's
+world has no edge.
+
+**Done when.** Track 9's own "Done when", plus seams between levels hidden
+(skirts or a ring of overlap) in screenshots on a walk.
+
+**Learnings.** _None yet._
+
+---
+
+## Not taking, for now
+
+- **64×64×64 cubic chunks.** The source stacks chunks vertically so the world
+  can be taller and columns share a height pre-pass. ourCraft's 16×16×256
+  columns are in the save format, the network packets, the light system and
+  everything that indexes blocks. O6's vertical sections get most of the
+  drawing gain without changing the chunk. Revisit if the world needs to be
+  taller than 256.
+- **Ray-traced shadows through the solid mask.** ourCraft has cascaded
+  shadow maps; see O12.
+
+---
+
+## Learnings so far
+
+One line per learning that matters beyond its own item, newest first, with
+the item it came from.
+
+_None yet._

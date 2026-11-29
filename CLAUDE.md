@@ -5,6 +5,18 @@ track there is one branch, usually done by one session in its own git worktree
 (`.claude/worktrees/<name>/`). Read that file's "Working in parallel" section
 before starting a track.
 
+## Optimization work: add what you learned
+
+Speed work is planned in
+[`docs/optimization-roadmap.md`](docs/optimization-roadmap.md) (items O0 to
+O14). A session that builds one of its items adds what it learned to that
+item's **Learnings** block before the user reviews the work: dated bullets
+with the branch, what was measured (and where, at what frame size), what
+surprised you, what didn't work and why. If it changes the plan for a later
+item, edit that item and say so. Anything that matters beyond the item also
+gets one line in the file's "Learnings so far". The file's "Keeping the
+learnings" section has the format.
+
 ## The user reviews before anything is committed
 
 Don't commit until the user says so. When the work is ready, leave it
