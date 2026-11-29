@@ -266,6 +266,10 @@ const halfDetailExcessShift = 12u;
 // Chunk.cpp's lod1Parts: the half-detail rows are 82 + the cube face (84 the top).
 const halfDetailFirst = 82;
 const halfDetailTop = 84;
+// Optimization roadmap O2: a merged face (Chunk::bake's mergeFaces), set
+// here: it covers several blocks, and unmergeFace takes each pixel back to
+// its own block's face.
+const mergedFlag = 33554432u;
 
 // A texture across span x span blocks: which of its slices this block's face
 // shows. The slices go up the texture array from the bottom row, left to
@@ -626,6 +630,69 @@ fn animatedCorner(orientation: i32, corner: u32, facePosition: vec3f, surface: u
     return cornerShape(orientation, corner);
 }
 
+// O2: where a merged face's corner goes. The face covers size.x by size.y
+// of its blocks (half detail: two a side) along U and V, Chunk::bake's
+// mergeFaces's axes: x then z on a top or bottom, x or z then y up a side.
+// A corner on the far side of U or V moves out by the extra blocks, and its
+// texture coordinates go on at the rate they change between this corner
+// and the one beside it, so the texture repeats once a block as before.
+struct MergedCorner {
+    shift: vec3f,
+    uv: vec2f,
+};
+fn mergedCorner(orientation: i32, corner: u32, size: vec2u) -> MergedCorner {
+    let half = orientation >= halfDetailFirst;
+    let side = select(orientation, orientation - halfDetailFirst, half);
+    let unit = select(1.0, 2.0, half);
+    let middle = select(0.0, 0.5, half);
+    var axisU = vec3f(1.0, 0.0, 0.0);
+    var axisV = vec3f(0.0, 1.0, 0.0);
+    if (side == 2 || side == 3) { axisV = vec3f(0.0, 0.0, 1.0); }
+    if (side == 4 || side == 5) { axisU = vec3f(0.0, 0.0, 1.0); }
+    let p = cornerShape(orientation, corner);
+    let grow = select(vec2f(0.0), (vec2f(size) - 1.0) * unit,
+        vec2f(dot(p, axisU), dot(p, axisV)) > vec2f(middle));
+    let o = u32(orientation);
+    let t = vec2f(vertexUV[o * 8u + corner * 2u], vertexUV[o * 8u + corner * 2u + 1u]);
+    var perU = vec2f(0.0);
+    var perV = vec2f(0.0);
+    for (var c = 0u; c < 4u; c++) {
+        let d = cornerShape(orientation, c) - p;
+        let dt = vec2f(vertexUV[o * 8u + c * 2u], vertexUV[o * 8u + c * 2u + 1u]) - t;
+        let du = dot(d, axisU);
+        let dv = dot(d, axisV);
+        if (abs(du) > 0.5 && abs(dv) < 0.01) { perU = dt / du; }
+        if (abs(dv) > 0.5 && abs(du) < 0.01) { perV = dt / dv; }
+    }
+    var out: MergedCorner;
+    out.shift = axisU * grow.x + axisV * grow.y;
+    out.uv = perU * grow.x + perV * grow.y;
+    return out;
+}
+
+// O2: a merged face's pixel, as its own block's face: the block, the place
+// in it and the texture's coordinates (repeating once a block, so taking
+// the fraction). Everything after (the AO, puddles, snow, point lights)
+// then works per block as before. The texture's derivatives must come from
+// the coordinates before this (readTexels' gradUV), not after: the fraction
+// jumps at every block's edge.
+fn unmergeFace(face: VertexOutput) -> VertexOutput {
+    var f = face;
+    if ((f.flags & mergedFlag) == 0u) { return f; }
+    let unit = select(1.0, 2.0, (f.flags & halfDetailFlag) != 0u);
+    let n = abs(f.normal);
+    var across = vec3f(1.0);
+    if (n.x >= n.y && n.x >= n.z) { across.x = 0.0; }
+    else if (n.y >= n.z) { across.y = 0.0; }
+    else { across.z = 0.0; }
+    let shift = vec3i(max(floor((f.inBlock + 0.5) / unit), vec3f(0.0)) * across * unit);
+    f.blockPos += shift;
+    f.inBlock -= vec3f(shift);
+    f.uv = fract(f.uv);
+    f.affineUV = fract(f.affineUV);
+    return f;
+}
+
 // One corner of a face, placed by the camera: what every vertex entry point
 // starts from.
 fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutput {
@@ -648,6 +715,15 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
             | ((colors >> 4u) << 15u);
         colors = colors & 0xFu;
     }
+
+    // O2: a merged face's size, one less each way, in y's bits 8-13 and the
+    // shape's 13-15 (Chunk::bake's mergeFaces; free on everything but water).
+    var mergeSize = vec2u(1u);
+    if (!water) {
+        let m = ((u32(face.position.y) >> 8u) & 0x3Fu) | (((orientationBits >> 13u) & 7u) << 6u);
+        mergeSize = vec2u((m & 0xFu) + 1u, (m >> 4u) + 1u);
+    }
+    let merged = mergeSize.x > 1u || mergeSize.y > 1u;
 
     // The light and flag bytes ride in y's high bits.
     // y is 0-255. Above it, bit 15 is a flag (tuftAboveFlag); on water's
@@ -674,6 +750,14 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         if (bladeCard >= 0) { orientation = i32(u.grassFar.w) + (orientation - i32(u.grassFar.z)); }
     }
     var shape = animatedCorner(orientation, corner, facePosition, surface, tuft);
+    // The corner before a merged face's stretch, for the normal.
+    let flatShape = shape;
+    var mergedUV = vec2f(0.0);
+    if (merged) {
+        let m = mergedCorner(orientation, corner, mergeSize);
+        shape += m.shift;
+        mergedUV = m.uv;
+    }
     // Half-detail water's surface (roadmap P1): the same long waves as
     // full detail's, and as far under the block's top, so it moves and
     // catches the sun the same way where half detail begins.
@@ -738,7 +822,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     else {
         let p2 = animatedCorner(orientation, (corner + 1u) % 4u, facePosition, surface, tuft);
         let p3 = animatedCorner(orientation, (corner + 2u) % 4u, facePosition, surface, tuft);
-        normal = normalize(cross(p3 - p2, shape - p2));
+        normal = normalize(cross(p3 - p2, flatShape - p2));
     }
 
     // UVs are indexed by the orientation itself, leaves included
@@ -751,7 +835,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     // The PSX look's wobble; the prepass, the lit passes and the decal all
     // come through here, so they still land on the same depth.
     out.position = psxSnap(out.position);
-    out.uv = vec2f(vertexUV[uvBase], vertexUV[uvBase + 1u]);
+    out.uv = vec2f(vertexUV[uvBase], vertexUV[uvBase + 1u]) + mergedUV;
     out.atlasUV = vec2f(bushAtlasUV[uvBase], bushAtlasUV[uvBase + 1u]);
     out.affineUV = out.uv;
     // A block's four slots: albedo, normal map, material map, parallax.
@@ -767,7 +851,8 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         | select(0u, grassDecalFlag, orientation >= grassDecalFirst && orientation < grassDecalFirst + 4)
         | select(0u, movesFlag, water || (orientation >= 10 && orientation < 16 && leavesSway(awayOfBlock(facePosition)))
             || ((tuft || (orientation >= 6 && orientation < 10)) && grassSways(awayOfBlock(facePosition))))
-        | select(0u, ((u32(face.position.y) >> 26u) & 3u) << halfDetailExcessShift, water && orientation == halfDetailTop);
+        | select(0u, ((u32(face.position.y) >> 26u) & 3u) << halfDetailExcessShift, water && orientation == halfDetailTop)
+        | select(0u, mergedFlag, merged);
     out.blockPos = blockPosition;
     out.inBlock = shape;
     out.light = light;
@@ -850,8 +935,12 @@ fn mixRooibos(in: VertexOutput, albedo: vec4f, normalMap: vec3f, material: vec3f
 
 // The depth prepass (zpass.frag): no color, only the alpha test.
 @fragment
-fn fs_depth(in: VertexOutput) {
-    let sampled = textureSample(blockTextures, blockSampler, faceUV(in), in.layer);
+fn fs_depth(face: VertexOutput) {
+    // O2: a merged face's texture read per block, with the derivatives of
+    // the coordinates across the whole face.
+    let gradUV = faceUV(face);
+    let in = unmergeFace(face);
+    let sampled = textureSampleGrad(blockTextures, blockSampler, faceUV(in), in.layer, dpdx(gradUV), dpdy(gradUV));
     let albedo = mixRooibos(in, sampled, vec3f(0.5, 0.5, 1.0), vec3f(1.0, 0.0, 0.0)).albedo;
     if (albedo.a <= 0.0 || spriteDissolved(in)) { discard; }
 }
@@ -944,17 +1033,23 @@ struct Texels {
     footprint: f32,    // how much of the world the pixel covers, in blocks (waterWaves)
 };
 
-fn readTexels(in: VertexOutput) -> Texels {
+// `gradUV`: the texture coordinates the derivatives are taken of: faceUV of
+// the face before unmergeFace (O2), which runs on across a merged face where
+// the per-block ones jump at each block's edge.
+fn readTexels(in: VertexOutput, gradUV: vec2f) -> Texels {
     var t: Texels;
     let uv = faceUV(in);
-    t.albedo = textureSample(blockTextures, blockSampler, uv, in.layer);
-    t.normalMap = textureSample(blockTextures, blockSampler, uv, in.normalLayer).rgb;
-    t.material = textureSample(blockTextures, blockSampler, uv, in.materialLayer).rgb;
+    let dx = dpdx(gradUV);
+    let dy = dpdy(gradUV);
+    t.albedo = textureSampleGrad(blockTextures, blockSampler, uv, in.layer, dx, dy);
+    t.normalMap = textureSampleGrad(blockTextures, blockSampler, uv, in.normalLayer, dx, dy).rgb;
+    t.material = textureSampleGrad(blockTextures, blockSampler, uv, in.materialLayer, dx, dy).rgb;
     let rooibos = mixRooibos(in, t.albedo, t.normalMap, t.material);
     t.albedo = rooibos.albedo;
     t.normalMap = rooibos.normalMap;
     t.material = rooibos.material;
-    t.ao = textureSample(aoTexture, aoSampler, aoCoordinate(in.flags, uv)).r;
+    let aoGrad = aoCoordinate(in.flags, gradUV);
+    t.ao = textureSampleGrad(aoTexture, aoSampler, aoCoordinate(in.flags, uv), dpdx(aoGrad), dpdy(aoGrad)).r;
     t.water.p = vec2f(-f32(in.blockPos.z), -f32(in.blockPos.x)) + uv;
     t.water.dx = dpdx(t.water.p);
     t.water.dy = dpdy(t.water.p);
@@ -1988,8 +2083,10 @@ struct GBuffer {
 };
 
 @fragment
-fn fs_main(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GBuffer {
-    var t = readTexels(in);
+fn fs_main(face: VertexOutput, @builtin(front_facing) frontFacing: bool) -> GBuffer {
+    let gradUV = faceUV(face);
+    let in = unmergeFace(face);
+    var t = readTexels(in, gradUV);
     // GL's alpha test: cut-out leaves, grass and flowers. After the prepass
     // this only matters with the prepass off; with it, Equal has already
     // dropped the cut-out pixels' fragments.
@@ -2050,7 +2147,7 @@ fn blendOutput(in: VertexOutput, s: Shaded, color: vec4f) -> BlendOutput {
 
 @fragment
 fn fs_blend(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> BlendOutput {
-    let t = readTexels(in);
+    let t = readTexels(in, faceUV(in));
     let pixel = vec2i(in.position.xy);
 
     // The peel: GL_GREATER against the nearest water surface, by hand.

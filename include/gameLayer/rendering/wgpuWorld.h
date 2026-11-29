@@ -287,6 +287,13 @@ namespace wgpuWorld
 	void setBlockTextures(const std::vector<uint64_t> &slots,
 		const std::unordered_map<unsigned int, std::vector<unsigned int>> &spanned);
 
+	// Optimization roadmap O2: whether a face's texture index (a slot of
+	// setBlockTextures) is a texture that spans several blocks
+	// (chunkFaces.wgsl's spannedLayer picks its slice per block), so its
+	// faces aren't merged. False until the textures are set. Safe to call
+	// from the bake threads.
+	bool textureSlotSpansBlocks(int slot);
+
 	// A chunk's opaque faces, 4 ints each, exactly as Chunk::bake made them
 	// for OpenGL. Replaces what the chunk had; an empty vector frees it.
 	void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces);

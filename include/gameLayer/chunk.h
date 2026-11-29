@@ -249,5 +249,11 @@ struct Chunk
 
 #undef DECLARE_FLAG
 
-
-
+// Optimization roadmap O2: whether bakes merge a chunk's matching block
+// faces into rectangles (Chunk::bake's mergeFaces). The greedyMeshing
+// setting, off while the PSX look is on; Renderer sets it each frame and
+// rebakes the loaded chunks when it changes. Safe from the bake threads.
+void setGreedyMeshingActive(bool on);
+bool greedyMeshingActive();
+// O2's counts since the last call, for the shutdown log.
+void printGreedyMeshingStats();

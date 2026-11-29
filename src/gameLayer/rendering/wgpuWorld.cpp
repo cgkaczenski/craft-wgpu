@@ -49,6 +49,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <initializer_list>
@@ -74,6 +75,8 @@ namespace wgpuWorld
 
 namespace
 {
+	// O2: which texture slots span several blocks (textureSlotSpansBlocks).
+	std::atomic<const std::vector<uint8_t> *> spannedSlots{nullptr};
 	// Must match the WGSL Uniforms struct in world.wgsl, member for member:
 	// every member is 16-byte aligned, so there is no padding.
 	struct Uniforms
@@ -3622,6 +3625,14 @@ namespace
 			}
 			layerOfSlot[slot] = found->second | (span << 24);
 		}
+		// O2: the spans, for the bake threads (textureSlotSpansBlocks). A
+		// new table replaces the old, which is left (a texture pack change
+		// is rare, and a bake may still be reading it).
+		{
+			auto *spans = new std::vector<uint8_t>(layerOfSlot.size());
+			for (size_t slot = 0; slot < layerOfSlot.size(); slot++) { (*spans)[slot] = (layerOfSlot[slot] >> 24) > 1; }
+			spannedSlots.store(spans);
+		}
 
 		Limits limits = Default;
 		wgpuDevice().getLimits(&limits);
@@ -6746,6 +6757,12 @@ void renderBlockIcons(const std::vector<BlockIcon> &icons, int size)
 	std::cout << "WebGPU world: drew " << drawn << " of " << icons.size() << " block icons\n";
 }
 
+bool textureSlotSpansBlocks(int slot)
+{
+	const std::vector<uint8_t> *spans = spannedSlots.load();
+	return spans && slot >= 0 && slot < (int)spans->size() && (*spans)[slot];
+}
+
 void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 {
 	if (!wgpuDevice()) { return; }
@@ -6760,7 +6777,20 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 		{
 			const int orientation = faces[i] & 0x1FFF;
 			if ((faces[i + 2] & (1 << 27)) == 0 || (orientation != 2 && orientation != 84)) { continue; }
-			tops.insert(tops.end(), faces.begin() + i, faces.begin() + i + 4);
+			// O2: a merged top (Chunk::bake's mergeFaces) goes back to one
+			// face per block here, so the turf over it is as before: x by z
+			// blocks (half detail: of 2), its size bits cleared.
+			const int size = ((faces[i + 2] >> 8) & 0x3F) | (((faces[i] >> 13) & 7) << 6);
+			if (size == 0) { tops.insert(tops.end(), faces.begin() + i, faces.begin() + i + 4); continue; }
+			const int unit = orientation == 84 ? 2 : 1;
+			for (int a = 0; a <= (size & 0xF); a++)
+				for (int b = 0; b <= (size >> 4); b++)
+				{
+					tops.push_back(faces[i] & ~(7 << 13));
+					tops.push_back(faces[i + 1] + a * unit);
+					tops.push_back(faces[i + 2] & ~(0x3F << 8));
+					tops.push_back(faces[i + 3] + b * unit);
+				}
 		}
 		placeFaces(w.turfChunks, chunk, tops);
 	}

@@ -52,6 +52,10 @@ struct ShadingSettings
 	// waiting for every bake it starts. Needs at least one worker thread
 	// (workerThreadsForBaking); with none it bakes as before.
 	int asyncChunkBaking = 1;
+	// Optimization roadmap O2: 1 merges a chunk's matching block faces into
+	// rectangles when it is built (fewer faces to draw), 0 builds one face
+	// per block side, as before. Never while the PSX look is on.
+	int greedyMeshing = 1;
 	int lodStrength = 1; //MOVE TODO
 	int PBR = 1;
 	int maxLights = 40;
@@ -353,6 +357,9 @@ int lodStrengthInEffect();
 // O1: whether chunks bake alongside the frames (the setting, or
 // OURCRAFT_ASYNC_BAKE=0|1).
 bool asyncChunkBakingInEffect();
+// O2: whether chunks merge their faces (the setting, or
+// OURCRAFT_GREEDY=0|1). The PSX look turns it off on its own (Renderer).
+bool greedyMeshingSettingInEffect();
 int grassDetailInEffect();
 // Roadmap F3: the player's grass reach, in blocks (24, 32, 40 or 48).
 float grassReachBlocks();

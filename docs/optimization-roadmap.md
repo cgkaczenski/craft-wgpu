@@ -5,7 +5,7 @@ Drafted 2026-11-29 from
 (a transcript of another voxel engine's write-up), checked against ourCraft's
 code at commit `d6286ca`. It is two things at once:
 
-- **A roadmap.** Items O0 to O14, in the order to build them, grouped into
+- **A roadmap.** Items O0 to O15, in the order to build them, grouped into
   tracks (one branch and one session each, as in
   [`next-roadmap.md`](next-roadmap.md)).
 - **A learning outline.** Each item says what the technique is, how it works,
@@ -74,7 +74,7 @@ beyond their own item, one line each with a link back.
 
 | Track | Branch | Items | Files | Shares |
 | --- | --- | --- | --- | --- |
-| A | `opt-meshing` | O1 O2 O3 O4 O5 | `chunk.cpp`, `chunkSystem.cpp`, `chunkFaces.wgsl` / `world.wgsl`, the face upload in `wgpuWorld.cpp` | `chunk.cpp` with track 9 (`lod-water`); `chunkFaces.wgsl` with track 5 (`grass-finish`) |
+| A | `opt-meshing` | O1 O2 O15 O3 O4 O5 | `chunk.cpp`, `chunkSystem.cpp`, `chunkFaces.wgsl` / `world.wgsl`, the face upload in `wgpuWorld.cpp` | `chunk.cpp` with track 9 (`lod-water`); `chunkFaces.wgsl` with track 5 (`grass-finish`) |
 | B | `opt-culling` | O6 O7 O8 | `renderer.cpp` (the culling loop), `wgpuWorld.cpp` (draw records), new compute WGSL | `wgpuWorld.cpp` with most look tracks (different parts) |
 | C | `opt-worldgen` | O9 O10 O11 O12 O13 | `worldGenerator.cpp`, `serverChunkStorer.cpp`, `structure.cpp`, `physics.cpp` | `worldGenerator.cpp` with track 11 (`worldgen`) |
 | D | `lod-water` (track 9) | O14 | `chunk.cpp`, `chunkSystem.cpp` | Is track 9's "Distant LOD terrain"; do after A |
@@ -83,7 +83,8 @@ O0 comes first and is small; it can go on whichever track starts first.
 A, B and C touch separate files and can run at once. A before D.
 
 **Recommended order inside the plan:** O0 → O1 → O2 (biggest win the source
-names) → O3 → O6 → O7 → O8, with track C in parallel. O4, O13 and O14 last.
+names) → O15 (the shadows, agreed with the user on 2026-11-29) → O3 → O6 →
+O7 → O8, with track C in parallel. O4, O13 and O14 last.
 
 ---
 
@@ -259,7 +260,105 @@ stone), screenshots before/after at three spots (a meadow, a cliff, a cave)
 look the same, and breaking a block in a merged face shows the right faces
 at once.
 
-**Learnings.** _None yet._
+**Built (2026-11-29, `opt-meshing`).** The user chose: a slight change is
+OK; no merging while the PSX look is on; full and half detail both. A pass
+after the bake, `mergeFaces` in `chunk.cpp` (after `arangeData`), so the
+per-block bake is untouched. It merges a cube's six faces, full detail
+(orientations 0-5) and half detail (82-87), only when the first and third
+ints (less y) are equal: shape, texture, colour, light, AO pattern and
+flags. Not water, and not a texture that spans several blocks
+(`wgpuWorld::textureSlotSpansBlocks`). The size goes in bits that were
+free on everything but water: the third int's bits 8-13 and the shape's
+13-15, U up to 16 and V up to 32 (a cliff taller than 32 is two faces).
+`faceVertex` (`chunkFaces.wgsl`) stretches the corners and the texture
+coordinates (`mergedCorner`, working out the UV's direction from the
+corner table, as `spannedLayer` does). `fs_main` and `fs_depth` start with
+`unmergeFace`, which takes each pixel back to its own block (`blockPos`,
+`inBlock`, the UV's fraction), so everything after works per block as
+before; the textures are read with `textureSampleGrad` and the derivatives
+of the coordinates before that step, so the mip level doesn't jump at each
+block's edge. The turf's copy of the grass tops (`setChunkFaces`) splits a
+merged top back to one face per block, so the turf is as before. Setting:
+**Greedy meshing: on** (Rendering page, after "Chunk building"), saved as
+`greedyMeshing`; `OURCRAFT_GREEDY=0|1` overrides it. The Renderer turns it
+off while the PSX look is on and rebakes the loaded chunks when that
+changes. A `greedy meshing (O2):` line at shutdown gives the faces before
+and after.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: a quarter fewer faces, not more. test2's still
+  scene (179,80,-26 looking west, 1920x1080, after 3000 frames): 733,353
+  opaque faces became 547,320 (-25%), and the far shadow cascade's 2.19
+  million became 1.61 million (the middle one 783,217 to 581,025). The
+  shore, the river and the ledge spots: -23%, -25%, -25%. The shutdown line
+  agrees: of 3.67 million faces baked, 75.5% were left.
+- 2026-11-29, opt-meshing: the AO pattern is what stops most merges, not
+  light. Counting each placed face against the next one along V (a one-off
+  count, since removed) at the still scene: 585,003 pairs matched; 530,539
+  differed only by AO, 195,992 by texture (different blocks), 148,203 by
+  light, 80,235 by the leaf or tuft-above bit, 3023 by the low flags. test2
+  is hilly: almost every one-block step puts an AO edge on the faces around
+  it. More merging would need AO that isn't part of the face (per corner,
+  as the demo does, interpolated over the rectangle), which changes the
+  look; ask the user before trying it.
+- 2026-11-29, opt-meshing: what didn't need changing. Grass cells
+  (`findGrassCells`) read blocks, not faces. The crack decal has its own
+  faces. The far tufts stay last (merged faces go first), which
+  `setChunkFaces`' tuft count needs. Most per-block work in the fragment
+  shader (puddles, snow speckle, point lights, the AO lookup, the water
+  caustics' coordinates) reads `blockPos` and `inBlock`, so one function
+  at the start of the fragment shader covers all of it. There are no free
+  interpolants left (16 locations used), so the fragment shader finds the
+  face's axes from the normal and its size isn't known there.
+- 2026-11-29, opt-meshing: screenshots match the old path at the four
+  spots, apart from moving water, the clock and the FPS text, and a block
+  broken in a merged face leaves the same hole on the same frame (frames
+  1529-1533 change the same way both ways). With the PSX look forced on
+  (`OURCRAFT_PSX=2`) nothing is merged. Not measured: frame time (no timed
+  test was asked for).
+- 2026-11-29, opt-meshing: the user's two free-play runs in a copy of test2
+  (1920x1080, their 60 cap, different routes and lengths, so a hint, not a
+  measurement): merged, frames 21.6 ms mean, 18.5 median, 90% 31.0, and 5%
+  took three or more refreshes; the old way 23.2, 19.9, 33.8 and 16%. Both
+  sit well under the cap, so these scenes are heavier than the scripted
+  spot (16.5 ms there); the far shadow cascade (1.68 against 2.26 million
+  faces) is O15's question.
+
+- 2026-11-29, from reading `binary_greedy_mesher_demo` (Rust/Bevy, the
+  mesher behind Tantan's video; nothing run or measured): its merge key is
+  only the block type plus the face's ambient occlusion, and two faces merge
+  only if both match. Ours must hold everything the face record carries:
+  texture (including a brick's random variation, which is picked per block,
+  so varied blocks will merge less), paint colour, the light byte, `aoShape`,
+  the water/grass flags and the shape (orientation). Light here is one value
+  per face, so open land in full sky light (15) has the same light
+  everywhere and merges well; caves and the ground next to torches won't.
+- Same reading: the demo has no textures at all (one colour per block type),
+  so it doesn't solve the texture repeat. That part of the plan (UV times the
+  rectangle's size, `fract`, `textureSampleGrad`) is ours to build, and so is
+  `spannedLayer` in `chunkFaces.wgsl`: a texture that spans N x N blocks
+  picks its slice from the block's position, so a merged face must pick it
+  per pixel from the world position instead, or those blocks stay unmerged.
+- Same reading: the demo puts ambient occlusion in the key and then sets it
+  per vertex (3 neighbour bits per corner), flipping the quad's diagonal when
+  opposite corners differ so the shading doesn't streak. We have a per-face
+  `aoShape` pattern instead, so keeping AO in the key (faces with any AO
+  rarely merge) keeps our look as it is. A face with no AO is the common
+  case in open land.
+- Same reading: a demo vertex is one `u32` (position 6 bits x3, AO, normal,
+  type). Our face is 16 bytes and has no room for a size: `x` and `z` are
+  world block coordinates using the whole int, and the `y` int's 32 bits are
+  all taken (y, the bits above it that `chunkFaces.wgsl` reads as `aboveY`,
+  the leaf and blade-ground bits, light, flags). The merged width and height
+  (1 to 16 across, up to 256 tall: 4 + 8 bits) need either a fifth int (20
+  bytes a face, but far fewer faces) or `x` and `z` stored relative to the
+  chunk, with the chunk's corner coming from the draw. Decide this first in
+  O2.
+- Same reading: the demo checks whether a chunk is all one block and skips
+  meshing it, and stores such a chunk as a single block. Worth the same
+  early exit here for all-air sections once O6 adds sections; today a whole
+  column is rarely all one block.
 
 ### O3. Binary greedy meshing
 
@@ -289,7 +388,42 @@ until the user says to drop it.
 per chunk, if the user OKs a timing, is lower than one face per block side
 was before O2.
 
-**Learnings.** _None yet._
+**Learnings.**
+
+- 2026-11-29, opt-meshing (O2 built): O2 is a pass over the faces after
+  the old bake, not a new bake. O3 can replace both with one binary pass
+  that finds the visible faces and merges them, keyed as `mergeFaces` keys
+  them; O2's output is the check. Since bakes run on workers, O3 makes land
+  fill in faster, it doesn't change the frame.
+- 2026-11-29, from reading `binary_greedy_mesher_demo` (nothing run): the
+  steps, in `src/greedy_mesher_optimized.rs`. (1) One pass over the chunk
+  and its one-block border fills `axis_cols[3][34][34]`, a `u64` of solid
+  bits per column along each axis. (2) `col & !(col << 1)` and
+  `col & !(col >> 1)` give the faces facing each way along that column, and
+  the two border bits are dropped. (3) Each face bit goes into a plane: a
+  `[u32; 32]` of rows per (direction, slice), bucketed by its merge key.
+  (4) `greedy_mesh_binary_plane` takes a row, finds a run with
+  `trailing_zeros` and `trailing_ones`, makes a mask of that run, and grows
+  into the next rows while `(next & mask) == mask`, clearing the bits it
+  used. For us: columns are 256 tall, so (1) and (2) work on 4 `u64` per
+  column along y (with the carry between words), and rows along x and z are
+  18 bits with the border, a `u32`.
+- Same reading: the demo buckets faces with a `HashMap` keyed by AO and
+  block type, then a second `HashMap` by slice. Its author notes this is
+  slow with many block types. Our key (see O2) has far more values, so use
+  a flat list of (key, plane) built per slice and sorted or indexed by key,
+  not hash maps.
+- Same reading: the demo's note says its border loops (reading the
+  neighbours' edges, with an unoptimised lookup per block) take almost as
+  long as the inner loop. Ours are already cheap: since O1 the job holds a
+  copy of each neighbour's edge column, so reading the border is reading
+  plain arrays.
+- Same reading: the demo has no level of detail ("not implemented") and
+  doesn't guard against stale results: an edited chunk is just queued again
+  and whatever finishes is shown. O1's dirty flags (cleared at hand-out, so
+  an edit during a bake bakes again) already cover what the demo skips. Its
+  chunk snapshots are `Arc` with copy-on-write, so taking one is free; ours
+  copy, at 0.019 ms a job, which is small enough not to change.
 
 ### O4. One triangle per quad
 
@@ -344,6 +478,35 @@ with track C (it is `worldGenerator.cpp`), listed here because the source
 groups it with meshing.
 
 **Done when.** The byte-for-byte test passes on a few hundred chunks.
+
+**Learnings.** _None yet._
+
+### O15. What the shadows cost (look right after O2; found in the code)
+
+**What.** Finding out how much of the frame the sun's shadow cascades take,
+and why, before changing them.
+
+**In ourCraft today.** Three cascades (`wgpuWorld.cpp`, Milestone 13). Each
+redraws every loaded chunk's opaque faces that fall in its box. The far
+cascade drew about 1.8 to 2.3 million faces in the O1 runs, more than the
+main pass, and redraws only on some frames, which may be the frames that
+take two refreshes (19% of frames on the O1 walk). Since O2 it is 1.61
+million at test2's still scene (2.19 before), redrawn 50 times in 3000
+frames there. The `WebGPU world last
+frame:` line already gives each cascade's chunks and faces
+(`lastShadowChunks`, `lastShadowFaces`), and the grass bench has per-pass
+GPU timestamps.
+
+**The plan.** Investigation first, no change without the user. (1) After
+O2, read the cascades' face counts again: greedy faces cut them as much as
+the main pass. (2) With the user's OK for a timed run, the per-pass GPU
+times of the three cascades, and whether the slow frames line up with the
+far cascade's redraws. (3) Then propose a change: candidates are spreading
+the far cascade's redraw over several frames, drawing it from half-detail
+(LOD 1) faces, or culling chunks whose shadow can't reach the view.
+
+**Done when.** The user has the numbers and has picked what (if anything)
+to build.
 
 **Learnings.** _None yet._
 
@@ -615,6 +778,13 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **Merging only identical faces cuts a quarter of the faces** in test2's
+  hilly land, and the far shadow cascade as much. The AO pattern blocks
+  most of the rest. (O2)
+- **The binary greedy demo solves less than our faces need.** It merges by
+  block type and AO only, has no textures, no LOD and no stale-result check.
+  Ours must also match texture, colour, light and flags, repeat the texture
+  by hand, and find room for a size in the 16-byte face. (O2, O3)
 - **Frames on this Mac aren't limited by the CPU's chunk work.** Taking all
   bakes off the frame cut the bake step from 1.09 to 0.13 ms (median) but
   the frame only from 16.5 to 16.2 ms at 1920x1080. Look at the GPU next

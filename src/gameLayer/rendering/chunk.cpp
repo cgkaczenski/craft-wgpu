@@ -7,6 +7,8 @@
 #include <platformTools.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <gameplay/entity.h>
 
@@ -70,6 +72,165 @@ void arangeData(std::vector<int> &currentVector)
 	// Sort the array of glm::ivec4
 	std::sort(geometryArray, geometryArray + numElements, comparator);
 
+}
+
+// Optimization roadmap O2: greedy meshing.
+static std::atomic<bool> greedyMeshingOn{true};
+void setGreedyMeshingActive(bool on) { greedyMeshingOn.store(on); }
+bool greedyMeshingActive() { return greedyMeshingOn.load(); }
+
+// Merges a chunk's baked faces that look the same and lie side by side into
+// rectangles, after the bake (arangeData). Only a cube's six faces, at full
+// detail (orientations 0-5) or half (lod1Parts + 0-5), and not water's or a
+// texture that spans several blocks (its slice is picked per block). Two
+// faces merge when everything the shader reads from them is the same: the
+// shape, texture and colour (the first int) and the light, flags and AO
+// pattern (the third, less its y). The merged face is the first block's,
+// with its size, one less each way, in bits 8-13 of the third int (free on
+// everything but water) and 13-15 of the first (the shape is 13 bits): U
+// (4 bits, up to 16) and V (5 bits, up to 32). U and V are x and z on a top
+// or bottom, x (front, back) or z (left, right) and y up a side; a half-
+// detail face counts its own blocks, two a side. chunkFaces.wgsl's
+// faceVertex stretches the corners and the texture to match, and
+// unmergeFace takes each pixel back to its own block. The merged faces go
+// first, then the rest in the order they were in (the far tufts stay last,
+// as wgpuWorld's setChunkFaces needs).
+// The counts for the shutdown line (printGreedyMeshingStats).
+static std::atomic<uint64_t> greedyFacesIn{0}, greedyFacesOut{0}, greedyCubeFaces{0}, greedySpanned{0};
+
+void printGreedyMeshingStats()
+{
+	const uint64_t in = greedyFacesIn.exchange(0), out = greedyFacesOut.exchange(0);
+	if (!in) { return; }
+	std::cout << "greedy meshing (O2): " << in << " faces baked became " << out << " (" << (100.0 * out / in)
+		<< "%); " << greedyCubeFaces.exchange(0) << " were cube faces it could merge, "
+		<< greedySpanned.exchange(0) << " cube faces left alone for a spanned texture\n";
+}
+
+static void mergeFaces(std::vector<int> &faces, int chunkX, int chunkZ)
+{
+	const int count = (int)(faces.size() / 4);
+	if (count == 0) { return; }
+
+	// The cells: per detail level and cube face, a slice index n, then U,
+	// then V (V fastest). Full detail: 16 x 16 x 256 cells a face; half:
+	// 8 x 8 x 128.
+	constexpr int fullCells = CHUNK_SIZE * CHUNK_SIZE * CHUNK_HEIGHT;
+	constexpr int halfCells = fullCells / 8;
+	constexpr int maxU = 16;
+	constexpr int maxV = 32;
+	auto regionStart = [&](int level, int side) { return level == 0 ? side * fullCells : 6 * fullCells + side * halfCells; };
+
+	thread_local std::vector<int> grid;   // a face's index per cell, -1 none
+	thread_local std::vector<int> cells;  // the cells set this time
+	thread_local std::vector<uint8_t> placed;
+	thread_local std::vector<int> out;
+	if (grid.empty()) { grid.assign(6 * fullCells + 6 * halfCells, -1); }
+	cells.clear();
+	placed.assign(count, 0);
+
+	struct Dims { int n, u, v; };
+	auto dimsOf = [](int level, int side) -> Dims
+	{
+		const int s = level == 0 ? CHUNK_SIZE : CHUNK_SIZE / 2;
+		const int h = level == 0 ? CHUNK_HEIGHT : CHUNK_HEIGHT / 2;
+		if (side == 2 || side == 3) { return {h, s, s}; }
+		return {s, s, h};
+	};
+
+	for (int i = 0; i < count; i++)
+	{
+		const int first = faces[i * 4];
+		const int third = faces[i * 4 + 2];
+		const int shape = first & 0xFFFF;
+		if (shape & 0xE000) { continue; }
+		int level = 0, side = shape;
+		if (shape >= lod1Parts && shape < lod1Parts + 6) { level = 1; side = shape - lod1Parts; }
+		else if (shape >= 6) { continue; }
+		if ((third >> 24) & 1) { continue; }          // water
+		if (third & 0x3F00) { continue; }             // bits the size would use
+		if (wgpuWorld::textureSlotSpansBlocks((first >> 16) & 0x07FF)) { greedySpanned++; continue; }
+
+		int x = faces[i * 4 + 1] - chunkX * CHUNK_SIZE;
+		int z = faces[i * 4 + 3] - chunkZ * CHUNK_SIZE;
+		int y = third & 0xFF;
+		if (level == 1)
+		{
+			// halfDetailY: 2y - 1, so a half-detail row is 2 blocks from
+			// the next, but the lowest (0) is 1 from the one above it.
+			if ((x & 1) || (z & 1) || y == 0) { continue; }
+			x /= 2; z /= 2; y = (y + 1) / 2;
+		}
+		const int s = level == 0 ? CHUNK_SIZE : CHUNK_SIZE / 2;
+		const int h = level == 0 ? CHUNK_HEIGHT : CHUNK_HEIGHT / 2;
+		if (x < 0 || z < 0 || x >= s || z >= s || y >= h) { continue; }
+
+		int n = 0, u = 0, v = 0;
+		if (side == 0 || side == 1) { n = z; u = x; v = y; }
+		else if (side == 2 || side == 3) { n = y; u = x; v = z; }
+		else { n = x; u = z; v = y; }
+		const Dims d = dimsOf(level, side);
+		const int cell = regionStart(level, side) + (n * d.u + u) * d.v + v;
+		if (grid[cell] != -1) { continue; }           // two faces in one place: leave both
+		grid[cell] = i;
+		cells.push_back(cell);
+		placed[i] = 1;
+	}
+
+	std::sort(cells.begin(), cells.end());
+	greedyCubeFaces += cells.size();
+	out.clear();
+	out.reserve(faces.size());
+
+	for (int cell : cells)
+	{
+		const int start = grid[cell];
+		if (start < 0) { continue; }
+
+		int level = 0, side = 0, local = 0;
+		if (cell < 6 * fullCells) { side = cell / fullCells; local = cell % fullCells; }
+		else { level = 1; side = (cell - 6 * fullCells) / halfCells; local = (cell - 6 * fullCells) % halfCells; }
+		const Dims d = dimsOf(level, side);
+		const int v = local % d.v;
+		const int u = (local / d.v) % d.u;
+
+		const int key0 = faces[start * 4];
+		const int key2 = faces[start * 4 + 2] & ~0xFF;
+		auto matches = [&](int at)
+		{
+			const int f = grid[at];
+			return f >= 0 && faces[f * 4] == key0 && (faces[f * 4 + 2] & ~0xFF) == key2;
+		};
+
+		int height = 1;
+		while (v + height < d.v && height < maxV && matches(cell + height)) { height++; }
+		int width = 1;
+		while (u + width < d.u && width < maxU)
+		{
+			const int row = cell + width * d.v;
+			bool all = true;
+			for (int k = 0; k < height && all; k++) { all = matches(row + k); }
+			if (!all) { break; }
+			width++;
+		}
+		for (int a = 0; a < width; a++)
+			for (int b = 0; b < height; b++) { grid[cell + a * d.v + b] = -1; }
+
+		const int size = (width - 1) | ((height - 1) << 4);
+		out.push_back(faces[start * 4] | (((size >> 6) & 7) << 13));
+		out.push_back(faces[start * 4 + 1]);
+		out.push_back(faces[start * 4 + 2] | ((size & 0x3F) << 8));
+		out.push_back(faces[start * 4 + 3]);
+	}
+
+	for (int i = 0; i < count; i++)
+	{
+		if (placed[i]) { continue; }
+		out.insert(out.end(), faces.begin() + i * 4, faces.begin() + i * 4 + 4);
+	}
+	greedyFacesIn += count;
+	greedyFacesOut += out.size() / 4;
+	faces.swap(out);
 }
 
 void pushFaceShapeTextureAndColor(std::vector<int> &vect, short shape, short texture, unsigned short color)
@@ -2823,6 +2984,7 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 		//todo see if removing this improves speed!!!!!1
 		//trying to place the data in a better way for the gpu
 		arangeData(opaqueGeometry);
+		if (greedyMeshingActive()) { mergeFaces(opaqueGeometry, data.x, data.z); }
 	}
 
 	if (updateTransparency)

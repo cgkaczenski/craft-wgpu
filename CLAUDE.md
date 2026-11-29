@@ -9,7 +9,7 @@ before starting a track.
 
 Speed work is planned in
 [`docs/optimization-roadmap.md`](docs/optimization-roadmap.md) (items O0 to
-O14). A session that builds one of its items adds what it learned to that
+O15). A session that builds one of its items adds what it learned to that
 item's **Learnings** block before the user reviews the work: dated bullets
 with the branch, what was measured (and where, at what frame size), what
 surprised you, what didn't work and why. If it changes the plan for a later

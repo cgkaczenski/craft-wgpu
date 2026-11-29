@@ -700,6 +700,7 @@ void printChunkBakeStats()
 			<< a.cancelled << " thrown away (the chunk left or was edited), " << a.nowBakes
 			<< " edited chunks baked in the frame\n";
 	}
+	printGreedyMeshingStats();
 	asyncBake::stats = {};
 	s = {};
 }

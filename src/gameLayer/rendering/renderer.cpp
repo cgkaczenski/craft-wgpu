@@ -2687,6 +2687,17 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		const int psxLook = environmentPsx >= 0 ? environmentPsx : getShadingSettings().psxLook;
 		lighting.psx = psxLook == 2 || (psxLook == 1 && weather.snow >= 0.5f);
 	}
+	// Optimization roadmap O2: merged faces, unless the setting is off or
+	// the PSX look is on (its textures and corners would wobble across a
+	// whole merged face, not per block). A change rebakes what is loaded.
+	{
+		const bool greedy = greedyMeshingSettingInEffect() && !lighting.psx;
+		if (greedy != greedyMeshingActive())
+		{
+			setGreedyMeshingActive(greedy);
+			for (Chunk *c : chunkSystem.loadedChunks) { if (c) { c->setDirty(true); } }
+		}
+	}
 	// Roadmap F2: the render scale. OURCRAFT_RENDER_SCALE=<share> overrides
 	// the setting, for test runs.
 	{
