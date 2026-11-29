@@ -1831,7 +1831,18 @@ void Renderer::reloadShaders()
 // texel at a time. A box that slid with the camera moved every shadow's
 // edge across the texels as the player walked, so thin shadows (the grass
 // blades') crawled and flickered.
-static glm::dmat4 sunCascadeMatrix(Camera &c, glm::vec3 sunPos, double zEnd, double mapSize, glm::dvec3 pivot)
+// O15: `casters`, when given, gets the same box for culling the casters: its
+// far side (away from the sun) just past the receivers instead of
+// depthMargin past them, since nothing farther from the sun than every
+// receiver can shade one. The map's own matrix (its depth range, so the
+// bias) stays as it was. The margin: the near map's slice ends at GL's
+// 0.9985 (about 13.3 blocks with the 0.01 near plane), but lighting.wgsl
+// reads it out to 16 (blending into the middle map from 13), and in the
+// screen's corners those points are up to about 5 blocks outside its
+// sphere.
+static constexpr double casterMarginAway = 8;
+static glm::dmat4 sunCascadeMatrix(Camera &c, glm::vec3 sunPos, double zEnd, double mapSize, glm::dvec3 pivot,
+	glm::dmat4 *casters = nullptr)
 {
 	const double zStart = -1;
 	const double depthMargin = 500; // GL's farPlane
@@ -1864,13 +1875,20 @@ static glm::dmat4 sunCascadeMatrix(Camera &c, glm::vec3 sunPos, double zEnd, dou
 
 	const glm::dmat4 lightProjection = glm::ortho(boxMin.x, boxMax.x, boxMin.y, boxMax.y,
 		-(boxMax.z + depthMargin), -(boxMin.z - depthMargin));
-	return lightProjection * glm::mat4_cast(lightRotation) * glm::translate(glm::dmat4(1.0), -pivot);
+	const glm::dmat4 lightView = glm::mat4_cast(lightRotation) * glm::translate(glm::dmat4(1.0), -pivot);
+	if (casters)
+	{
+		*casters = glm::ortho(boxMin.x, boxMax.x, boxMin.y, boxMax.y,
+			-(boxMax.z + depthMargin), -(boxMin.z - casterMarginAway)) * lightView;
+	}
+	return lightProjection * lightView;
 }
 
 // The far cascade: a box around a sphere about the player (not the view's
 // slice), so it holds whichever way the camera turns and can be kept from
 // frame to frame; snapped to its map's texels as the others are.
-static glm::dmat4 sunSphereMatrix(glm::dvec3 middle, double radius, glm::vec3 sunPos, double mapSize, glm::dvec3 pivot)
+static glm::dmat4 sunSphereMatrix(glm::dvec3 middle, double radius, glm::vec3 sunPos, double mapSize, glm::dvec3 pivot,
+	glm::dmat4 *casters = nullptr)
 {
 	const double depthMargin = 500; // GL's farPlane: casters above the box
 	const glm::dquat lightRotation = glm::conjugate(glm::dquat(glm::rotation(glm::vec3(0, 0, 1), sunPos)));
@@ -1883,7 +1901,13 @@ static glm::dmat4 sunSphereMatrix(glm::dvec3 middle, double radius, glm::vec3 su
 	const glm::dvec3 boxMax = center + radius;
 	const glm::dmat4 lightProjection = glm::ortho(boxMin.x, boxMax.x, boxMin.y, boxMax.y,
 		-(boxMax.z + depthMargin), -(boxMin.z - depthMargin));
-	return lightProjection * glm::mat4_cast(lightRotation) * glm::translate(glm::dmat4(1.0), -pivot);
+	const glm::dmat4 lightView = glm::mat4_cast(lightRotation) * glm::translate(glm::dmat4(1.0), -pivot);
+	if (casters)
+	{
+		*casters = glm::ortho(boxMin.x, boxMax.x, boxMin.y, boxMax.y,
+			-(boxMax.z + depthMargin), -(boxMin.z - casterMarginAway)) * lightView;
+	}
+	return lightProjection * lightView;
 }
 
 // Milestone 14: SkyBoxLoaderAndDrawer::drawBefore's choice of two skies and
@@ -2577,7 +2601,8 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 
 		for (int i = 0; i < 2; i++)
 		{
-			lighting.shadowCascades[i] = sunCascadeMatrix(c, sunNow, cascadeEnds[i], mapSizes[i], shadowPivot);
+			lighting.shadowCascades[i] = sunCascadeMatrix(c, sunNow, cascadeEnds[i], mapSizes[i], shadowPivot,
+				&lighting.shadowCasterBoxes[i]);
 		}
 
 		// The far cascade, around the player out to where its shadows go
@@ -2592,6 +2617,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 			const double fogStart = fogEnd * glm::mix(0.92, 0.15, (double)glm::clamp(getShadingSettings().horizonFog, 0.f, 1.f));
 			const double radius = 0.5 * (fogEnd + fogStart) + 48.0;
 			static glm::dmat4 matrix(1.0);
+			static glm::dmat4 casterBox(1.0);
 			static glm::dvec3 drawnAt(0.0);
 			static glm::vec3 drawnSun(0.f);
 			static double drawnRadius = -1;
@@ -2602,7 +2628,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 					: glm::dot(shadowSun, drawnSun) < std::cos(glm::radians(0.2f)));
 			if (redraw)
 			{
-				matrix = sunSphereMatrix(c.position, radius, shadowSun, mapSizes[2], shadowPivot);
+				matrix = sunSphereMatrix(c.position, radius, shadowSun, mapSizes[2], shadowPivot, &casterBox);
 				drawnAt = c.position;
 				drawnSun = shadowSun;
 				drawnRadius = radius;
@@ -2610,6 +2636,7 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 			}
 			else { age++; }
 			lighting.shadowCascades[2] = matrix;
+			lighting.shadowCasterBoxes[2] = casterBox;
 			lighting.farShadowRedraw = redraw;
 		}
 	}

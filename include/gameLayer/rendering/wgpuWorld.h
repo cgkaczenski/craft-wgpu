@@ -329,6 +329,9 @@ namespace wgpuWorld
 		// space (-1..1 deep) from world coordinates. Nearest cascade first.
 		int shadows = 0;
 		glm::dmat4 shadowCascades[3] = { glm::dmat4(1.0), glm::dmat4(1.0), glm::dmat4(1.0) };
+		// O15: each cascade's box for culling its casters, as shadowCascades
+		// but ending just past the receivers on the side away from the sun.
+		glm::dmat4 shadowCasterBoxes[3] = { glm::dmat4(1.0), glm::dmat4(1.0), glm::dmat4(1.0) };
 		// Whether the far cascade's map is drawn again this frame. Renderer
 		// keeps it between (its shadows hardly change from frame to frame),
 		// and shadowCascades[2] is then the matrix it was drawn with.

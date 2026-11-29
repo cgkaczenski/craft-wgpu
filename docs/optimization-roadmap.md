@@ -572,6 +572,52 @@ other frame.
   often or from fewer faces (2.1 ms every frame); the walk's slow frames
   traced on the CPU side; the far redraw spread over frames (2 ms once a
   second, smallest win).
+- 2026-11-29, opt-meshing (the user picked tighter casters): the near
+  and middle maps drew chunks whose shadows can't land in view. Two
+  reasons. Each cascade's box reached 500 blocks past the receivers on the
+  side away from the sun as well as toward it (GL's farPlane), and nothing
+  farther from the sun than every receiver can shade one. And each chunk
+  was tested as the whole 0-257 column, so with a low-ish sun a column
+  hundreds of blocks toward the sun counted for its empty air. Now the
+  casters are culled by a second box (`Lighting::shadowCasterBoxes`; the
+  maps' own matrices, so their depth and bias, are as before) that ends 8
+  blocks past the receivers' sphere on the away side, and by each chunk's
+  own height range (`ChunkRange::minY/maxY`, from its opaque faces in
+  `setChunkFaces`, with a block's margin, merged side faces' height, half
+  detail in pairs, and 3 blocks above any other shape).
+  `OURCRAFT_SHADOW_CASTERS=0` brings back the old culling. Faces drawn
+  (1920x1080, frame 2400-3000, morning sun at day time 0.357): test2's
+  still scene, near map 186,194 to 49,953 (-73%), middle 414,088 to
+  359,249 (-13%); test2 looking south at the trees, 190,845 to 46,738 and
+  418,723 to 370,546; the bug snapshot spot, 203,377 to 62,422 and 456,872
+  to 387,917. A lower sun (0.27) had far fewer to start with: 36,958 to
+  24,245 and 343,150 to 336,017. An afternoon sun (0.66, looking south):
+  111,705 to 38,765 and 401,281 to 363,283. The far map is unchanged (its
+  chunks were already limited by its reach). Not timed yet.
+- Same change: the look is the same. Old and new frames at three views
+  differ by 351-468 pixels (of 1920x780 below the HUD, by more than
+  16/255); two runs of the same build differ by 390. So frames don't repeat
+  exactly from run to run, and a single identical pair (0.66) was luck.
+  Why the margin is 8 and not smaller: the near map's slice ends at GL's
+  0.9985 (about 13.3 blocks with the 0.01 near plane), but `lighting.wgsl`
+  reads it out to 16, and in the screen's corners those points are up to
+  about 5 blocks outside its sphere.
+- 2026-11-29, opt-meshing (timed, with the user's OK): tighter casters
+  save little time. test2's still scene, old culling then new, one run
+  each, 1920x1080 borderless full screen, vsync off, no cap, day time
+  0.357, 3000 frames after 1500: shadow 0 1.17 to 0.92 ms for 186,364 to
+  49,953 faces; shadow 1 1.92 to 2.02 ms for 414,260 to 359,426 (within
+  noise); GPU frame 15.79 to 15.68; frame median 16.27 to 16.14 ms. So a
+  shadow pass's cost isn't its faces: 136,000 fewer faces were 0.25 ms
+  (under 2 ns a face), and the middle map's 55,000 fewer didn't show. What
+  is left is per pixel of the map (every face runs `fs_depth`, the
+  prepass's alpha test, which only leaves and plants need) and, in shadow
+  0, the grass blades. That points at option B (a depth-only pipeline
+  with no fragment shader for plain blocks) or smaller maps, not at fewer
+  faces.
+- Same change, for O6: the chunks' height ranges now exist
+  (`ChunkRange::minY/maxY`), used only by the shadow casters. The camera's
+  culling still uses whole columns.
 
 ---
 
@@ -596,7 +642,13 @@ it. The second part changes the arena layout, so agree on it with track A.
 **Done when.** O0's "drawn" count drops when looking at the sky or down, the
 frame is the same.
 
-**Learnings.** _None yet._
+**Learnings.**
+
+- 2026-11-29, opt-meshing (from O15): each chunk's lowest and highest y
+  are kept in `ChunkRange::minY/maxY` (`setChunkFaces` in `wgpuWorld.cpp`,
+  from the opaque faces, merged and half-detail ones included), and the
+  shadow casters are culled by them. The camera's culling (`renderer.cpp`)
+  doesn't use them yet: that, and the sections, are still this item's.
 
 ### O7. Frustum culling on the GPU
 
@@ -841,6 +893,11 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **The near shadow map drew four times the casters it needed:** culling
+  them by each chunk's real height, and not past the receivers on the side
+  away from the sun, cut its faces by about 70% at a morning sun (the
+  middle map's by about 13%), with the same look, but saved only 0.25 ms:
+  the shadow passes cost per pixel, not per face. (O15, for O6)
 - **A merged face can't share its depth with a decal drawn on it.** Grass
   edge decals flickered over merged path tops; tops that may get one now
   stay unmerged. Keep this in mind for O3 and any face drawn on another.

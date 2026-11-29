@@ -423,6 +423,12 @@ namespace
 		// Roadmap P2: the tufts (the far grass cards) at the end of the
 		// range, which a chunk past their end draws without.
 		uint32_t tuftFaces = 0;
+		// O15: the lowest and highest y its faces reach, with a block's
+		// margin (setChunkFaces), for culling the shadow casters by what is
+		// in the column rather than the whole of it. Only the opaque ranges
+		// (w.chunks) set them.
+		float minY = 0;
+		float maxY = CHUNK_HEIGHT + 1;
 	};
 
 	struct World
@@ -6815,6 +6821,43 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 	auto it = w.chunks.find(chunk);
 	if (it == w.chunks.end()) { return; }
 	const size_t count = faces.size() / 4;
+
+	// O15: how high and low the faces reach. A face's y is its block's
+	// (blocks are centred on whole numbers). A merged side face (O2) reaches
+	// its height in blocks up; half detail (82-87) works in pairs of blocks
+	// from its y; any other shape (plants, models, swaying leaves) gets a
+	// few blocks above its block.
+	{
+		int low = CHUNK_HEIGHT, high = 0;
+		for (size_t i = 0; i < count; i++)
+		{
+			const int orientation = faces[i * 4] & 0x1FFF;
+			const int y = faces[i * 4 + 2] & 0xFF;
+			const int size = ((faces[i * 4 + 2] >> 8) & 0x3F) | (((faces[i * 4] >> 13) & 7) << 6);
+			const int tall = (size >> 4) + 1;
+			int bottom = y, top = y + 3;
+			if (orientation < 6)
+			{
+				const bool side = orientation != 2 && orientation != 3;
+				top = side ? y + tall - 1 : y;
+			}
+			else if (orientation >= 82 && orientation <= 87)
+			{
+				const int k = orientation - 82;
+				const bool side = k != 2 && k != 3;
+				bottom = y - 2;
+				top = y + (side ? 2 * tall : 2);
+			}
+			low = std::min(low, bottom);
+			high = std::max(high, top);
+		}
+		if (count > 0)
+		{
+			it->second.minY = (float)low - 1.f;
+			it->second.maxY = (float)high + 1.f;
+		}
+	}
+
 	auto isTuft = [&](size_t i) { return (faces[i * 4 + 2] & (1 << 26)) != 0; };
 	size_t run = 0;
 	while (run < count && isTuft(count - 1 - run)) { run++; }
@@ -7448,10 +7491,20 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	if (drawShadows) { w.farShadowFrames++; }
 	w.timerNow.farRedraw = drawFarShadow;
 	w.farRedrawThisFrame = drawFarShadow;
+	// O15: casters culled by the box that ends just past the receivers on the
+	// side away from the sun (Lighting::shadowCasterBoxes) and by each
+	// column's own height range (ChunkRange::minY, maxY), not the whole
+	// column. OURCRAFT_SHADOW_CASTERS=0 for the map's full box and whole
+	// columns, as before.
+	static const bool tightCasters = []()
+	{
+		const char *env = std::getenv("OURCRAFT_SHADOW_CASTERS");
+		return !env || std::atoi(env) != 0;
+	}();
 	for (int i = 0; i < shadowCascades && drawShadows; i++)
 	{
 		if (i == shadowCascades - 1 && !drawFarShadow) { continue; }
-		const FrustumVolume box(lighting.shadowCascades[i]);
+		const FrustumVolume box(tightCasters ? lighting.shadowCasterBoxes[i] : lighting.shadowCascades[i]);
 		shadowFirst[i] = (uint32_t)w.drawArgs.size();
 		uint64_t faces = 0;
 		for (const auto &[chunk, range] : w.chunks)
@@ -7465,8 +7518,9 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				if (dx * dx + dz * dz > farShadowReach * farShadowReach) { continue; }
 			}
 			AABBVolume bounds;
-			bounds.minVertex = { chunk->data.x * CHUNK_SIZE, 0, chunk->data.z * CHUNK_SIZE };
-			bounds.maxVertex = { (chunk->data.x + 1) * CHUNK_SIZE, CHUNK_HEIGHT + 1, (chunk->data.z + 1) * CHUNK_SIZE };
+			bounds.minVertex = { chunk->data.x * CHUNK_SIZE, tightCasters ? range.minY : 0.f, chunk->data.z * CHUNK_SIZE };
+			bounds.maxVertex = { (chunk->data.x + 1) * CHUNK_SIZE, tightCasters ? range.maxY : (float)(CHUNK_HEIGHT + 1),
+				(chunk->data.z + 1) * CHUNK_SIZE };
 			if (!CheckFrustumVsAABB(box, bounds)) { continue; }
 			const uint32_t drawn = w.techniques.grassShadows ? opaqueFaces(chunk, range)
 				: range.faceCount - range.tuftFaces;
