@@ -30,6 +30,7 @@
 // pass), the block-breaking crack decal and GyzmosRenderer's lines (the
 // block-selection outline), each in a pass of its own after the world.
 
+#include <frameTrace.h>
 #include "rendering/wgpuWorld.h"
 #include "rendering/camera.h"
 #include "chunk.h"
@@ -1050,6 +1051,7 @@ namespace
 			uint32_t count = 0;
 			std::chrono::steady_clock::time_point cpuTime = {};
 			bool farRedraw = false;                   // O15: the far shadow map was redrawn this frame
+			uint64_t traceFrame = 0;                  // O16: frameTrace's frame it was recorded in
 		};
 		bool timerWanted = false;                     // setGpuTiming
 		QuerySet timerSet = nullptr;
@@ -1172,6 +1174,7 @@ namespace
 	// their offsets, so nothing else changes.
 	bool growArena(uint64_t neededFaces)
 	{
+		frameTrace::count(frameTrace::arenaGrows);
 		Limits limits = Default;
 		wgpuDevice().getLimits(&limits);
 		const uint64_t maxFaces = limits.maxBufferSize / faceBytes;
@@ -2742,6 +2745,7 @@ namespace
 			if (w.timerStates[k] == World::Readback::Idle) { w.timerSlot = (int)k; break; }
 		}
 		w.timerNow.cpuTime = std::chrono::steady_clock::now();
+		w.timerNow.traceFrame = frameTrace::frameIndex();
 	}
 
 	// The next pass's timestamp writes, for its descriptor: nullptr when the
@@ -2830,10 +2834,15 @@ namespace
 		}
 		if (last <= first) { return; }
 		addTiming("frame", (double)(last - first) * w.timerNsPerTick * 1e-6);
+		frameTrace::gpuFrame(frame.traceFrame, (double)(last - first) * w.timerNsPerTick * 1e-6);
 		// O15: the frames that redrew the far shadow map, and the rest.
 		addTiming(frame.farRedraw ? "frame, far shadow redrawn" : "frame, far shadow kept",
 			(double)(last - first) * w.timerNsPerTick * 1e-6);
-		for (uint32_t g = 0; g < groups; g++) { addTiming(names[g], sums[g]); }
+		for (uint32_t g = 0; g < groups; g++)
+		{
+			addTiming(names[g], sums[g]);
+			frameTrace::gpuPass(frame.traceFrame, names[g], sums[g]);
+		}
 		w.timerReadings++;
 
 		// The clock check: ticks gone by against the CPU's time, from the
@@ -6862,6 +6871,9 @@ bool textureSlotSpansBlocks(int slot)
 void setChunkFaces(const Chunk *chunk, const std::vector<int> &bakedFaces)
 {
 	if (!wgpuDevice()) { return; }
+	frameTrace::Scope traced(frameTrace::upload);
+	frameTrace::count(frameTrace::chunksUploaded);
+	frameTrace::count(frameTrace::facesUploaded, bakedFaces.size() / 4);
 
 	// O15: the faces the shadow maps can draw with no fragment stage go
 	// first, the rest after in their order (so the tufts stay last). Such a
@@ -6993,6 +7005,8 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &bakedFaces)
 void setChunkTransparentFaces(const Chunk *chunk, const std::vector<int> &faces)
 {
 	if (!wgpuDevice()) { return; }
+	frameTrace::Scope traced(frameTrace::upload);
+	frameTrace::count(frameTrace::facesUploaded, faces.size() / 4);
 	placeFaces(w.transparentChunks, chunk, faces);
 }
 
@@ -7614,6 +7628,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	const bool drawFarShadow = drawShadows && (lighting.farShadowRedraw || !w.farShadowValid);
 	if (drawShadows) { w.farShadowFrames++; }
 	w.timerNow.farRedraw = drawFarShadow;
+	frameTrace::farRedraw(drawFarShadow);
 	w.farRedrawThisFrame = drawFarShadow;
 	// O15: casters culled by the box that ends just past the receivers on the
 	// side away from the sun (Lighting::shadowCasterBoxes) and by each
@@ -8208,6 +8223,12 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	w.lastTuftFacesTrimmed = tuftFacesTrimmed;
 	w.lastTransparentFacesDrawn = transparentFacesDrawn;
 	w.lastVisibleChunks = visibleChunks.size();
+	frameTrace::count(frameTrace::chunksVisible, visibleChunks.size());
+	frameTrace::count(frameTrace::facesDrawn, facesDrawn);
+	frameTrace::count(frameTrace::halfDetailFaces, halfDetailFaces);
+	frameTrace::count(frameTrace::transparentDrawn, transparentFacesDrawn);
+	frameTrace::count(frameTrace::turfDrawn, w.lastTurfFaces);
+	frameTrace::count(frameTrace::drawCalls, drawCalls);
 
 	if (!w.firstRenderReported && drawCalls > 0)
 	{

@@ -5,7 +5,7 @@ Drafted 2026-11-29 from
 (a transcript of another voxel engine's write-up), checked against ourCraft's
 code at commit `d6286ca`. It is two things at once:
 
-- **A roadmap.** Items O0 to O15, in the order to build them, grouped into
+- **A roadmap.** Items O0 to O16, in the order to build them, grouped into
   tracks (one branch and one session each, as in
   [`next-roadmap.md`](next-roadmap.md)).
 - **A learning outline.** Each item says what the technique is, how it works,
@@ -74,7 +74,7 @@ beyond their own item, one line each with a link back.
 
 | Track | Branch | Items | Files | Shares |
 | --- | --- | --- | --- | --- |
-| A | `opt-meshing` | O1 O2 O15 O3 O4 O5 | `chunk.cpp`, `chunkSystem.cpp`, `chunkFaces.wgsl` / `world.wgsl`, the face upload in `wgpuWorld.cpp` | `chunk.cpp` with track 9 (`lod-water`); `chunkFaces.wgsl` with track 5 (`grass-finish`) |
+| A | `opt-meshing` | O1 O2 O15 O16 O3 O4 O5 | `chunk.cpp`, `chunkSystem.cpp`, `chunkFaces.wgsl` / `world.wgsl`, the face upload in `wgpuWorld.cpp` | `chunk.cpp` with track 9 (`lod-water`); `chunkFaces.wgsl` with track 5 (`grass-finish`) |
 | B | `opt-culling` | O6 O7 O8 | `renderer.cpp` (the culling loop), `wgpuWorld.cpp` (draw records), new compute WGSL | `wgpuWorld.cpp` with most look tracks (different parts) |
 | C | `opt-worldgen` | O9 O10 O11 O12 O13 | `worldGenerator.cpp`, `serverChunkStorer.cpp`, `structure.cpp`, `physics.cpp` | `worldGenerator.cpp` with track 11 (`worldgen`) |
 | D | `lod-water` (track 9) | O14 | `chunk.cpp`, `chunkSystem.cpp` | Is track 9's "Distant LOD terrain"; do after A |
@@ -83,7 +83,8 @@ O0 comes first and is small; it can go on whichever track starts first.
 A, B and C touch separate files and can run at once. A before D.
 
 **Recommended order inside the plan:** O0 → O1 → O2 (biggest win the source
-names) → O15 (the shadows, agreed with the user on 2026-11-29) → O3 → O6 →
+names) → O15 (the shadows, agreed with the user on 2026-11-29) → O16 (the
+walk's slow frames, traced) → O3 → O6 →
 O7 → O8, with track C in parallel. O4, O13 and O14 last.
 
 ---
@@ -568,6 +569,9 @@ other frame.
   holds frames up (the uploads, the arena, the server's thread?). That is
   where the walk's two-refresh frames are, not in the shadows. The GPU
   means are of the last 120 readings, so the walk's are of its end.
+  **Wrong, found in O16:** traced frame by frame, the slow frames are the
+  GPU's (the turf seen from 40 blocks up); the 120-reading mean was of the
+  walk's end, past the meadow.
 - What could come next (the user picks): the middle cascade drawn less
   often or from fewer faces (2.1 ms every frame); the walk's slow frames
   traced on the CPU side; the far redraw spread over frames (2 ms once a
@@ -657,6 +661,137 @@ other frame.
 - Same change, for O6: the chunks' height ranges now exist
   (`ChunkRange::minY/maxY`), used only by the shadow casters. The camera's
   culling still uses whole columns.
+
+### O16. The walk's slow frames (traced after O15, 2026-11-29)
+
+**What.** Finding which frames of the O1 walk take two refreshes, and what
+they spend the time on: a trace of every frame, and a CPU profile of the
+same walk.
+
+**Built for measuring (2026-11-29, `opt-meshing`).**
+`OURCRAFT_FRAME_TRACE=<file.csv>` writes one row per frame when the game
+closes (`frameTrace.h`): the frame's wall-clock time, where it was drawn
+from (the feet's x, y, z and the debug info's yaw and pitch, so a slow row
+can be repeated with `OURCRAFT_SPAWN` and `OURCRAFT_LOOK`; added after the
+user's first traced play, which had no way to place its slow stretches),
+the main loop's parts
+(the wait for the next drawable, server messages, lights, the chunk system
+and its uploads, rendering, imgui, present), what happened in it (chunks
+received and uploaded, faces uploaded, arena grows, chunks and faces
+drawn, turf tops drawn, draw calls), whether the far shadow map was
+redrawn, and with `OURCRAFT_GPU_TIMING=1` the GPU's time for the frame and
+for each pass group, matched to the frame it measured. Off, each hook is a
+check of one flag. The CPU profile is Instruments' Time Profiler run on
+the build (`xcrun xctrace record --template 'Time Profiler' --env ...
+--launch -- build/ourCraft`), nothing in the game.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the walk's slow frames come from the GPU, and
+  from where the camera is, not from moving. The O1 walk (test2 copy,
+  179,110,-26 to -421,110,-26 in 1800 frames, looking west 10° down,
+  1920x1080 borderless full screen, vsync off, no cap, merging on) holds
+  the player at y=110, about 40 blocks over the meadow at its start
+  (ground near y=70). 20% of its frames take over 20 ms. In those, the
+  wait for the drawable grows (10.2 to 16.7 ms), the GPU's opaque pass
+  grows (8.8 to 15.4 ms), and the CPU parts of the frame hardly move. They
+  are bunched: 292 of the first 450 walk frames (x 179 to 29, over the
+  meadow) and 21 of the other 1350.
+- Same run: it is the grass, and mostly the turf. With grass off
+  (`OURCRAFT_GRASS=0`) the meadow stretch has no slow frames (opaque 1.6
+  ms, frame 8.3). The turf alone (`OURCRAFT_GRASS_DENSITY=0`) goes from 5.3
+  ms of opaque on the ground to 16.5 hovering at y=110; the blades alone
+  (`OURCRAFT_GRASS_TURF=0`) go from 5.7 to 3.1. From 40 blocks up, almost
+  all the ground in view is past the blades' reach (turf from about 30
+  blocks out), so the turf's layers (four in every chunk, as `turfFarFrom`
+  is 0) cover about two thirds of the screen, each running `fs_turf`'s
+  strand walk; and less of the view is close enough for blades.
+- Same run, the check: hovering still at 179,110,-26 (the walk with both
+  ends the same) costs as much as walking. Opaque 20.9 ms, GPU frame 27.3,
+  frame 28.1, against 9.4, 15.8 and 16.8 standing on the ground at the same
+  x and z, and 19.0, 25.3 and 25.7 walking from there. What first looked
+  like "the turf costs three times as much while moving" was the ground
+  against the air: before the walk starts, gravity drops the player to the
+  ground; once it starts, it holds them at y=110.
+- Same run, the CPU profile: the main thread is on the CPU 5.0 ms a frame
+  (5.4 over the meadow, 4.8 after; the difference is more server messages
+  and light work while land arrives), out of a 15 to 22 ms frame; the rest
+  of the frame it waits on the GPU. Per frame: encoding the passes 2.0 ms
+  (`wgpuWorld::render`) and 1.3 (`renderTransparent`), of which about 1.1
+  is the full-screen passes (each one a new Metal render encoder, 0.5 ms
+  between them); the chunk system 1.2; server messages 0.5; sunlight for
+  new chunks 0.4; GPU timing's query resets 0.3 (only with
+  `OURCRAFT_GPU_TIMING`). The server thread is on the CPU 21 of 30 seconds,
+  6.5 of them generating chunks, and the two bake workers about 2.4 s each:
+  neither holds the frame up. Taking the profile didn't change the frame
+  times (15.3 and 22.7 ms against 15.3 and 22.4 without it).
+- 2026-11-29, opt-meshing (the user's own play in test2Tmp, traced,
+  1920x1080 borderless, vsync off, no cap): on foot it is the same story.
+  1,766 of 3,720 frames took over 20 ms; in them the GPU frame is 24.3 ms
+  against 13.7, the opaque pass 14.9 against 7.6, and the CPU parts no
+  more. Frames drawing under 70,000 turf tops were almost never slow (GPU
+  frame about 12 ms), over 90,000 mostly were (about 23 ms). The
+  transparent pass also grew in stretches (0.7 to 3.8 ms on average in the
+  slow frames, up to 5 ms) for no more transparent faces, so something
+  transparent covering more of the screen, likely the river: a second cost
+  to look at. That trace had no camera, so its slow stretches can't be
+  placed; the trace now has one.
+- 2026-11-29, opt-meshing (the user's play again, with the camera in the
+  trace, same settings): the slow frames are on the hill east of the
+  spawn, two costs. Walking around the spawn meadow (y 70-77) frames were
+  12-14 ms. Climbing east from about x 200 (y 84 to 110) nearly every
+  frame was over 20 ms. (1) The sea seen from the hilltop at 217,83,-63
+  looking down 18° (yaw 331): the transparent pass 7.5-8 ms over 300
+  frames, 12.5 at worst (GPU frame 27.8), the opaque pass 9-12. Water
+  covering a third of the screen costs about as much as the turf. (2) The
+  hillside's turf seen from above at 297,108,-8 and 352,105,37: opaque
+  17-21.5 ms (24.1 at worst, GPU frame 35.4 looking down 41° at yaw 24),
+  turf tops about 110,000. Looking straight down (pitch -58) at the same
+  spot the GPU frame was 12.6-14 ms with 40,000 turf tops: the cost is the
+  turf across the slope, not the turf at your feet. Screenshots of both
+  spots (on a copy of test2Tmp) show the sea filling the middle of the
+  screen, and grass from the hilltop to the sea.
+- 2026-11-29, opt-meshing (built, the user's pick: fewer turf layers seen
+  steeply, cautious line): where the view meets a block's grass from more
+  than 35° above (`grass.wgsl`'s `turfSteepSlope`, measured from the eye
+  to the top of the tallest layer), `vs_turf` leaves out layers 5 and 1 and
+  layers 7 and 3 each walk four layers down (`shell.z` -3). Decided per
+  block in the shader: a first try per chunk on the CPU (the chunk's
+  highest grass, its farthest corner) caught almost nothing on a slope
+  (1,379 of 74,000 tops at the hill spot, 12,666 even at 20°).
+  `OURCRAFT_TURF_STEEP=0` kept four layers. **Reverted the same day, the
+  user's call after the timing below:** under 2% wasn't worth the branch.
+  Timed, standing still, test2Tmp
+  copies, 1920x1080 borderless, vsync off, no cap, 1800 frames after 900:
+  hovering at 179,110,-26 the GPU frame 27.18 to 26.95 ms (opaque 20.73 to
+  20.47); the hill at 352,105,37 looking 41° down 34.81 to 34.25 (opaque
+  24.24 to 23.70). Under 2%. Screenshots: the meadow at noise level (648
+  pixels changed), the two overlooks about 34,000-46,000 pixels changed,
+  the same at full size to the eye.
+- Same work, why it saved so little: layers are the turf's cost, but not
+  the steep ones. With every far block on two layers (a test edit) the
+  hover's opaque pass is 15.46 ms, on one layer 10.55, against 20.73 on
+  four: about 2.5 ms a layer. Seen from steeply above, the top layer covers
+  nearly every pixel and the depth test throws the layers under it away
+  before they are shaded; the layers that cost are on turf seen low, where
+  the view goes through one layer's gaps to the next. So the expensive
+  turf is the shallow-angle turf an overlook puts across the screen. Every
+  far block on two layers saves 5.3 ms hovering but only 0.45 ms on the
+  spawn meadow (GPU frame 15.13 to 14.69), and changes the look of all the
+  turf (167,000-331,000 pixels at the overlooks, 40,000 on the meadow);
+  not built, for the user to judge.
+- This corrects O15's third learning: the wall clock over the GPU's mean
+  there was the GPU's 120-reading mean being of the walk's end, past the
+  meadow, not something besides the GPU.
+- What could come next (the user picks; nothing changed yet): (1) the
+  turf's cost from above: fewer layers where the view is steep (from above
+  the layers stand nearly on each other and the strand walk is short), or
+  drawn by its share of the screen; (2) a walk that keeps to the ground
+  (the O1 walk at y=110 measures an overlook, which a player on a hill or
+  flying does see, but more often than a walker would), keeping the y=110
+  walk as the turf's worst case; (3) on the CPU side, fewer full-screen
+  passes (merged into one encoder where they share targets), about 1 ms a
+  frame, which only matters once the GPU isn't the limit.
 
 ---
 
@@ -932,6 +1067,19 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **The turf's layers cost where they are seen low, not from above.** Each
+  layer is about 2.5 ms when an overlook fills the screen with turf, but
+  seen steeply the depth test already drops the hidden layers; cutting
+  those saved under 2%. Only fewer layers everywhere far (5 ms at an
+  overlook, 0.45 on the meadow) helps, at a cost to the look. The steep
+  cut was reverted. (O16)
+- **The O1 walk's slow frames are the turf seen from above.** The walk holds
+  the camera 40 blocks over the meadow, where the turf covers most of the
+  screen: opaque 21 ms hovering against 9 on the ground, the CPU's part of
+  the frame about 5 ms either way. Check where the camera is before
+  blaming motion, and read per-frame GPU times, not a mean of the last
+  readings. (O16; corrects O15's walk line)
+
 - **On this Mac a pass's GPU timestamp doesn't isolate its cost.** Shadow
   maps drawn with no fragment stage fell from 3.0 to 1.2 ms, the opaque
   pass grew by 1.6, and the frame moved 0.2 ms. Judge by the GPU frame and
@@ -947,8 +1095,7 @@ the item it came from.
   (O2)
 - **Shadows 0 and 1 cost about a quarter of the GPU frame every frame;**
   the far map's redraw adds 2 ms once a second and isn't behind the slow
-  frames. On a walk the slow frames come from something besides the GPU.
-  (O15)
+  frames. (O15)
 - **Merging took about 5% off the frame** (17.5 to 16.6 ms at test2's still
   scene). (O2)
 - **Merging only identical faces cuts a quarter of the faces** in test2's

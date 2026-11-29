@@ -1,3 +1,4 @@
+#include <frameTrace.h>
 #include <gameplay/impact.h>
 #include <rendering/debris.h>
 #include <rendering/snowCover.h>
@@ -427,7 +428,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 	{
 		//todo when the server invalidates a block action it should also send you that block state back just
 		//in case.
-		gameData.gameplayFrameProfiler.startSubProfile("server messages");
+		gameData.gameplayFrameProfiler.startSubProfile("server messages"); frameTrace::begin(frameTrace::serverMessages);
 
 		EventCounter validateEvent = 0;
 		RevisionNumber inValidateRevision = 0;
@@ -636,7 +637,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 		}
 
-		gameData.gameplayFrameProfiler.endSubProfile("server messages");
+		frameTrace::end(frameTrace::serverMessages); gameData.gameplayFrameProfiler.endSubProfile("server messages");
 	}
 #pragma endregion
 
@@ -2047,9 +2048,9 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 #pragma region update lights
 
-	gameData.gameplayFrameProfiler.startSubProfile("lightsSystem");
+	gameData.gameplayFrameProfiler.startSubProfile("lightsSystem"); frameTrace::begin(frameTrace::lights);
 	gameData.lightSystem.update(gameData.chunkSystem);
-	gameData.gameplayFrameProfiler.endSubProfile("lightsSystem");
+	frameTrace::end(frameTrace::lights); gameData.gameplayFrameProfiler.endSubProfile("lightsSystem");
 
 #pragma endregion
 
@@ -2254,10 +2255,10 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 #pragma region chunks and rendering
 
 	{
-		gameData.gameplayFrameProfiler.startSubProfile("chunkSystem");
+		gameData.gameplayFrameProfiler.startSubProfile("chunkSystem"); frameTrace::begin(frameTrace::chunkSystem);
 		gameData.chunkSystem.update(blockPositionPlayer, deltaTime, gameData.undoQueue,
 			gameData.lightSystem, gameData.interaction, threadPoolForChunkBaking, programData.renderer, gameData.entityManager);
-		gameData.gameplayFrameProfiler.endSubProfile("chunkSystem");
+		frameTrace::end(frameTrace::chunkSystem); gameData.gameplayFrameProfiler.endSubProfile("chunkSystem");
 	}
 
 
@@ -2305,7 +2306,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 	if(w != 0 && h != 0 && !gameData.isInsideMapView)
 	{
 
-		gameData.gameplayFrameProfiler.startSubProfile("rendering");
+		gameData.gameplayFrameProfiler.startSubProfile("rendering"); frameTrace::begin(frameTrace::rendering);
 
 		//programData.renderer.render(data, gameData.c, programData.texture);
 		programData.renderer.renderFromBakedData(gameData.chunkSystem, 
@@ -2329,7 +2330,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 		gameData.c.lastFrameViewProjMatrix =
 			gameData.c.getProjectionMatrix() * gameData.c.getViewMatrix();
 
-		gameData.gameplayFrameProfiler.endSubProfile("rendering");
+		frameTrace::end(frameTrace::rendering); gameData.gameplayFrameProfiler.endSubProfile("rendering");
 	}
 #pragma endregion
 
@@ -2565,7 +2566,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 	colorCorrection::panel();
 	if (getShadingSettings().debugMenus && !grassBench::sheetRunning())
 	{
-		gameData.gameplayFrameProfiler.startSubProfile("imgui");
+		gameData.gameplayFrameProfiler.startSubProfile("imgui"); frameTrace::begin(frameTrace::imgui);
 
 		//if (ImGui::Begin("camera controll", &gameData.escapePressed))
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, {26/255.f,26/255.f,26/255.f,0.5f});
@@ -3134,7 +3135,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 
 
-		gameData.gameplayFrameProfiler.endSubProfile("imgui");
+		frameTrace::end(frameTrace::imgui); gameData.gameplayFrameProfiler.endSubProfile("imgui");
 	}
 #endif
 #pragma endregion
@@ -3330,6 +3331,18 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 	}
 
 #pragma endregion
+
+	// Roadmap O16: where this frame was drawn from, for the frame trace (the
+	// feet, and the yaw and pitch the debug info prints below).
+	if (frameTrace::on())
+	{
+		const glm::vec3 view = gameData.c.viewDirection;
+		float yaw = glm::degrees(std::atan2(-view.x, -view.z));
+		if (yaw < 0) { yaw += 360.f; }
+		const float pitch = glm::degrees(std::asin(glm::clamp(view.y, -1.f, 1.f)));
+		const glm::dvec3 feet = player.entity.position;
+		frameTrace::camera(feet.x, feet.y, feet.z, yaw, pitch);
+	}
 
 #pragma region debug info
 
