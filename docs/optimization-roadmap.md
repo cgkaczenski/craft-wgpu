@@ -5,7 +5,7 @@ Drafted 2026-11-29 from
 (a transcript of another voxel engine's write-up), checked against ourCraft's
 code at commit `d6286ca`. It is two things at once:
 
-- **A roadmap.** Items O0 to O14, in the order to build them, grouped into
+- **A roadmap.** Items O0 to O16, in the order to build them, grouped into
   tracks (one branch and one session each, as in
   [`next-roadmap.md`](next-roadmap.md)).
 - **A learning outline.** Each item says what the technique is, how it works,
@@ -74,7 +74,7 @@ beyond their own item, one line each with a link back.
 
 | Track | Branch | Items | Files | Shares |
 | --- | --- | --- | --- | --- |
-| A | `opt-meshing` | O1 O2 O3 O4 O5 | `chunk.cpp`, `chunkSystem.cpp`, `chunkFaces.wgsl` / `world.wgsl`, the face upload in `wgpuWorld.cpp` | `chunk.cpp` with track 9 (`lod-water`); `chunkFaces.wgsl` with track 5 (`grass-finish`) |
+| A | `opt-meshing` | O1 O2 O15 O16 O3 O4 O5 | `chunk.cpp`, `chunkSystem.cpp`, `chunkFaces.wgsl` / `world.wgsl`, the face upload in `wgpuWorld.cpp` | `chunk.cpp` with track 9 (`lod-water`); `chunkFaces.wgsl` with track 5 (`grass-finish`) |
 | B | `opt-culling` | O6 O7 O8 | `renderer.cpp` (the culling loop), `wgpuWorld.cpp` (draw records), new compute WGSL | `wgpuWorld.cpp` with most look tracks (different parts) |
 | C | `opt-worldgen` | O9 O10 O11 O12 O13 | `worldGenerator.cpp`, `serverChunkStorer.cpp`, `structure.cpp`, `physics.cpp` | `worldGenerator.cpp` with track 11 (`worldgen`) |
 | D | `lod-water` (track 9) | O14 | `chunk.cpp`, `chunkSystem.cpp` | Is track 9's "Distant LOD terrain"; do after A |
@@ -83,7 +83,9 @@ O0 comes first and is small; it can go on whichever track starts first.
 A, B and C touch separate files and can run at once. A before D.
 
 **Recommended order inside the plan:** O0 → O1 → O2 (biggest win the source
-names) → O3 → O6 → O7 → O8, with track C in parallel. O4, O13 and O14 last.
+names) → O15 (the shadows, agreed with the user on 2026-11-29) → O16 (the
+walk's slow frames, traced) → O3 → O6 →
+O7 → O8, with track C in parallel. O4, O13 and O14 last.
 
 ---
 
@@ -108,7 +110,36 @@ and generation go in too, but are only read with the user's OK.
 **Done when.** A scripted run at a fixed spot prints the line, and the
 numbers match the chunk map.
 
-**Learnings.** _None yet._
+**Built (2026-11-29, `opt-meshing`).** Two shutdown lines rather than one
+live line. `chunk bakes:` (`printChunkBakeStats`, `chunkSystem.cpp`): chunks
+baked on the main thread and on workers, frames that baked, and the bake
+step's milliseconds (in all, waiting on workers, uploading, and per baking
+frame at 50/90/99% and the slowest). `server chunks:`
+(`printChunkGenerationStats`, `serverChunkStorer.cpp`, printed in
+`closeServer`): chunks generated and loaded from disk, and the time of each
+step. Loaded / visible / drawn chunks and faces were already in the
+`WebGPU world last frame:` line, so nothing new there.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the frame wasn't waiting on the workers, it was
+  baking. On a scripted walk (a copy of test2, 600 blocks west from
+  179,110,-26 in 1800 frames, 1920x1080 borderless full screen, vsync off, no
+  cap, the user's saved view distance and 2 bake threads), the bake step took
+  a median 1.09 ms of the frames that baked (90% 2.78, 99% 4.66, slowest
+  10.6), but only 161 of its 3735 ms were spent waiting. The rest was the
+  main thread baking its own one or two chunks a frame (3797 of 8588). So
+  O1 had to take the main thread's bakes away, not only the wait.
+- 2026-11-29, opt-meshing: the server generates a new chunk in about 8 ms
+  (8.5 and 7.9 ms each on two walks, 903 and 883 chunks), on one thread;
+  loading one from disk is about 0.45 ms. See O9.
+- 2026-11-29, opt-meshing: the `WebGPU world last frame:` draw count isn't a
+  check that two runs drew the same world. It includes the shadow cascades,
+  whose far one redraws only some frames, so it moves with timing. Compare
+  the opaque and transparent face counts of a still, fully loaded scene
+  instead. Even those drift by a few faces between two identical runs (5
+  opaque and 16 transparent of 733,000 and 39,700 at test2's lawn after 8000
+  frames): the world is live (random ticks, flowing water).
 
 ---
 
@@ -135,7 +166,54 @@ disappears in the same frame as today; check this with a scripted break.
 the edited chunk), and a scripted walk into new land shows no holes or old
 meshes left behind.
 
-**Learnings.** _None yet._
+**Built (2026-11-29, `opt-meshing`).** `asyncBake` in `chunkSystem.cpp`.
+The main thread hands out jobs and takes finished ones in; it never bakes,
+except the chunks the player edited this frame (`BakeNow`, set by
+`markChunkEditedFromBlockPos` in the client's place and break functions:
+the block's chunk, and its neighbour for a block on the edge). A job is a
+copy: the chunk's whole `ChunkData` and half-detail blocks, and from each
+of the eight neighbours only the edge column the bake reads, both levels.
+Copying when the job is handed out is what makes it safe: the frame keeps
+changing the real chunks (edits, the light system, chunks arriving and
+leaving) while a worker bakes the copy. The real chunk's dirty flags are
+cleared on hand-out, so anything that dirties it while the job is out makes
+it bake again after. Up to two jobs per thread are out at once. A chunk
+dropped while its job is out has the job cancelled (`dropChunkAtIndexUnsafe`).
+The workers sleep on a condition variable when idle; the old pool's threads
+spun. Setting: **Chunk building: alongside** (Rendering page, next to "Chunk
+building extra threads"), saved as `asyncChunkBaking`; "in the frame" is the
+old path, and so is 0 extra threads. `OURCRAFT_ASYNC_BAKE=0|1` overrides it.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the bake only reaches a neighbour through
+  `justGetBlock`, which clamps any outside coordinate to the neighbour's
+  edge (x = -2 reads the left chunk's x = 15, like x = -1). So a job needs
+  one edge column per side (16 x 256 blocks) and one column per corner, not
+  eight whole chunks. That's what keeps the copy cheap: 0.019 ms a job on
+  average (181 ms for 9534 jobs).
+- 2026-11-29, opt-meshing: the bake step went from a median 1.09 ms to 0.13
+  (90% 2.78 to 0.20, 99% 4.66 to 0.27, slowest 10.6 to 0.54) on the same
+  walk as O0. What's left is the hand-out copies and uploading the results.
+  But the frame itself barely moved: median 16.53 to 16.19 ms, 99% 25.4 to
+  24.2, slowest 35.7 to 27.5, and frames that took two refreshes stayed at
+  about 19% (337 and 336). Something else, probably the GPU, limits these
+  frames. The win is the tail (no more 10 ms bake frames) and spare main
+  thread time, not the median. The workers also baked about 10% more
+  chunks in the same time (9530 against 8588).
+- 2026-11-29, opt-meshing: a still scene ends with the same faces both ways
+  (test2's lawn, 8000 frames: 733,352 and 39,682 the old way, 733,371 and
+  39,702 the new way, within the drift two old runs show). But the old path
+  was still baking at frame 3000 (2998 of 3000 frames had work) while the
+  new one had finished by then, with 10% more faces drawn at that point.
+  New land fills in faster.
+- 2026-11-29, opt-meshing: breaking a block shows on the same frame both
+  ways (screenshots of frames 1500 to 1505 after a scripted break change
+  identically). Not tried in the game: switching the setting mid-game, and
+  a chunk dropped while its job is out (0 cancelled on the walk).
+- For O2/O3: greedy meshing's extra bake time now lands on the workers, not
+  in the frame. What it costs is how fast new land fills in, so O3 (binary
+  greedy) matters less for frame time than the plan assumed.
 
 ### O2. Greedy meshing
 
@@ -183,7 +261,130 @@ stone), screenshots before/after at three spots (a meadow, a cliff, a cave)
 look the same, and breaking a block in a merged face shows the right faces
 at once.
 
-**Learnings.** _None yet._
+**Built (2026-11-29, `opt-meshing`).** The user chose: a slight change is
+OK; no merging while the PSX look is on; full and half detail both. A pass
+after the bake, `mergeFaces` in `chunk.cpp` (after `arangeData`), so the
+per-block bake is untouched. It merges a cube's six faces, full detail
+(orientations 0-5) and half detail (82-87), only when the first and third
+ints (less y) are equal: shape, texture, colour, light, AO pattern and
+flags. Not water, and not a texture that spans several blocks
+(`wgpuWorld::textureSlotSpansBlocks`). The size goes in bits that were
+free on everything but water: the third int's bits 8-13 and the shape's
+13-15, U up to 16 and V up to 32 (a cliff taller than 32 is two faces).
+`faceVertex` (`chunkFaces.wgsl`) stretches the corners and the texture
+coordinates (`mergedCorner`, working out the UV's direction from the
+corner table, as `spannedLayer` does). `fs_main` and `fs_depth` start with
+`unmergeFace`, which takes each pixel back to its own block (`blockPos`,
+`inBlock`, the UV's fraction), so everything after works per block as
+before; the textures are read with `textureSampleGrad` and the derivatives
+of the coordinates before that step, so the mip level doesn't jump at each
+block's edge. The turf's copy of the grass tops (`setChunkFaces`) splits a
+merged top back to one face per block, so the turf is as before. Setting:
+**Greedy meshing: on** (Rendering page, after "Chunk building"), saved as
+`greedyMeshing`; `OURCRAFT_GREEDY=0|1` overrides it. The Renderer turns it
+off while the PSX look is on and rebakes the loaded chunks when that
+changes. A `greedy meshing (O2):` line at shutdown gives the faces before
+and after.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: a quarter fewer faces, not more. test2's still
+  scene (179,80,-26 looking west, 1920x1080, after 3000 frames): 733,353
+  opaque faces became 547,320 (-25%), and the far shadow cascade's 2.19
+  million became 1.61 million (the middle one 783,217 to 581,025). The
+  shore, the river and the ledge spots: -23%, -25%, -25%. The shutdown line
+  agrees: of 3.67 million faces baked, 75.5% were left.
+- 2026-11-29, opt-meshing: the AO pattern is what stops most merges, not
+  light. Counting each placed face against the next one along V (a one-off
+  count, since removed) at the still scene: 585,003 pairs matched; 530,539
+  differed only by AO, 195,992 by texture (different blocks), 148,203 by
+  light, 80,235 by the leaf or tuft-above bit, 3023 by the low flags. test2
+  is hilly: almost every one-block step puts an AO edge on the faces around
+  it. More merging would need AO that isn't part of the face (per corner,
+  as the demo does, interpolated over the rectangle), which changes the
+  look; ask the user before trying it.
+- 2026-11-29, opt-meshing: what didn't need changing. Grass cells
+  (`findGrassCells`) read blocks, not faces. The crack decal has its own
+  faces. The far tufts stay last (merged faces go first), which
+  `setChunkFaces`' tuft count needs. Most per-block work in the fragment
+  shader (puddles, snow speckle, point lights, the AO lookup, the water
+  caustics' coordinates) reads `blockPos` and `inBlock`, so one function
+  at the start of the fragment shader covers all of it. There are no free
+  interpolants left (16 locations used), so the fragment shader finds the
+  face's axes from the normal and its size isn't known there.
+- 2026-11-29, opt-meshing: screenshots match the old path at the four
+  spots, apart from moving water, the clock and the FPS text, and a block
+  broken in a merged face leaves the same hole on the same frame (frames
+  1529-1533 change the same way both ways). With the PSX look forced on
+  (`OURCRAFT_PSX=2`) nothing is merged. Not measured: frame time (no timed
+  test was asked for).
+- 2026-11-29, opt-meshing: the user's two free-play runs in a copy of test2
+  (1920x1080, their 60 cap, different routes and lengths, so a hint, not a
+  measurement): merged, frames 21.6 ms mean, 18.5 median, 90% 31.0, and 5%
+  took three or more refreshes; the old way 23.2, 19.9, 33.8 and 16%. Both
+  sit well under the cap, so these scenes are heavier than the scripted
+  spot (16.5 ms there); the far shadow cascade (1.68 against 2.26 million
+  faces) is O15's question.
+- 2026-11-29, opt-meshing (timed in O15, with the user's OK): the still
+  scene back to back, the old way then merged, 1920x1080 borderless full
+  screen, vsync off, no cap, 3000 frames after 1500: frame median 17.53 to
+  16.60 ms, mean 17.62 to 16.67, 99% 20.5 to 19.4; GPU frame 17.16 to
+  16.24; the opaque pass 7.78 to 7.16 and shadow 1 2.58 to 2.11. About 5%
+  off the frame for 25% fewer faces: the faces' vertices are only part of
+  each pass. One run each way.
+- 2026-11-29, opt-meshing: merged tops made the grass edge decals flicker
+  (the user's bug snapshot: the dark border a grass block lays on the path
+  blocks beside it). The decal is a separate transparent face drawn at the
+  same height as the top under it. Over a one-block top the two have the
+  same corners and the same depth; over a merged top the depth comes from a
+  bigger triangle, comes out a hair different, and the two fight: horizontal
+  streaks through the border that shimmer as the camera moves. Fix: a top
+  that may get a decal (a decal-taking block, not grass, with a grass block
+  on any of its 8 sides) is marked while baking (bit 13 of the `y` int,
+  `keepApartBit`, cleared before the face is stored) and stays one face a
+  block. Checked at the snapshot spot (snapTmp, 70,74,7 looking 123.4/-27.4,
+  1920x1080, frames 2400-2407): without the mark the streaks are there,
+  with it the border matches the old path, and the frame-to-frame change is
+  the same as the old path's (about 600 pixels, the grass swaying). The
+  first check, at frame 1500, was useless: the player was still settling
+  and the grass block not yet loaded. Wait for a settled frame (2400 here)
+  before comparing. The same goes for O3, and for anything else drawn on
+  top of a face at the same depth.
+
+- 2026-11-29, from reading `binary_greedy_mesher_demo` (Rust/Bevy, the
+  mesher behind Tantan's video; nothing run or measured): its merge key is
+  only the block type plus the face's ambient occlusion, and two faces merge
+  only if both match. Ours must hold everything the face record carries:
+  texture (including a brick's random variation, which is picked per block,
+  so varied blocks will merge less), paint colour, the light byte, `aoShape`,
+  the water/grass flags and the shape (orientation). Light here is one value
+  per face, so open land in full sky light (15) has the same light
+  everywhere and merges well; caves and the ground next to torches won't.
+- Same reading: the demo has no textures at all (one colour per block type),
+  so it doesn't solve the texture repeat. That part of the plan (UV times the
+  rectangle's size, `fract`, `textureSampleGrad`) is ours to build, and so is
+  `spannedLayer` in `chunkFaces.wgsl`: a texture that spans N x N blocks
+  picks its slice from the block's position, so a merged face must pick it
+  per pixel from the world position instead, or those blocks stay unmerged.
+- Same reading: the demo puts ambient occlusion in the key and then sets it
+  per vertex (3 neighbour bits per corner), flipping the quad's diagonal when
+  opposite corners differ so the shading doesn't streak. We have a per-face
+  `aoShape` pattern instead, so keeping AO in the key (faces with any AO
+  rarely merge) keeps our look as it is. A face with no AO is the common
+  case in open land.
+- Same reading: a demo vertex is one `u32` (position 6 bits x3, AO, normal,
+  type). Our face is 16 bytes and has no room for a size: `x` and `z` are
+  world block coordinates using the whole int, and the `y` int's 32 bits are
+  all taken (y, the bits above it that `chunkFaces.wgsl` reads as `aboveY`,
+  the leaf and blade-ground bits, light, flags). The merged width and height
+  (1 to 16 across, up to 256 tall: 4 + 8 bits) need either a fifth int (20
+  bytes a face, but far fewer faces) or `x` and `z` stored relative to the
+  chunk, with the chunk's corner coming from the draw. Decide this first in
+  O2.
+- Same reading: the demo checks whether a chunk is all one block and skips
+  meshing it, and stores such a chunk as a single block. Worth the same
+  early exit here for all-air sections once O6 adds sections; today a whole
+  column is rarely all one block.
 
 ### O3. Binary greedy meshing
 
@@ -203,7 +404,9 @@ or light are split into one mask per kind.
 plus its two neighbours' edges is 18 bits: fits a `uint32_t`) and 256 tall
 (4 `uint64_t` per column).
 
-**The plan.** After O2 works, swap its face search for the binary one, with
+**The plan.** (Since O1, bakes run on worker threads, so a slower bake
+shows as land filling in later, not as a slower frame. Measure O3 by how
+fast a walk fills in.) After O2 works, swap its face search for the binary one, with
 O2's result as the check: both must give the same faces. Keep O2's code
 until the user says to drop it.
 
@@ -211,7 +414,42 @@ until the user says to drop it.
 per chunk, if the user OKs a timing, is lower than one face per block side
 was before O2.
 
-**Learnings.** _None yet._
+**Learnings.**
+
+- 2026-11-29, opt-meshing (O2 built): O2 is a pass over the faces after
+  the old bake, not a new bake. O3 can replace both with one binary pass
+  that finds the visible faces and merges them, keyed as `mergeFaces` keys
+  them; O2's output is the check. Since bakes run on workers, O3 makes land
+  fill in faster, it doesn't change the frame.
+- 2026-11-29, from reading `binary_greedy_mesher_demo` (nothing run): the
+  steps, in `src/greedy_mesher_optimized.rs`. (1) One pass over the chunk
+  and its one-block border fills `axis_cols[3][34][34]`, a `u64` of solid
+  bits per column along each axis. (2) `col & !(col << 1)` and
+  `col & !(col >> 1)` give the faces facing each way along that column, and
+  the two border bits are dropped. (3) Each face bit goes into a plane: a
+  `[u32; 32]` of rows per (direction, slice), bucketed by its merge key.
+  (4) `greedy_mesh_binary_plane` takes a row, finds a run with
+  `trailing_zeros` and `trailing_ones`, makes a mask of that run, and grows
+  into the next rows while `(next & mask) == mask`, clearing the bits it
+  used. For us: columns are 256 tall, so (1) and (2) work on 4 `u64` per
+  column along y (with the carry between words), and rows along x and z are
+  18 bits with the border, a `u32`.
+- Same reading: the demo buckets faces with a `HashMap` keyed by AO and
+  block type, then a second `HashMap` by slice. Its author notes this is
+  slow with many block types. Our key (see O2) has far more values, so use
+  a flat list of (key, plane) built per slice and sorted or indexed by key,
+  not hash maps.
+- Same reading: the demo's note says its border loops (reading the
+  neighbours' edges, with an unoptimised lookup per block) take almost as
+  long as the inner loop. Ours are already cheap: since O1 the job holds a
+  copy of each neighbour's edge column, so reading the border is reading
+  plain arrays.
+- Same reading: the demo has no level of detail ("not implemented") and
+  doesn't guard against stale results: an edited chunk is just queued again
+  and whatever finishes is shown. O1's dirty flags (cleared at hand-out, so
+  an edit during a bake bakes again) already cover what the demo skips. Its
+  chunk snapshots are `Arc` with copy-on-write, so taking one is free; ours
+  copy, at 0.019 ms a job, which is small enough not to change.
 
 ### O4. One triangle per quad
 
@@ -269,6 +507,292 @@ groups it with meshing.
 
 **Learnings.** _None yet._
 
+### O15. What the shadows cost (look right after O2; found in the code)
+
+**What.** Finding out how much of the frame the sun's shadow cascades take,
+and why, before changing them.
+
+**In ourCraft today.** Three cascades (`wgpuWorld.cpp`, Milestone 13). Each
+redraws every loaded chunk's opaque faces that fall in its box. The far
+cascade drew about 1.8 to 2.3 million faces in the O1 runs, more than the
+main pass, and redraws only on some frames, which may be the frames that
+take two refreshes (19% of frames on the O1 walk). Since O2 it is 1.61
+million at test2's still scene (2.19 before), redrawn 50 times in 3000
+frames there. The `WebGPU world last
+frame:` line already gives each cascade's chunks and faces
+(`lastShadowChunks`, `lastShadowFaces`), and the grass bench has per-pass
+GPU timestamps.
+
+**The plan.** Investigation first, no change without the user. (1) After
+O2, read the cascades' face counts again: greedy faces cut them as much as
+the main pass. (2) With the user's OK for a timed run, the per-pass GPU
+times of the three cascades, and whether the slow frames line up with the
+far cascade's redraws. (3) Then propose a change: candidates are spreading
+the far cascade's redraw over several frames, drawing it from half-detail
+(LOD 1) faces, or culling chunks whose shadow can't reach the view.
+
+**Done when.** The user has the numbers and has picked what (if anything)
+to build.
+
+**Built for measuring (2026-11-29, `opt-meshing`).** `OURCRAFT_GPU_TIMING=1`
+turns on the grass bench's per-pass GPU timer without the bench (and its
+presets), and the shutdown's `WebGPU GPU time` line then has two more
+groups, `frame, far shadow redrawn` and `frame, far shadow kept`. A new
+shutdown line, `WebGPU far shadow redraws (O15):`, gives the wall-clock
+frame times of each redraw's frame and the four after it, against every
+other frame.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the far map's redraw isn't what makes frames
+  slow. test2's still scene (179,80,-26 looking west, 1920x1080 borderless
+  full screen, vsync off, no cap, 3000 frames after 1500, merging on): it
+  redraws every 60 frames, and the second frame after each redraw takes
+  about 2 ms more (18.7 against 16.6 ms; the redraw's own frame and the
+  next don't move: the GPU runs two frames behind). That is 49 frames in
+  3000. On the O1 walk (600 blocks west in 1800 frames) it redraws every 8
+  blocks, 91 times, and the frames around a redraw are no slower than the
+  rest (medians 16.3-16.8 against 16.4 ms, 90% 21.8-23.5 against 22.4).
+  The walk's slow frames (19.5% took two refreshes, as in O1) come from
+  something else.
+- 2026-11-29, opt-meshing: the near two cascades cost far more than the far
+  one, every frame. GPU time per pass at the still scene, merged: opaque
+  7.16 ms, shadow 1 (the middle cascade, 2048², 581,051 faces) 2.11,
+  shadow 0 1.57, AO 1.12, sun 0.88, TAA 0.63, bloom 0.54; shadow 2 is 1.40
+  ms but only on a redraw frame (one in 60). The GPU frame is 16.2 ms, so
+  shadows 0 and 1 are about a quarter of it. The far cascade's faces (1.61
+  million) cost less per face than the middle one's (a 1024² map, most
+  faces tiny).
+- 2026-11-29, opt-meshing: on the walk the wall-clock frame (17.1 ms mean)
+  is about 2 ms over the GPU's (15.1), where the still scene's are within
+  0.4 ms (16.7 and 16.2): while land arrives, something besides the GPU
+  holds frames up (the uploads, the arena, the server's thread?). That is
+  where the walk's two-refresh frames are, not in the shadows. The GPU
+  means are of the last 120 readings, so the walk's are of its end.
+  **Wrong, found in O16:** traced frame by frame, the slow frames are the
+  GPU's (the turf seen from 40 blocks up); the 120-reading mean was of the
+  walk's end, past the meadow.
+- What could come next (the user picks): the middle cascade drawn less
+  often or from fewer faces (2.1 ms every frame); the walk's slow frames
+  traced on the CPU side; the far redraw spread over frames (2 ms once a
+  second, smallest win).
+- 2026-11-29, opt-meshing (the user picked tighter casters): the near
+  and middle maps drew chunks whose shadows can't land in view. Two
+  reasons. Each cascade's box reached 500 blocks past the receivers on the
+  side away from the sun as well as toward it (GL's farPlane), and nothing
+  farther from the sun than every receiver can shade one. And each chunk
+  was tested as the whole 0-257 column, so with a low-ish sun a column
+  hundreds of blocks toward the sun counted for its empty air. Now the
+  casters are culled by a second box (`Lighting::shadowCasterBoxes`; the
+  maps' own matrices, so their depth and bias, are as before) that ends 8
+  blocks past the receivers' sphere on the away side, and by each chunk's
+  own height range (`ChunkRange::minY/maxY`, from its opaque faces in
+  `setChunkFaces`, with a block's margin, merged side faces' height, half
+  detail in pairs, and 3 blocks above any other shape).
+  `OURCRAFT_SHADOW_CASTERS=0` brings back the old culling. Faces drawn
+  (1920x1080, frame 2400-3000, morning sun at day time 0.357): test2's
+  still scene, near map 186,194 to 49,953 (-73%), middle 414,088 to
+  359,249 (-13%); test2 looking south at the trees, 190,845 to 46,738 and
+  418,723 to 370,546; the bug snapshot spot, 203,377 to 62,422 and 456,872
+  to 387,917. A lower sun (0.27) had far fewer to start with: 36,958 to
+  24,245 and 343,150 to 336,017. An afternoon sun (0.66, looking south):
+  111,705 to 38,765 and 401,281 to 363,283. The far map is unchanged (its
+  chunks were already limited by its reach). Not timed yet.
+- Same change: the look is the same. Old and new frames at three views
+  differ by 351-468 pixels (of 1920x780 below the HUD, by more than
+  16/255); two runs of the same build differ by 390. So frames don't repeat
+  exactly from run to run, and a single identical pair (0.66) was luck.
+  Why the margin is 8 and not smaller: the near map's slice ends at GL's
+  0.9985 (about 13.3 blocks with the 0.01 near plane), but `lighting.wgsl`
+  reads it out to 16, and in the screen's corners those points are up to
+  about 5 blocks outside its sphere.
+- 2026-11-29, opt-meshing (timed, with the user's OK): tighter casters
+  save little time. test2's still scene, old culling then new, one run
+  each, 1920x1080 borderless full screen, vsync off, no cap, day time
+  0.357, 3000 frames after 1500: shadow 0 1.17 to 0.92 ms for 186,364 to
+  49,953 faces; shadow 1 1.92 to 2.02 ms for 414,260 to 359,426 (within
+  noise); GPU frame 15.79 to 15.68; frame median 16.27 to 16.14 ms. So a
+  shadow pass's cost isn't its faces: 136,000 fewer faces were 0.25 ms
+  (under 2 ns a face), and the middle map's 55,000 fewer didn't show. What
+  is left is per pixel of the map (every face runs `fs_depth`, the
+  prepass's alpha test, which only leaves and plants need) and, in shadow
+  0, the grass blades. That points at option B (a depth-only pipeline
+  with no fragment shader for plain blocks) or smaller maps, not at fewer
+  faces.
+- 2026-11-29, opt-meshing (option B, the user's pick after the timing
+  above): block faces whose texture has no clear texel go into the shadow
+  maps with no fragment stage. The texture build's `mean` pass
+  (`blockTextures.wgsl`) also writes, per layer, whether every level-0
+  texel has alpha 255; it is read back once at load (a blocking map, a few
+  ms) into `solidSlots`, a slot being solid if every layer it uses is (a
+  spanned texture's slices too). `setChunkFaces` puts a chunk's solid faces
+  first (orientation 0-5 or 82-87, not water or tall grass, a solid slot)
+  and keeps the rest in order after them, so the tufts stay last, and
+  `ChunkRange::solidFaces` says how many. Each shadow pass draws those with
+  `shadowSolidPipelines` (the same vertex stage, no fragment) and the rest
+  as before. Why it can't change the look: depth comes from the vertex
+  stage alone, and `fs_depth` only discards where the texture's alpha is 0
+  (the mips are rounded averages, so a layer with no clear texel has none
+  at any level) or for the grass sprites' dissolve and the cards, which
+  aren't block faces. `OURCRAFT_SHADOW_SOLID=0` draws every face with the
+  alpha test. At load: 411 of 486 layers are fully opaque. Faces drawn with
+  no fragment stage, morning sun, 1920x1080: test2 looking south 41,150 of
+  46,738 (near), 322,945 of 370,716 (middle), 1,520,806 of 1,628,429 (far);
+  the bug snapshot spot 47,087 of 62,422, 313,013 of 387,927. Frames old
+  against new differ by 303 and 389 pixels (noise is 390). Not timed yet.
+  Not handled: a texture pack change rebuilds `solidSlots`, but chunks
+  already uploaded keep the split they were given until they are baked
+  again.
+- 2026-11-29, opt-meshing (B timed, with the user's OK): the shadow passes
+  got much cheaper and the opaque pass dearer by most of it, so the frame
+  hardly moved. test2's still scene, alpha test everywhere then the split,
+  one run each, 1920x1080 borderless full screen, vsync off, no cap, day
+  time 0.357, 3000 frames after 1500: shadow 0 0.92 to 0.14 ms, shadow 1
+  2.03 to 1.01, shadow 2 (on its redraw frames) 1.92 to 1.33, but opaque
+  7.42 to 8.99; GPU frame 15.66 to 15.49 (the frames that keep the far map
+  15.62 to 15.45); frame median 16.10 to 15.90 ms. Everything else the
+  same within 0.03 ms. So about 0.2 ms off the frame, inside one run's
+  noise. The per-pass timestamps on this GPU (Apple M6, tile-based) don't
+  isolate a pass's cost: a pass with no fragment stage seems to leave part
+  of its work (or the wait for it) to the next pass that reads its maps.
+  Judge a change by the GPU frame and the frame times, not by one pass.
+  The same may hold for the tighter casters above (shadow 0 -0.25 ms,
+  frame -0.1).
+- Same change, for O6: the chunks' height ranges now exist
+  (`ChunkRange::minY/maxY`), used only by the shadow casters. The camera's
+  culling still uses whole columns.
+
+### O16. The walk's slow frames (traced after O15, 2026-11-29)
+
+**What.** Finding which frames of the O1 walk take two refreshes, and what
+they spend the time on: a trace of every frame, and a CPU profile of the
+same walk.
+
+**Built for measuring (2026-11-29, `opt-meshing`).**
+`OURCRAFT_FRAME_TRACE=<file.csv>` writes one row per frame when the game
+closes (`frameTrace.h`): the frame's wall-clock time, where it was drawn
+from (the feet's x, y, z and the debug info's yaw and pitch, so a slow row
+can be repeated with `OURCRAFT_SPAWN` and `OURCRAFT_LOOK`; added after the
+user's first traced play, which had no way to place its slow stretches),
+the main loop's parts
+(the wait for the next drawable, server messages, lights, the chunk system
+and its uploads, rendering, imgui, present), what happened in it (chunks
+received and uploaded, faces uploaded, arena grows, chunks and faces
+drawn, turf tops drawn, draw calls), whether the far shadow map was
+redrawn, and with `OURCRAFT_GPU_TIMING=1` the GPU's time for the frame and
+for each pass group, matched to the frame it measured. Off, each hook is a
+check of one flag. The CPU profile is Instruments' Time Profiler run on
+the build (`xcrun xctrace record --template 'Time Profiler' --env ...
+--launch -- build/ourCraft`), nothing in the game.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the walk's slow frames come from the GPU, and
+  from where the camera is, not from moving. The O1 walk (test2 copy,
+  179,110,-26 to -421,110,-26 in 1800 frames, looking west 10° down,
+  1920x1080 borderless full screen, vsync off, no cap, merging on) holds
+  the player at y=110, about 40 blocks over the meadow at its start
+  (ground near y=70). 20% of its frames take over 20 ms. In those, the
+  wait for the drawable grows (10.2 to 16.7 ms), the GPU's opaque pass
+  grows (8.8 to 15.4 ms), and the CPU parts of the frame hardly move. They
+  are bunched: 292 of the first 450 walk frames (x 179 to 29, over the
+  meadow) and 21 of the other 1350.
+- Same run: it is the grass, and mostly the turf. With grass off
+  (`OURCRAFT_GRASS=0`) the meadow stretch has no slow frames (opaque 1.6
+  ms, frame 8.3). The turf alone (`OURCRAFT_GRASS_DENSITY=0`) goes from 5.3
+  ms of opaque on the ground to 16.5 hovering at y=110; the blades alone
+  (`OURCRAFT_GRASS_TURF=0`) go from 5.7 to 3.1. From 40 blocks up, almost
+  all the ground in view is past the blades' reach (turf from about 30
+  blocks out), so the turf's layers (four in every chunk, as `turfFarFrom`
+  is 0) cover about two thirds of the screen, each running `fs_turf`'s
+  strand walk; and less of the view is close enough for blades.
+- Same run, the check: hovering still at 179,110,-26 (the walk with both
+  ends the same) costs as much as walking. Opaque 20.9 ms, GPU frame 27.3,
+  frame 28.1, against 9.4, 15.8 and 16.8 standing on the ground at the same
+  x and z, and 19.0, 25.3 and 25.7 walking from there. What first looked
+  like "the turf costs three times as much while moving" was the ground
+  against the air: before the walk starts, gravity drops the player to the
+  ground; once it starts, it holds them at y=110.
+- Same run, the CPU profile: the main thread is on the CPU 5.0 ms a frame
+  (5.4 over the meadow, 4.8 after; the difference is more server messages
+  and light work while land arrives), out of a 15 to 22 ms frame; the rest
+  of the frame it waits on the GPU. Per frame: encoding the passes 2.0 ms
+  (`wgpuWorld::render`) and 1.3 (`renderTransparent`), of which about 1.1
+  is the full-screen passes (each one a new Metal render encoder, 0.5 ms
+  between them); the chunk system 1.2; server messages 0.5; sunlight for
+  new chunks 0.4; GPU timing's query resets 0.3 (only with
+  `OURCRAFT_GPU_TIMING`). The server thread is on the CPU 21 of 30 seconds,
+  6.5 of them generating chunks, and the two bake workers about 2.4 s each:
+  neither holds the frame up. Taking the profile didn't change the frame
+  times (15.3 and 22.7 ms against 15.3 and 22.4 without it).
+- 2026-11-29, opt-meshing (the user's own play in test2Tmp, traced,
+  1920x1080 borderless, vsync off, no cap): on foot it is the same story.
+  1,766 of 3,720 frames took over 20 ms; in them the GPU frame is 24.3 ms
+  against 13.7, the opaque pass 14.9 against 7.6, and the CPU parts no
+  more. Frames drawing under 70,000 turf tops were almost never slow (GPU
+  frame about 12 ms), over 90,000 mostly were (about 23 ms). The
+  transparent pass also grew in stretches (0.7 to 3.8 ms on average in the
+  slow frames, up to 5 ms) for no more transparent faces, so something
+  transparent covering more of the screen, likely the river: a second cost
+  to look at. That trace had no camera, so its slow stretches can't be
+  placed; the trace now has one.
+- 2026-11-29, opt-meshing (the user's play again, with the camera in the
+  trace, same settings): the slow frames are on the hill east of the
+  spawn, two costs. Walking around the spawn meadow (y 70-77) frames were
+  12-14 ms. Climbing east from about x 200 (y 84 to 110) nearly every
+  frame was over 20 ms. (1) The sea seen from the hilltop at 217,83,-63
+  looking down 18° (yaw 331): the transparent pass 7.5-8 ms over 300
+  frames, 12.5 at worst (GPU frame 27.8), the opaque pass 9-12. Water
+  covering a third of the screen costs about as much as the turf. (2) The
+  hillside's turf seen from above at 297,108,-8 and 352,105,37: opaque
+  17-21.5 ms (24.1 at worst, GPU frame 35.4 looking down 41° at yaw 24),
+  turf tops about 110,000. Looking straight down (pitch -58) at the same
+  spot the GPU frame was 12.6-14 ms with 40,000 turf tops: the cost is the
+  turf across the slope, not the turf at your feet. Screenshots of both
+  spots (on a copy of test2Tmp) show the sea filling the middle of the
+  screen, and grass from the hilltop to the sea.
+- 2026-11-29, opt-meshing (built, the user's pick: fewer turf layers seen
+  steeply, cautious line): where the view meets a block's grass from more
+  than 35° above (`grass.wgsl`'s `turfSteepSlope`, measured from the eye
+  to the top of the tallest layer), `vs_turf` leaves out layers 5 and 1 and
+  layers 7 and 3 each walk four layers down (`shell.z` -3). Decided per
+  block in the shader: a first try per chunk on the CPU (the chunk's
+  highest grass, its farthest corner) caught almost nothing on a slope
+  (1,379 of 74,000 tops at the hill spot, 12,666 even at 20°).
+  `OURCRAFT_TURF_STEEP=0` kept four layers. **Reverted the same day, the
+  user's call after the timing below:** under 2% wasn't worth the branch.
+  Timed, standing still, test2Tmp
+  copies, 1920x1080 borderless, vsync off, no cap, 1800 frames after 900:
+  hovering at 179,110,-26 the GPU frame 27.18 to 26.95 ms (opaque 20.73 to
+  20.47); the hill at 352,105,37 looking 41° down 34.81 to 34.25 (opaque
+  24.24 to 23.70). Under 2%. Screenshots: the meadow at noise level (648
+  pixels changed), the two overlooks about 34,000-46,000 pixels changed,
+  the same at full size to the eye.
+- Same work, why it saved so little: layers are the turf's cost, but not
+  the steep ones. With every far block on two layers (a test edit) the
+  hover's opaque pass is 15.46 ms, on one layer 10.55, against 20.73 on
+  four: about 2.5 ms a layer. Seen from steeply above, the top layer covers
+  nearly every pixel and the depth test throws the layers under it away
+  before they are shaded; the layers that cost are on turf seen low, where
+  the view goes through one layer's gaps to the next. So the expensive
+  turf is the shallow-angle turf an overlook puts across the screen. Every
+  far block on two layers saves 5.3 ms hovering but only 0.45 ms on the
+  spawn meadow (GPU frame 15.13 to 14.69), and changes the look of all the
+  turf (167,000-331,000 pixels at the overlooks, 40,000 on the meadow);
+  not built, for the user to judge.
+- This corrects O15's third learning: the wall clock over the GPU's mean
+  there was the GPU's 120-reading mean being of the walk's end, past the
+  meadow, not something besides the GPU.
+- What could come next (the user picks; nothing changed yet): (1) the
+  turf's cost from above: fewer layers where the view is steep (from above
+  the layers stand nearly on each other and the strand walk is short), or
+  drawn by its share of the screen; (2) a walk that keeps to the ground
+  (the O1 walk at y=110 measures an overlook, which a player on a hill or
+  flying does see, but more often than a walker would), keeping the y=110
+  walk as the turf's worst case; (3) on the CPU side, fewer full-screen
+  passes (merged into one encoder where they share targets), about 1 ms a
+  frame, which only matters once the GPU isn't the limit.
+
 ---
 
 ## Track B: `opt-culling`
@@ -292,7 +816,13 @@ it. The second part changes the arena layout, so agree on it with track A.
 **Done when.** O0's "drawn" count drops when looking at the sky or down, the
 frame is the same.
 
-**Learnings.** _None yet._
+**Learnings.**
+
+- 2026-11-29, opt-meshing (from O15): each chunk's lowest and highest y
+  are kept in `ChunkRange::minY/maxY` (`setChunkFaces` in `wgpuWorld.cpp`,
+  from the opaque faces, merged and half-detail ones included), and the
+  shadow casters are culled by them. The camera's culling (`renderer.cpp`)
+  doesn't use them yet: that, and the sections, are still this item's.
 
 ### O7. Frustum culling on the GPU
 
@@ -376,7 +906,11 @@ over each other. FastNoiseSIMD objects are shared in `WorldGenerator`.
 **Done when.** The byte test passes, and O0's "chunks generated per
 second" goes up on a scripted fast walk (`OURCRAFT_WALK`) in a fresh world.
 
-**Learnings.** _None yet._
+**Learnings.**
+
+- 2026-11-29, opt-meshing (measured in O0): a new chunk takes about 8 ms to
+  generate (7.9 to 8.5 ms on two walks), so one thread makes at most about
+  120 a second. Loading a saved one takes about 0.45 ms.
 
 ### O10. Structures decided from the height map, before the chunks
 
@@ -533,4 +1067,50 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
-_None yet._
+- **The turf's layers cost where they are seen low, not from above.** Each
+  layer is about 2.5 ms when an overlook fills the screen with turf, but
+  seen steeply the depth test already drops the hidden layers; cutting
+  those saved under 2%. Only fewer layers everywhere far (5 ms at an
+  overlook, 0.45 on the meadow) helps, at a cost to the look. The steep
+  cut was reverted. (O16)
+- **The O1 walk's slow frames are the turf seen from above.** The walk holds
+  the camera 40 blocks over the meadow, where the turf covers most of the
+  screen: opaque 21 ms hovering against 9 on the ground, the CPU's part of
+  the frame about 5 ms either way. Check where the camera is before
+  blaming motion, and read per-frame GPU times, not a mean of the last
+  readings. (O16; corrects O15's walk line)
+
+- **On this Mac a pass's GPU timestamp doesn't isolate its cost.** Shadow
+  maps drawn with no fragment stage fell from 3.0 to 1.2 ms, the opaque
+  pass grew by 1.6, and the frame moved 0.2 ms. Judge by the GPU frame and
+  the frame times. (O15)
+- **The near shadow map drew four times the casters it needed:** culling
+  them by each chunk's real height, and not past the receivers on the side
+  away from the sun, cut its faces by about 70% at a morning sun (the
+  middle map's by about 13%), with the same look, but saved only 0.25 ms:
+  the shadow passes cost per pixel, not per face. (O15, for O6)
+- **A merged face can't share its depth with a decal drawn on it.** Grass
+  edge decals flickered over merged path tops; tops that may get one now
+  stay unmerged. Keep this in mind for O3 and any face drawn on another.
+  (O2)
+- **Shadows 0 and 1 cost about a quarter of the GPU frame every frame;**
+  the far map's redraw adds 2 ms once a second and isn't behind the slow
+  frames. (O15)
+- **Merging took about 5% off the frame** (17.5 to 16.6 ms at test2's still
+  scene). (O2)
+- **Merging only identical faces cuts a quarter of the faces** in test2's
+  hilly land, and the far shadow cascade as much. The AO pattern blocks
+  most of the rest. (O2)
+- **The binary greedy demo solves less than our faces need.** It merges by
+  block type and AO only, has no textures, no LOD and no stale-result check.
+  Ours must also match texture, colour, light and flags, repeat the texture
+  by hand, and find room for a size in the 16-byte face. (O2, O3)
+- **Frames on this Mac aren't limited by the CPU's chunk work.** Taking all
+  bakes off the frame cut the bake step from 1.09 to 0.13 ms (median) but
+  the frame only from 16.5 to 16.2 ms at 1920x1080. Look at the GPU next
+  (O2's fewer faces, O6 to O8's culling). (O1)
+- **Bakes now run on workers,** so bake speed shows as how fast land fills
+  in, not as frame time. (O1)
+- **A new chunk takes about 8 ms to generate,** on one thread. (O0, for O9)
+- **Compare runs by face counts in a still, loaded scene,** not by the last
+  frame's draw count, and allow a few faces of drift. (O0)

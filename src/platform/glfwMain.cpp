@@ -1,3 +1,4 @@
+#include <frameTrace.h>
 #include <GLFW/glfw3.h>
 #include <stb_image/stb_image.h>
 #include <stb_truetype/stb_truetype.h>
@@ -719,7 +720,10 @@ int main()
 	#pragma region game logic
 
 		// The frame must be open before gameLogic: wgpu2d's flush records into it.
-		wgpuWindow::beginFrame();
+		{
+			frameTrace::Scope traced(frameTrace::acquire);
+			wgpuWindow::beginFrame();
+		}
 
 		playScriptedInput(wind);
 
@@ -804,6 +808,7 @@ int main()
 	#pragma region window stuff
 
 
+		frameTrace::begin(frameTrace::present);
 		PL::Profiler pl;
 		pl.start();
 
@@ -823,6 +828,7 @@ int main()
 		pl.start();
 		wgpuWindow::endFrame();
 		pl.end();
+		frameTrace::end(frameTrace::present);
 
 		// Roadmap F5: the frame cap. Each frame is held to the next tick of
 		// a steady clock (the last tick plus a period), so frames are even
@@ -862,6 +868,7 @@ int main()
 		
 
 		glfwPollEvents();
+		frameTrace::endFrame();
 
 	#pragma endregion
 

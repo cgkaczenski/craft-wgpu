@@ -69,6 +69,11 @@ struct ChunkSystem
 
 	void setChunkAndNeighboursFlagDirtyFromBlockPos(int x, int z);
 
+	// Optimization roadmap O1: the player changed the block at x, z: its
+	// chunk (and the neighbour beside it, for a block on the chunk's edge)
+	// bakes in this frame even when chunks bake alongside the frames.
+	void markChunkEditedFromBlockPos(int x, int z);
+
 	void init(int squareDistance);
 
 	void changeRenderDistance(int squareDistance, bool notifyServer);
@@ -164,3 +169,13 @@ bool isChunkInRadius(glm::ivec2 playerPos, glm::ivec2 chunkPos, int squareSize);
 // (the LOD strength setting, or OURCRAFT_LOD_STRENGTH): beyond it they are
 // baked at half detail. -1 when every chunk is full detail.
 int lodFullDetailChunks();
+
+// Optimization roadmap O0: what the chunk bakes cost the frames, printed at
+// shutdown as one "chunk bakes:" line (chunks baked by the main thread and
+// by the workers, and the milliseconds the frame spent in the bake step and
+// waiting on the workers).
+void printChunkBakeStats();
+
+// O1: stops the threads that bake chunks alongside the frames (at the end of
+// a game; they start again with the next).
+void stopAsyncChunkBaking();

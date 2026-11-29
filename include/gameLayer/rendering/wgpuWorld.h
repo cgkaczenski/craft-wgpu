@@ -287,6 +287,13 @@ namespace wgpuWorld
 	void setBlockTextures(const std::vector<uint64_t> &slots,
 		const std::unordered_map<unsigned int, std::vector<unsigned int>> &spanned);
 
+	// Optimization roadmap O2: whether a face's texture index (a slot of
+	// setBlockTextures) is a texture that spans several blocks
+	// (chunkFaces.wgsl's spannedLayer picks its slice per block), so its
+	// faces aren't merged. False until the textures are set. Safe to call
+	// from the bake threads.
+	bool textureSlotSpansBlocks(int slot);
+
 	// A chunk's opaque faces, 4 ints each, exactly as Chunk::bake made them
 	// for OpenGL. Replaces what the chunk had; an empty vector frees it.
 	void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces);
@@ -322,6 +329,9 @@ namespace wgpuWorld
 		// space (-1..1 deep) from world coordinates. Nearest cascade first.
 		int shadows = 0;
 		glm::dmat4 shadowCascades[3] = { glm::dmat4(1.0), glm::dmat4(1.0), glm::dmat4(1.0) };
+		// O15: each cascade's box for culling its casters, as shadowCascades
+		// but ending just past the receivers on the side away from the sun.
+		glm::dmat4 shadowCasterBoxes[3] = { glm::dmat4(1.0), glm::dmat4(1.0), glm::dmat4(1.0) };
 		// Whether the far cascade's map is drawn again this frame. Renderer
 		// keeps it between (its shadows hardly change from frame to frame),
 		// and shadowCascades[2] is then the matrix it was drawn with.

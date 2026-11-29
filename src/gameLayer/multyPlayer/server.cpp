@@ -133,6 +133,7 @@ void closeServer()
 		hostedWorldPath.clear();
 
 		closeEnetListener();
+		printChunkGenerationStats();
 
 
 		//close loop

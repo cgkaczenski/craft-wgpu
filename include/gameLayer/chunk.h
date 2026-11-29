@@ -162,6 +162,11 @@ struct Chunk
 	DECLARE_FLAG(NeighbourToFrontRight, 9);
 	DECLARE_FLAG(DontDrawYet, 10);
 	DECLARE_FLAG(Culled, 11);
+	// Optimization roadmap O1: a worker is baking a copy of this chunk (it
+	// is not handed out again until the result is in), and: the player
+	// edited a block here this frame, so it bakes in the frame, as before.
+	DECLARE_FLAG(Baking, 12);
+	DECLARE_FLAG(BakeNow, 13);
 
 
 	void clear()
@@ -244,5 +249,11 @@ struct Chunk
 
 #undef DECLARE_FLAG
 
-
-
+// Optimization roadmap O2: whether bakes merge a chunk's matching block
+// faces into rectangles (Chunk::bake's mergeFaces). The greedyMeshing
+// setting, off while the PSX look is on; Renderer sets it each frame and
+// rebakes the loaded chunks when it changes. Safe from the bake threads.
+void setGreedyMeshingActive(bool on);
+bool greedyMeshingActive();
+// O2's counts since the last call, for the shutdown log.
+void printGreedyMeshingStats();

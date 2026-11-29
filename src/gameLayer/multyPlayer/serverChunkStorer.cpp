@@ -9,6 +9,37 @@
 #include <algorithm>
 #include <multyPlayer/doHittingThings.h>
 #include <gameplay/lootTables.h>
+#include <atomic>
+#include <chrono>
+
+// Optimization roadmap O0: the server's chunk counts and times (see
+// printChunkGenerationStats). Atomics: the server's thread adds, the main
+// thread prints.
+namespace
+{
+	std::atomic<uint64_t> chunksGenerated{0}, chunksLoaded{0};
+	std::atomic<uint64_t> generateMicros{0}, loadMicros{0}, structureMicros{0};
+	std::atomic<int64_t> firstChunkMicros{-1}, lastChunkMicros{-1};
+
+	int64_t nowMicros()
+	{
+		return std::chrono::duration_cast<std::chrono::microseconds>(
+			std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+}
+
+void printChunkGenerationStats()
+{
+	const uint64_t generated = chunksGenerated.exchange(0), loaded = chunksLoaded.exchange(0);
+	const double genMs = generateMicros.exchange(0) / 1000.0, loadMs = loadMicros.exchange(0) / 1000.0;
+	const double structMs = structureMicros.exchange(0) / 1000.0;
+	const int64_t first = firstChunkMicros.exchange(-1), last = lastChunkMicros.exchange(-1);
+	const double spanS = (first >= 0 && last > first) ? (last - first) / 1e6 : 0.0;
+	std::cout << "server chunks: " << generated << " generated (" << genMs << " ms, "
+		<< (generated ? genMs / generated : 0.0) << " ms each), " << loaded << " loaded from disk ("
+		<< loadMs << " ms), structures and ghost blocks " << structMs << " ms; "
+		<< (generated + loaded) << " chunks over " << spanS << " s from the first to the last\n";
+}
 
 template<class T>
 void genericCheckEntitiesForCollisions(T &container, std::vector<ColidableEntry> &ret, glm::dvec3 position,
@@ -201,6 +232,7 @@ SavedChunk *ServerChunkStorer::getOrCreateChunk(int posX, int posZ,
 	newCreatedChunks.reserve(10);
 	newCreatedOrLoadedChunks.reserve(10);
 
+	const int64_t loadStart = nowMicros();
 	if (worldSaver.loadChunk(rez->chunk))
 	{
 		//we managed to load the chunk
@@ -218,13 +250,18 @@ SavedChunk *ServerChunkStorer::getOrCreateChunk(int posX, int posZ,
 			rez->otherData.dirty = true;
 			rez->otherData.dirtyBlockData = true;
 		}
+		chunksLoaded++;
+		loadMicros += (uint64_t)(nowMicros() - loadStart);
 	}
 	else
 	{
 		//create new chunk!
 		if (wasGenerated) { *wasGenerated = true; }
 
+		const int64_t generateStart = nowMicros();
 		generateChunk(rez->chunk, wg, structureManager, biomesManager, newStructures);
+		chunksGenerated++;
+		generateMicros += (uint64_t)(nowMicros() - generateStart);
 		rez->otherData.dirty = true;
 
 		newCreatedChunks[glm::ivec2{posX, posZ}] = rez;
@@ -237,6 +274,8 @@ SavedChunk *ServerChunkStorer::getOrCreateChunk(int posX, int posZ,
 
 
 #pragma region place previous ghost blocks
+
+	const int64_t structureStart = nowMicros();
 
 	for (auto &c : newCreatedOrLoadedChunks)
 	{
@@ -255,6 +294,14 @@ SavedChunk *ServerChunkStorer::getOrCreateChunk(int posX, int posZ,
 	for (auto &s : newStructures)
 	{
 		generateStructure(s, structureManager, newCreatedOrLoadedChunks, sendNewBlocksToPlayers, 0);
+	}
+
+	{
+		const int64_t now = nowMicros();
+		structureMicros += (uint64_t)(now - structureStart);
+		int64_t expected = -1;
+		firstChunkMicros.compare_exchange_strong(expected, loadStart);
+		lastChunkMicros = now;
 	}
 
 #pragma endregion

@@ -322,6 +322,18 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		0, 10, Colors_White, programData.ui.buttonTexture, Colors_Gray,
 		programData.ui.buttonTexture, Colors_White);
 
+	programData.ui.menuRenderer.toggleOptions("Chunk building: ", "in the frame|alongside",
+		&getShadingSettings().asyncChunkBaking, true, Colors_White, 0, programData.ui.buttonTexture,
+		Colors_Gray,
+		"Where chunks are built\n-In the frame: each frame waits for the chunks it builds.\n\
+-Alongside: the extra threads build chunks while frames go on; new land shows a frame or two later. Needs at least one extra thread.");
+
+	programData.ui.menuRenderer.toggleOptions("Greedy meshing: ", "off|on",
+		&getShadingSettings().greedyMeshing, true, Colors_White, 0, programData.ui.buttonTexture,
+		Colors_Gray,
+		"How chunks are built\n-Off: one face per block side.\n\
+-On: matching faces side by side are merged into one, so there are fewer to draw. Off while the PSX look is on.");
+
 	displayTexturePacksSettingsMenuButton(programData);
 
 #pragma region SSR
@@ -1099,6 +1111,20 @@ int viewDistanceInEffect()
 	return shadingSettings.viewDistance;
 }
 
+bool asyncChunkBakingInEffect()
+{
+	static const int environment = environmentInt("OURCRAFT_ASYNC_BAKE", -1);
+	if (environment >= 0) { return environment != 0; }
+	return shadingSettings.asyncChunkBaking != 0;
+}
+
+bool greedyMeshingSettingInEffect()
+{
+	static const int environment = environmentInt("OURCRAFT_GREEDY", -1);
+	if (environment >= 0) { return environment != 0; }
+	return shadingSettings.greedyMeshing != 0;
+}
+
 int lodStrengthInEffect()
 {
 	static const int environment = environmentInt("OURCRAFT_LOD_STRENGTH", -1);
@@ -1158,6 +1184,8 @@ void saveShadingSettings()
 	SET_INT(viewDistance);
 	SET_INT(lodStrength);
 	SET_INT(workerThreadsForBaking);
+	SET_INT(asyncChunkBaking);
+	SET_INT(greedyMeshing);
 	SET_INT(tonemapper);
 	SET_INT(shadows);
 	SET_INT(waterType);
@@ -1312,6 +1340,8 @@ void loadShadingSettings()
 		GET_INT(viewDistance);
 		GET_INT(lodStrength);
 		GET_INT(workerThreadsForBaking);
+		GET_INT(asyncChunkBaking);
+		GET_INT(greedyMeshing);
 		GET_INT(tonemapper);
 		GET_INT(shadows);
 		GET_INT(waterType);
@@ -2147,6 +2177,8 @@ void ShadingSettings::normalize()
 	underwaterDarkenDistance = glm::clamp(underwaterDarkenDistance, 0.f, 40.f);
 	fogGradientUnderWater = glm::clamp(fogGradientUnderWater, 0.f, 32.f);
 	workerThreadsForBaking = glm::clamp(workerThreadsForBaking, 0, 10);
+	asyncChunkBaking = glm::clamp(asyncChunkBaking, 0, 1);
+	greedyMeshing = glm::clamp(greedyMeshing, 0, 1);
 	lodStrength = glm::clamp(lodStrength, 0, 5);
 
 	bloomTresshold = glm::clamp(bloomTresshold, 0.1f, 1.f);

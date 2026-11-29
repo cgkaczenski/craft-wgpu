@@ -30,6 +30,7 @@
 // pass), the block-breaking crack decal and GyzmosRenderer's lines (the
 // block-selection outline), each in a pass of its own after the world.
 
+#include <frameTrace.h>
 #include "rendering/wgpuWorld.h"
 #include "rendering/camera.h"
 #include "chunk.h"
@@ -49,6 +50,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <initializer_list>
@@ -60,6 +62,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sstream>
 #include <cstdint>
 #include <iostream>
 #include <iterator>
@@ -74,6 +77,12 @@ namespace wgpuWorld
 
 namespace
 {
+	// O2: which texture slots span several blocks (textureSlotSpansBlocks).
+	std::atomic<const std::vector<uint8_t> *> spannedSlots{nullptr};
+	// O15: which texture slots are fully opaque in every layer they use
+	// (buildBlockTextures, read back once at load), so a block face with one
+	// can go into the shadow maps without the alpha test.
+	std::atomic<const std::vector<uint8_t> *> solidSlots{nullptr};
 	// Must match the WGSL Uniforms struct in world.wgsl, member for member:
 	// every member is 16-byte aligned, so there is no padding.
 	struct Uniforms
@@ -419,6 +428,17 @@ namespace
 		// Roadmap P2: the tufts (the far grass cards) at the end of the
 		// range, which a chunk past their end draws without.
 		uint32_t tuftFaces = 0;
+		// O15: the faces at the start of the range that the shadow maps
+		// draw with no fragment stage (setChunkFaces puts them first): block
+		// faces whose texture has no clear texel, so the alpha test can't
+		// discard any of them.
+		uint32_t solidFaces = 0;
+		// O15: the lowest and highest y its faces reach, with a block's
+		// margin (setChunkFaces), for culling the shadow casters by what is
+		// in the column rather than the whole of it. Only the opaque ranges
+		// (w.chunks) set them.
+		float minY = 0;
+		float maxY = CHUNK_HEIGHT + 1;
 	};
 
 	struct World
@@ -570,7 +590,10 @@ namespace
 		TextureView boundShadowViews[shadowCascades] = {}; // not owned
 		BindGroup shadowPassBindGroup = nullptr;
 		RenderPipeline shadowPipelines[shadowCascades] = {};
+		// O15: the same with no fragment stage, for each range's solidFaces.
+		RenderPipeline shadowSolidPipelines[shadowCascades] = {};
 		uint64_t lastShadowFaces[shadowCascades] = {};
+		uint64_t lastShadowSolidFaces[shadowCascades] = {}; // O15: of those, drawn with no fragment stage
 		// The far cascade's map holds what Lighting::shadowCascades[2] drew
 		// (false until drawn, and once the maps are new or shadows were off).
 		bool farShadowValid = false;
@@ -997,6 +1020,10 @@ namespace
 		// Roadmap F0: every timed frame's interval, for the percentiles and
 		// the frames that missed a refresh (a mean hides the pacing).
 		std::vector<float> frameMs;
+		// O15: per timed frame (as frameMs), whether the far shadow map was
+		// redrawn in it.
+		std::vector<uint8_t> frameFarRedraw;
+		bool farRedrawThisFrame = false;
 
 		// The last frame's numbers, printed at shutdown.
 		uint32_t lastDrawCalls = 0;
@@ -1023,6 +1050,8 @@ namespace
 			const char *names[timerPasses] = {};      // each pass's group (static strings)
 			uint32_t count = 0;
 			std::chrono::steady_clock::time_point cpuTime = {};
+			bool farRedraw = false;                   // O15: the far shadow map was redrawn this frame
+			uint64_t traceFrame = 0;                  // O16: frameTrace's frame it was recorded in
 		};
 		bool timerWanted = false;                     // setGpuTiming
 		QuerySet timerSet = nullptr;
@@ -1145,6 +1174,7 @@ namespace
 	// their offsets, so nothing else changes.
 	bool growArena(uint64_t neededFaces)
 	{
+		frameTrace::count(frameTrace::arenaGrows);
 		Limits limits = Default;
 		wgpuDevice().getLimits(&limits);
 		const uint64_t maxFaces = limits.maxBufferSize / faceBytes;
@@ -1624,14 +1654,15 @@ namespace
 		constant.key = StringView("passMode");
 		constant.value = (double)p.passMode;
 
+		// O15: no fragment entry, no fragment stage (depth only).
 		FragmentState fragment = Default;
 		fragment.module = module;
-		fragment.entryPoint = StringView(p.fragmentEntry);
+		fragment.entryPoint = StringView(p.fragmentEntry ? p.fragmentEntry : "");
 		fragment.constantCount = p.passMode >= 0 ? 1 : 0;
 		fragment.constants = p.passMode >= 0 ? &constant : nullptr;
 		fragment.targetCount = targetCount;
 		fragment.targets = targetCount ? targets : nullptr;
-		desc.fragment = &fragment;
+		desc.fragment = p.fragmentEntry ? &fragment : nullptr;
 
 		desc.multisample.count = 1;
 		desc.multisample.mask = 0xFFFFFFFFu;
@@ -1847,6 +1878,8 @@ namespace
 			shadow.fragmentEntry = "fs_depth";
 			shadow.targets = ColorTargets::None;
 			w.shadowPipelines[i] = createFacePipeline(module, shadow);
+			shadow.fragmentEntry = nullptr;
+			w.shadowSolidPipelines[i] = createFacePipeline(module, shadow);
 		}
 
 		// Both with the frame group as well: the fog reads the sky in it.
@@ -2712,6 +2745,7 @@ namespace
 			if (w.timerStates[k] == World::Readback::Idle) { w.timerSlot = (int)k; break; }
 		}
 		w.timerNow.cpuTime = std::chrono::steady_clock::now();
+		w.timerNow.traceFrame = frameTrace::frameIndex();
 	}
 
 	// The next pass's timestamp writes, for its descriptor: nullptr when the
@@ -2800,7 +2834,15 @@ namespace
 		}
 		if (last <= first) { return; }
 		addTiming("frame", (double)(last - first) * w.timerNsPerTick * 1e-6);
-		for (uint32_t g = 0; g < groups; g++) { addTiming(names[g], sums[g]); }
+		frameTrace::gpuFrame(frame.traceFrame, (double)(last - first) * w.timerNsPerTick * 1e-6);
+		// O15: the frames that redrew the far shadow map, and the rest.
+		addTiming(frame.farRedraw ? "frame, far shadow redrawn" : "frame, far shadow kept",
+			(double)(last - first) * w.timerNsPerTick * 1e-6);
+		for (uint32_t g = 0; g < groups; g++)
+		{
+			addTiming(names[g], sums[g]);
+			frameTrace::gpuPass(frame.traceFrame, names[g], sums[g]);
+		}
 		w.timerReadings++;
 
 		// The clock check: ticks gone by against the CPU's time, from the
@@ -3622,6 +3664,14 @@ namespace
 			}
 			layerOfSlot[slot] = found->second | (span << 24);
 		}
+		// O2: the spans, for the bake threads (textureSlotSpansBlocks). A
+		// new table replaces the old, which is left (a texture pack change
+		// is rare, and a bake may still be reading it).
+		{
+			auto *spans = new std::vector<uint8_t>(layerOfSlot.size());
+			for (size_t slot = 0; slot < layerOfSlot.size(); slot++) { (*spans)[slot] = (layerOfSlot[slot] >> 24) > 1; }
+			spannedSlots.store(spans);
+		}
 
 		Limits limits = Default;
 		wgpuDevice().getLimits(&limits);
@@ -3734,7 +3784,9 @@ namespace
 		downsampleLayout.release();
 
 		// The last level again, as each picture's alpha-weighted mean from
-		// level 0 (pictureMean in the world's shaders).
+		// level 0 (pictureMean in the world's shaders), and (O15) whether
+		// each layer is fully opaque.
+		Buffer solidBuffer = nullptr, solidRead = nullptr;
 		{
 			BindGroupLayout meanLayout = w.meanPipeline.getBindGroupLayout(0);
 			TextureView full = makeArrayView(0, 1, 0, layers, TextureViewDimension::_2DArray,
@@ -3743,17 +3795,31 @@ namespace
 				TextureUsage::StorageBinding, "block texture mean level");
 			views.push_back(full);
 			views.push_back(last);
-			BindGroupEntry entries[2];
+			BufferDescriptor solidDesc = Default;
+			solidDesc.label = StringView("block texture solid layers");
+			solidDesc.size = std::max<uint64_t>(layers, 1) * sizeof(uint32_t);
+			solidDesc.usage = BufferUsage::Storage | BufferUsage::CopySrc;
+			solidDesc.mappedAtCreation = false;
+			solidBuffer = wgpuDevice().createBuffer(solidDesc);
+			solidDesc.label = StringView("block texture solid layers read");
+			solidDesc.usage = BufferUsage::MapRead | BufferUsage::CopyDst;
+			solidRead = wgpuDevice().createBuffer(solidDesc);
+			BindGroupEntry entries[3];
 			entries[0] = Default;
 			entries[0].binding = 4;
 			entries[0].textureView = full;
 			entries[1] = Default;
 			entries[1].binding = 5;
 			entries[1].textureView = last;
+			entries[2] = Default;
+			entries[2].binding = 6;
+			entries[2].buffer = solidBuffer;
+			entries[2].offset = 0;
+			entries[2].size = solidDesc.size;
 			BindGroupDescriptor groupDesc = Default;
 			groupDesc.label = StringView("block texture mean");
 			groupDesc.layout = meanLayout;
-			groupDesc.entryCount = 2;
+			groupDesc.entryCount = 3;
 			groupDesc.entries = entries;
 			BindGroup group = wgpuDevice().createBindGroup(groupDesc);
 			groups.push_back(group);
@@ -3764,10 +3830,59 @@ namespace
 		}
 
 		pass.end();
+		if (solidBuffer && solidRead)
+		{
+			encoder.copyBufferToBuffer(solidBuffer, 0, solidRead, 0, std::max<uint64_t>(layers, 1) * sizeof(uint32_t));
+		}
 		CommandBufferDescriptor commandDesc = Default;
 		commandDesc.label = StringView("world block textures");
 		CommandBuffer commands = encoder.finish(commandDesc);
 		wgpuQueue().submit(1, &commands);
+		// O15: wait for the solid layers (once, at load) and turn them into
+		// the slots' table: a slot is solid if every layer it uses is (a
+		// spanned texture's slices included).
+		if (solidRead)
+		{
+			struct Wait { bool done = false, ok = false; } wait;
+			WGPUBufferMapCallbackInfo info = {};
+			info.mode = WGPUCallbackMode_AllowProcessEvents;
+			info.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void *target, void *)
+			{
+				Wait &w = *static_cast<Wait *>(target);
+				w.done = true;
+				w.ok = status == WGPUMapAsyncStatus_Success;
+			};
+			info.userdata1 = &wait;
+			const size_t bytes = std::max<size_t>(layers, 1) * sizeof(uint32_t);
+			wgpuBufferMapAsync(solidRead, WGPUMapMode_Read, 0, bytes, info);
+			for (int i = 0; i < 100 && !wait.done; i++) { wgpuDevicePoll(wgpuDevice(), true, nullptr); }
+			if (wait.ok)
+			{
+				const uint32_t *solid = static_cast<const uint32_t *>(wgpuBufferGetConstMappedRange(solidRead, 0, bytes));
+				auto *slots = new std::vector<uint8_t>(layerOfSlot.size());
+				size_t solidLayerCount = 0;
+				for (uint32_t l = 0; l < layers && solid; l++) { solidLayerCount += solid[l] != 0; }
+				for (size_t slot = 0; slot < layerOfSlot.size() && solid; slot++)
+				{
+					const uint32_t base = layerOfSlot[slot] & 0xFFFFFFu;
+					const uint32_t span = std::max<uint32_t>(layerOfSlot[slot] >> 24, 1);
+					bool all = true;
+					for (uint32_t l = base; l < base + span * span; l++) { all = all && l < layers && solid[l] != 0; }
+					(*slots)[slot] = all;
+				}
+				wgpuBufferUnmap(solidRead);
+				solidSlots.store(slots); // the old table is left, as spannedSlots'
+				std::cout << "WebGPU world block textures: " << solidLayerCount << " of " << layers
+					<< " layers fully opaque (O15: their block faces cast shadows with no fragment stage)\n";
+			}
+			else
+			{
+				std::cout << "WebGPU world block textures: couldn't read which layers are opaque; "
+					"every shadow face keeps the alpha test\n";
+			}
+		}
+		if (solidBuffer) { solidBuffer.release(); }
+		if (solidRead) { solidRead.release(); }
 		commands.release();
 		pass.release();
 		encoder.release();
@@ -6549,6 +6664,7 @@ namespace
 			&w.flowerCountPipeline };
 		for (RenderPipeline *pipeline : pipelines) { onPipeline(*pipeline); }
 		for (RenderPipeline &pipeline : w.shadowPipelines) { onPipeline(pipeline); }
+		for (RenderPipeline &pipeline : w.shadowSolidPipelines) { onPipeline(pipeline); }
 		for (RenderPipeline &pipeline : w.viewPipelines) { onPipeline(pipeline); }
 
 		PipelineLayout *const layouts[] = {
@@ -6746,10 +6862,51 @@ void renderBlockIcons(const std::vector<BlockIcon> &icons, int size)
 	std::cout << "WebGPU world: drew " << drawn << " of " << icons.size() << " block icons\n";
 }
 
-void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
+bool textureSlotSpansBlocks(int slot)
+{
+	const std::vector<uint8_t> *spans = spannedSlots.load();
+	return spans && slot >= 0 && slot < (int)spans->size() && (*spans)[slot];
+}
+
+void setChunkFaces(const Chunk *chunk, const std::vector<int> &bakedFaces)
 {
 	if (!wgpuDevice()) { return; }
+	frameTrace::Scope traced(frameTrace::upload);
+	frameTrace::count(frameTrace::chunksUploaded);
+	frameTrace::count(frameTrace::facesUploaded, bakedFaces.size() / 4);
+
+	// O15: the faces the shadow maps can draw with no fragment stage go
+	// first, the rest after in their order (so the tufts stay last). Such a
+	// face is a block face (a cube's, merged or not, or a half-detail one's),
+	// not a grass sprite (which dissolves), with a texture slot that is
+	// opaque in every texel (solidSlots).
+	const std::vector<uint8_t> *solid = solidSlots.load();
+	std::vector<int> sorted;
+	uint32_t solidCount = 0;
+	if (solid)
+	{
+		sorted.reserve(bakedFaces.size());
+		auto isSolid = [&](size_t i)
+		{
+			const int orientation = bakedFaces[i] & 0x1FFF;
+			if (!(orientation < 6 || (orientation >= 82 && orientation <= 87))) { return false; }
+			if (bakedFaces[i + 2] & ((1 << 24) | (1 << 26))) { return false; } // water, tall grass
+			const int slot = (bakedFaces[i] >> 16) & 0x7FF;
+			return slot < (int)solid->size() && (*solid)[slot] != 0;
+		};
+		for (size_t i = 0; i + 3 < bakedFaces.size(); i += 4)
+		{
+			if (isSolid(i)) { sorted.insert(sorted.end(), bakedFaces.begin() + i, bakedFaces.begin() + i + 4); }
+		}
+		solidCount = (uint32_t)(sorted.size() / 4);
+		for (size_t i = 0; i + 3 < bakedFaces.size(); i += 4)
+		{
+			if (!isSolid(i)) { sorted.insert(sorted.end(), bakedFaces.begin() + i, bakedFaces.begin() + i + 4); }
+		}
+	}
+	const std::vector<int> &faces = solid ? sorted : bakedFaces;
 	placeFaces(w.chunks, chunk, faces);
+	if (auto placed = w.chunks.find(chunk); placed != w.chunks.end()) { placed->second.solidFaces = solidCount; }
 
 	// The turf's faces: the grass tops (flag bit 3 of the y's flag byte, bit
 	// 27 of the int: chunkFaces.wgsl's bladeGroundFlag), a cube's top
@@ -6760,7 +6917,20 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 		{
 			const int orientation = faces[i] & 0x1FFF;
 			if ((faces[i + 2] & (1 << 27)) == 0 || (orientation != 2 && orientation != 84)) { continue; }
-			tops.insert(tops.end(), faces.begin() + i, faces.begin() + i + 4);
+			// O2: a merged top (Chunk::bake's mergeFaces) goes back to one
+			// face per block here, so the turf over it is as before: x by z
+			// blocks (half detail: of 2), its size bits cleared.
+			const int size = ((faces[i + 2] >> 8) & 0x3F) | (((faces[i] >> 13) & 7) << 6);
+			if (size == 0) { tops.insert(tops.end(), faces.begin() + i, faces.begin() + i + 4); continue; }
+			const int unit = orientation == 84 ? 2 : 1;
+			for (int a = 0; a <= (size & 0xF); a++)
+				for (int b = 0; b <= (size >> 4); b++)
+				{
+					tops.push_back(faces[i] & ~(7 << 13));
+					tops.push_back(faces[i + 1] + a * unit);
+					tops.push_back(faces[i + 2] & ~(0x3F << 8));
+					tops.push_back(faces[i + 3] + b * unit);
+				}
 		}
 		placeFaces(w.turfChunks, chunk, tops);
 	}
@@ -6776,6 +6946,43 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 	auto it = w.chunks.find(chunk);
 	if (it == w.chunks.end()) { return; }
 	const size_t count = faces.size() / 4;
+
+	// O15: how high and low the faces reach. A face's y is its block's
+	// (blocks are centred on whole numbers). A merged side face (O2) reaches
+	// its height in blocks up; half detail (82-87) works in pairs of blocks
+	// from its y; any other shape (plants, models, swaying leaves) gets a
+	// few blocks above its block.
+	{
+		int low = CHUNK_HEIGHT, high = 0;
+		for (size_t i = 0; i < count; i++)
+		{
+			const int orientation = faces[i * 4] & 0x1FFF;
+			const int y = faces[i * 4 + 2] & 0xFF;
+			const int size = ((faces[i * 4 + 2] >> 8) & 0x3F) | (((faces[i * 4] >> 13) & 7) << 6);
+			const int tall = (size >> 4) + 1;
+			int bottom = y, top = y + 3;
+			if (orientation < 6)
+			{
+				const bool side = orientation != 2 && orientation != 3;
+				top = side ? y + tall - 1 : y;
+			}
+			else if (orientation >= 82 && orientation <= 87)
+			{
+				const int k = orientation - 82;
+				const bool side = k != 2 && k != 3;
+				bottom = y - 2;
+				top = y + (side ? 2 * tall : 2);
+			}
+			low = std::min(low, bottom);
+			high = std::max(high, top);
+		}
+		if (count > 0)
+		{
+			it->second.minY = (float)low - 1.f;
+			it->second.maxY = (float)high + 1.f;
+		}
+	}
+
 	auto isTuft = [&](size_t i) { return (faces[i * 4 + 2] & (1 << 26)) != 0; };
 	size_t run = 0;
 	while (run < count && isTuft(count - 1 - run)) { run++; }
@@ -6798,6 +7005,8 @@ void setChunkFaces(const Chunk *chunk, const std::vector<int> &faces)
 void setChunkTransparentFaces(const Chunk *chunk, const std::vector<int> &faces)
 {
 	if (!wgpuDevice()) { return; }
+	frameTrace::Scope traced(frameTrace::upload);
+	frameTrace::count(frameTrace::facesUploaded, faces.size() / 4);
 	placeFaces(w.transparentChunks, chunk, faces);
 }
 
@@ -7402,17 +7611,44 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	// shadows aren't shown, and most of its faces were there.
 	uint32_t shadowFirst[shadowCascades] = {};
 	uint32_t shadowCount[shadowCascades] = {};
+	// O15: each cascade's records for the faces drawn with no fragment stage
+	// (each range's solidFaces), before its other records.
+	// OURCRAFT_SHADOW_SOLID=0 draws every face with the alpha test, as before.
+	uint32_t shadowSolidFirst[shadowCascades] = {};
+	uint32_t shadowSolidCount[shadowCascades] = {};
+	static const bool solidShadows = []()
+	{
+		const char *env = std::getenv("OURCRAFT_SHADOW_SOLID");
+		return !env || std::atoi(env) != 0;
+	}();
+	std::vector<DrawArgs> alphaTested;
 	const double farShadowReach = 0.5 * (uniforms.horizonFog.x + uniforms.horizonFog.y) + 48.0;
 	// The far cascade's map is kept from an earlier frame unless Renderer
 	// asks for it again (or it holds nothing yet).
 	const bool drawFarShadow = drawShadows && (lighting.farShadowRedraw || !w.farShadowValid);
 	if (drawShadows) { w.farShadowFrames++; }
+	w.timerNow.farRedraw = drawFarShadow;
+	frameTrace::farRedraw(drawFarShadow);
+	w.farRedrawThisFrame = drawFarShadow;
+	// O15: casters culled by the box that ends just past the receivers on the
+	// side away from the sun (Lighting::shadowCasterBoxes) and by each
+	// column's own height range (ChunkRange::minY, maxY), not the whole
+	// column. OURCRAFT_SHADOW_CASTERS=0 for the map's full box and whole
+	// columns, as before.
+	static const bool tightCasters = []()
+	{
+		const char *env = std::getenv("OURCRAFT_SHADOW_CASTERS");
+		return !env || std::atoi(env) != 0;
+	}();
 	for (int i = 0; i < shadowCascades && drawShadows; i++)
 	{
 		if (i == shadowCascades - 1 && !drawFarShadow) { continue; }
-		const FrustumVolume box(lighting.shadowCascades[i]);
-		shadowFirst[i] = (uint32_t)w.drawArgs.size();
-		uint64_t faces = 0;
+		const FrustumVolume box(tightCasters ? lighting.shadowCasterBoxes[i] : lighting.shadowCascades[i]);
+		const bool solidHere = solidShadows && w.shadowSolidPipelines[i];
+		shadowSolidFirst[i] = (uint32_t)w.drawArgs.size();
+		alphaTested.clear();
+		uint64_t faces = 0, solidFaces = 0;
+		uint32_t chunksDrawn = 0;
 		for (const auto &[chunk, range] : w.chunks)
 		{
 			if (const_cast<Chunk *>(chunk)->isDontDrawYet()) { continue; }
@@ -7424,23 +7660,32 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 				if (dx * dx + dz * dz > farShadowReach * farShadowReach) { continue; }
 			}
 			AABBVolume bounds;
-			bounds.minVertex = { chunk->data.x * CHUNK_SIZE, 0, chunk->data.z * CHUNK_SIZE };
-			bounds.maxVertex = { (chunk->data.x + 1) * CHUNK_SIZE, CHUNK_HEIGHT + 1, (chunk->data.z + 1) * CHUNK_SIZE };
+			bounds.minVertex = { chunk->data.x * CHUNK_SIZE, tightCasters ? range.minY : 0.f, chunk->data.z * CHUNK_SIZE };
+			bounds.maxVertex = { (chunk->data.x + 1) * CHUNK_SIZE, tightCasters ? range.maxY : (float)(CHUNK_HEIGHT + 1),
+				(chunk->data.z + 1) * CHUNK_SIZE };
 			if (!CheckFrustumVsAABB(box, bounds)) { continue; }
 			const uint32_t drawn = w.techniques.grassShadows ? opaqueFaces(chunk, range)
 				: range.faceCount - range.tuftFaces;
 			if (drawn == 0) { continue; }
-			w.drawArgs.push_back(DrawArgs{ 4, drawn, 0, range.firstFace });
+			const uint32_t solid = solidHere ? std::min(range.solidFaces, drawn) : 0;
+			if (solid) { w.drawArgs.push_back(DrawArgs{ 4, solid, 0, range.firstFace }); }
+			if (drawn > solid) { alphaTested.push_back(DrawArgs{ 4, drawn - solid, 0, range.firstFace + solid }); }
 			faces += drawn;
+			solidFaces += solid;
+			chunksDrawn++;
 		}
+		shadowSolidCount[i] = (uint32_t)w.drawArgs.size() - shadowSolidFirst[i];
+		shadowFirst[i] = (uint32_t)w.drawArgs.size();
+		w.drawArgs.insert(w.drawArgs.end(), alphaTested.begin(), alphaTested.end());
 		shadowCount[i] = (uint32_t)w.drawArgs.size() - shadowFirst[i];
 		w.lastShadowFaces[i] = faces;
-		w.lastShadowChunks[i] = shadowCount[i];
+		w.lastShadowChunks[i] = chunksDrawn;
+		w.lastShadowSolidFaces[i] = solidFaces;
 	}
 	if (!drawShadows) { w.farShadowValid = false; }
 	if (!drawShadows)
 	{
-		for (int i = 0; i < shadowCascades; i++) { w.lastShadowFaces[i] = 0; w.lastShadowChunks[i] = 0; }
+		for (int i = 0; i < shadowCascades; i++) { w.lastShadowFaces[i] = 0; w.lastShadowChunks[i] = 0; w.lastShadowSolidFaces[i] = 0; }
 	}
 
 	// The turf's run: each visible chunk's grass tops, all seven layers
@@ -7540,6 +7785,13 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			shadowPassDesc.occlusionQuerySet = nullptr;
 			shadowPassDesc.timestampWrites = timePass(shadowPassLabels[i]);
 			RenderPassEncoder shadowPass = encoder.beginRenderPass(shadowPassDesc);
+			if (w.arena && shadowSolidCount[i])
+			{
+				shadowPass.setPipeline(w.shadowSolidPipelines[i]);
+				shadowPass.setBindGroup(0, w.shadowPassBindGroup, 0, nullptr);
+				shadowPass.setVertexBuffer(0, w.arena, 0, w.arenaFaces * faceBytes);
+				drawRecords(shadowPass, mode, shadowSolidFirst[i], shadowSolidCount[i]);
+			}
 			if (w.arena && shadowCount[i])
 			{
 				shadowPass.setPipeline(w.shadowPipelines[i]);
@@ -7961,6 +8213,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const double frameMs = std::chrono::duration<double, std::milli>(recordStart - w.lastFrameStart).count();
 		w.frameMsTotal += frameMs;
 		w.frameMs.push_back((float)frameMs);
+		w.frameFarRedraw.push_back(w.farRedrawThisFrame ? 1 : 0);
 	}
 	w.lastFrameStart = recordStart;
 
@@ -7970,6 +8223,12 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	w.lastTuftFacesTrimmed = tuftFacesTrimmed;
 	w.lastTransparentFacesDrawn = transparentFacesDrawn;
 	w.lastVisibleChunks = visibleChunks.size();
+	frameTrace::count(frameTrace::chunksVisible, visibleChunks.size());
+	frameTrace::count(frameTrace::facesDrawn, facesDrawn);
+	frameTrace::count(frameTrace::halfDetailFaces, halfDetailFaces);
+	frameTrace::count(frameTrace::transparentDrawn, transparentFacesDrawn);
+	frameTrace::count(frameTrace::turfDrawn, w.lastTurfFaces);
+	frameTrace::count(frameTrace::drawCalls, drawCalls);
 
 	if (!w.firstRenderReported && drawCalls > 0)
 	{
@@ -8563,7 +8822,17 @@ void setGrassCells(const std::vector<glm::ivec4> &cells, const GrassGroup groups
 	w.grassCells = (uint32_t)cells.size();
 }
 
-void setGpuTiming(bool on) { w.timerWanted = on; }
+void setGpuTiming(bool on)
+{
+	// O15: OURCRAFT_GPU_TIMING=1 times the passes outside the grass bench
+	// too (without its presets).
+	static const bool environment = []()
+	{
+		const char *env = std::getenv("OURCRAFT_GPU_TIMING");
+		return env && std::atoi(env) != 0;
+	}();
+	w.timerWanted = on || environment;
+}
 
 bool gpuTimingAvailable() { return w.timerSet != nullptr; }
 
@@ -8941,6 +9210,37 @@ bool reloadShaders()
 // tell them apart. With vsync a frame takes a whole number of refreshes,
 // but the CPU's clock around them wobbles (13.3 ms frames read 12 to 16),
 // so a frame counts as two refreshes from 1.5 of one and three from 2.5.
+// O15: the frames around each far shadow redraw, against the rest. A
+// frame's time here is from the frame before it started to its own start,
+// and the GPU runs a frame or two behind, so a redraw's cost can show in
+// the frames after it: each of the next four is given on its own.
+static void printFarRedrawPacing(const std::vector<float> &times, const std::vector<uint8_t> &redraw)
+{
+	if (times.size() != redraw.size() || times.empty()) { return; }
+	constexpr int after = 5;
+	std::vector<float> near[after], rest;
+	for (size_t i = 0; i < times.size(); i++)
+	{
+		int since = -1;
+		for (int k = 0; k < after && k <= (int)i; k++) { if (redraw[i - k]) { since = k; break; } }
+		if (since >= 0) { near[since].push_back(times[i]); }
+		else { rest.push_back(times[i]); }
+	}
+	auto describe = [](std::vector<float> v)
+	{
+		std::ostringstream o;
+		if (v.empty()) { o << "none"; return o.str(); }
+		std::sort(v.begin(), v.end());
+		const auto pick = [&](double p) { return v[std::min(v.size() - 1, (size_t)std::ceil(p / 100.0 * v.size()) - (p > 0 ? 1 : 0))]; };
+		double sum = 0; for (float x : v) { sum += x; }
+		o << v.size() << " frames, mean " << sum / v.size() << " ms, 50% " << pick(50) << ", 90% " << pick(90) << ", slowest " << v.back();
+		return o.str();
+	};
+	std::cout << "WebGPU far shadow redraws (O15):";
+	for (int k = 0; k < after; k++) { std::cout << " frame " << (k == 0 ? "of the redraw" : "+" + std::to_string(k)) << ": " << describe(near[k]) << ";"; }
+	std::cout << " other frames: " << describe(rest) << "\n";
+}
+
 static void printFramePacing(std::vector<float> times)
 {
 	if (times.empty()) { return; }
@@ -8981,7 +9281,9 @@ void shutdown()
 			<< w.meshes.size() << " meshes; " << w.frameLights.size() << " point lights from "
 			<< w.chunkLights.size() << " chunks with lights; sun shadow cascades "
 			<< w.lastShadowChunks[0] << "/" << w.lastShadowChunks[1] << "/" << w.lastShadowChunks[2] << " chunks, "
-			<< w.lastShadowFaces[0] << "/" << w.lastShadowFaces[1] << "/" << w.lastShadowFaces[2] << " faces, the far one drawn "
+			<< w.lastShadowFaces[0] << "/" << w.lastShadowFaces[1] << "/" << w.lastShadowFaces[2] << " faces ("
+			<< w.lastShadowSolidFaces[0] << "/" << w.lastShadowSolidFaces[1] << "/" << w.lastShadowSolidFaces[2]
+			<< " with no fragment stage), the far one drawn "
 			<< w.farShadowDraws << " times in " << w.farShadowFrames << " frames; bloom "
 			<< (w.bloom ? std::to_string(w.bloomMips + 1) + " levels" : std::string("off")) << "; "
 			<< w.exposureReadings << " exposure readings, the last (" << w.exposureColor.x << ", "
@@ -8995,6 +9297,7 @@ void shutdown()
 				<< w.frameMsTotal / w.timedFrames << " ms; the world drawn at " << w.depthWidth << "x" << w.depthHeight
 				<< "\n";
 			printFramePacing(w.frameMs);
+			printFarRedrawPacing(w.frameMs, w.frameFarRedraw);
 		}
 		// Roadmap G0: the GPU's time per pass, over the last readings.
 		if (w.timerReadings)
@@ -9035,6 +9338,7 @@ void shutdown()
 	for (int i = 0; i < shadowCascades; i++)
 	{
 		if (w.shadowPipelines[i]) { w.shadowPipelines[i].release(); w.shadowPipelines[i] = nullptr; }
+		if (w.shadowSolidPipelines[i]) { w.shadowSolidPipelines[i].release(); w.shadowSolidPipelines[i] = nullptr; }
 		if (w.shadowViews[i]) { w.shadowViews[i].release(); w.shadowViews[i] = nullptr; }
 		if (w.shadowTextures[i]) { w.shadowTextures[i].destroy(); w.shadowTextures[i].release(); w.shadowTextures[i] = nullptr; }
 		w.boundShadowViews[i] = nullptr;

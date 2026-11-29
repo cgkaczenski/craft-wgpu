@@ -1,3 +1,4 @@
+#include <frameTrace.h>
 #include "multyPlayer/createConnection.h"
 #include "enet/enet.h"
 #include "multyPlayer/packet.h"
@@ -130,6 +131,7 @@ void recieveDataClient(ENetEvent &event,
 	{
 		case headerRecieveChunk:
 		{
+			frameTrace::count(frameTrace::chunksReceived);
 
 			Packet_RecieveChunk *chunkPacket = (Packet_RecieveChunk *)data;
 
