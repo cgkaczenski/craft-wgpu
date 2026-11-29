@@ -46,6 +46,12 @@ struct ShadingSettings
 	int shadows = 0;
 	int waterType = 1;
 	int workerThreadsForBaking = 2; //MOVE TODO
+	// Optimization roadmap O1: 1 bakes chunks on the worker threads while
+	// frames go on (a chunk's new faces show a frame or more later; your own
+	// block edits still bake in the frame), 0 bakes them as before, the frame
+	// waiting for every bake it starts. Needs at least one worker thread
+	// (workerThreadsForBaking); with none it bakes as before.
+	int asyncChunkBaking = 1;
 	int lodStrength = 1; //MOVE TODO
 	int PBR = 1;
 	int maxLights = 40;
@@ -344,6 +350,9 @@ struct SettingOverrides
 SettingOverrides &settingOverrides();
 int viewDistanceInEffect();
 int lodStrengthInEffect();
+// O1: whether chunks bake alongside the frames (the setting, or
+// OURCRAFT_ASYNC_BAKE=0|1).
+bool asyncChunkBakingInEffect();
 int grassDetailInEffect();
 // Roadmap F3: the player's grass reach, in blocks (24, 32, 40 or 48).
 float grassReachBlocks();

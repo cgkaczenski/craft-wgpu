@@ -108,7 +108,36 @@ and generation go in too, but are only read with the user's OK.
 **Done when.** A scripted run at a fixed spot prints the line, and the
 numbers match the chunk map.
 
-**Learnings.** _None yet._
+**Built (2026-11-29, `opt-meshing`).** Two shutdown lines rather than one
+live line. `chunk bakes:` (`printChunkBakeStats`, `chunkSystem.cpp`): chunks
+baked on the main thread and on workers, frames that baked, and the bake
+step's milliseconds (in all, waiting on workers, uploading, and per baking
+frame at 50/90/99% and the slowest). `server chunks:`
+(`printChunkGenerationStats`, `serverChunkStorer.cpp`, printed in
+`closeServer`): chunks generated and loaded from disk, and the time of each
+step. Loaded / visible / drawn chunks and faces were already in the
+`WebGPU world last frame:` line, so nothing new there.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the frame wasn't waiting on the workers, it was
+  baking. On a scripted walk (a copy of test2, 600 blocks west from
+  179,110,-26 in 1800 frames, 1920x1080 borderless full screen, vsync off, no
+  cap, the user's saved view distance and 2 bake threads), the bake step took
+  a median 1.09 ms of the frames that baked (90% 2.78, 99% 4.66, slowest
+  10.6), but only 161 of its 3735 ms were spent waiting. The rest was the
+  main thread baking its own one or two chunks a frame (3797 of 8588). So
+  O1 had to take the main thread's bakes away, not only the wait.
+- 2026-11-29, opt-meshing: the server generates a new chunk in about 8 ms
+  (8.5 and 7.9 ms each on two walks, 903 and 883 chunks), on one thread;
+  loading one from disk is about 0.45 ms. See O9.
+- 2026-11-29, opt-meshing: the `WebGPU world last frame:` draw count isn't a
+  check that two runs drew the same world. It includes the shadow cascades,
+  whose far one redraws only some frames, so it moves with timing. Compare
+  the opaque and transparent face counts of a still, fully loaded scene
+  instead. Even those drift by a few faces between two identical runs (5
+  opaque and 16 transparent of 733,000 and 39,700 at test2's lawn after 8000
+  frames): the world is live (random ticks, flowing water).
 
 ---
 
@@ -135,7 +164,54 @@ disappears in the same frame as today; check this with a scripted break.
 the edited chunk), and a scripted walk into new land shows no holes or old
 meshes left behind.
 
-**Learnings.** _None yet._
+**Built (2026-11-29, `opt-meshing`).** `asyncBake` in `chunkSystem.cpp`.
+The main thread hands out jobs and takes finished ones in; it never bakes,
+except the chunks the player edited this frame (`BakeNow`, set by
+`markChunkEditedFromBlockPos` in the client's place and break functions:
+the block's chunk, and its neighbour for a block on the edge). A job is a
+copy: the chunk's whole `ChunkData` and half-detail blocks, and from each
+of the eight neighbours only the edge column the bake reads, both levels.
+Copying when the job is handed out is what makes it safe: the frame keeps
+changing the real chunks (edits, the light system, chunks arriving and
+leaving) while a worker bakes the copy. The real chunk's dirty flags are
+cleared on hand-out, so anything that dirties it while the job is out makes
+it bake again after. Up to two jobs per thread are out at once. A chunk
+dropped while its job is out has the job cancelled (`dropChunkAtIndexUnsafe`).
+The workers sleep on a condition variable when idle; the old pool's threads
+spun. Setting: **Chunk building: alongside** (Rendering page, next to "Chunk
+building extra threads"), saved as `asyncChunkBaking`; "in the frame" is the
+old path, and so is 0 extra threads. `OURCRAFT_ASYNC_BAKE=0|1` overrides it.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the bake only reaches a neighbour through
+  `justGetBlock`, which clamps any outside coordinate to the neighbour's
+  edge (x = -2 reads the left chunk's x = 15, like x = -1). So a job needs
+  one edge column per side (16 x 256 blocks) and one column per corner, not
+  eight whole chunks. That's what keeps the copy cheap: 0.019 ms a job on
+  average (181 ms for 9534 jobs).
+- 2026-11-29, opt-meshing: the bake step went from a median 1.09 ms to 0.13
+  (90% 2.78 to 0.20, 99% 4.66 to 0.27, slowest 10.6 to 0.54) on the same
+  walk as O0. What's left is the hand-out copies and uploading the results.
+  But the frame itself barely moved: median 16.53 to 16.19 ms, 99% 25.4 to
+  24.2, slowest 35.7 to 27.5, and frames that took two refreshes stayed at
+  about 19% (337 and 336). Something else, probably the GPU, limits these
+  frames. The win is the tail (no more 10 ms bake frames) and spare main
+  thread time, not the median. The workers also baked about 10% more
+  chunks in the same time (9530 against 8588).
+- 2026-11-29, opt-meshing: a still scene ends with the same faces both ways
+  (test2's lawn, 8000 frames: 733,352 and 39,682 the old way, 733,371 and
+  39,702 the new way, within the drift two old runs show). But the old path
+  was still baking at frame 3000 (2998 of 3000 frames had work) while the
+  new one had finished by then, with 10% more faces drawn at that point.
+  New land fills in faster.
+- 2026-11-29, opt-meshing: breaking a block shows on the same frame both
+  ways (screenshots of frames 1500 to 1505 after a scripted break change
+  identically). Not tried in the game: switching the setting mid-game, and
+  a chunk dropped while its job is out (0 cancelled on the walk).
+- For O2/O3: greedy meshing's extra bake time now lands on the workers, not
+  in the frame. What it costs is how fast new land fills in, so O3 (binary
+  greedy) matters less for frame time than the plan assumed.
 
 ### O2. Greedy meshing
 
@@ -203,7 +279,9 @@ or light are split into one mask per kind.
 plus its two neighbours' edges is 18 bits: fits a `uint32_t`) and 256 tall
 (4 `uint64_t` per column).
 
-**The plan.** After O2 works, swap its face search for the binary one, with
+**The plan.** (Since O1, bakes run on worker threads, so a slower bake
+shows as land filling in later, not as a slower frame. Measure O3 by how
+fast a walk fills in.) After O2 works, swap its face search for the binary one, with
 O2's result as the check: both must give the same faces. Keep O2's code
 until the user says to drop it.
 
@@ -376,7 +454,11 @@ over each other. FastNoiseSIMD objects are shared in `WorldGenerator`.
 **Done when.** The byte test passes, and O0's "chunks generated per
 second" goes up on a scripted fast walk (`OURCRAFT_WALK`) in a fresh world.
 
-**Learnings.** _None yet._
+**Learnings.**
+
+- 2026-11-29, opt-meshing (measured in O0): a new chunk takes about 8 ms to
+  generate (7.9 to 8.5 ms on two walks), so one thread makes at most about
+  120 a second. Loading a saved one takes about 0.45 ms.
 
 ### O10. Structures decided from the height map, before the chunks
 
@@ -533,4 +615,12 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
-_None yet._
+- **Frames on this Mac aren't limited by the CPU's chunk work.** Taking all
+  bakes off the frame cut the bake step from 1.09 to 0.13 ms (median) but
+  the frame only from 16.5 to 16.2 ms at 1920x1080. Look at the GPU next
+  (O2's fewer faces, O6 to O8's culling). (O1)
+- **Bakes now run on workers,** so bake speed shows as how fast land fills
+  in, not as frame time. (O1)
+- **A new chunk takes about 8 ms to generate,** on one thread. (O0, for O9)
+- **Compare runs by face counts in a still, loaded scene,** not by the last
+  frame's draw count, and allow a few faces of drift. (O0)

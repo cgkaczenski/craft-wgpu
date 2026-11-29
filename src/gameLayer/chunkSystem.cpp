@@ -13,6 +13,37 @@
 #include <gameplay/gameplayRules.h>
 #include <rendering/renderSettings.h>
 #include <gameplay/entityManagerClient.h>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+// Optimization roadmap O0: what the bakes cost the frames (see
+// printChunkBakeStats).
+namespace
+{
+	struct BakeStats
+	{
+		uint64_t frames = 0;        // ChunkSystem::update calls that reached the bake step
+		uint64_t bakingFrames = 0;  // of them, with at least one chunk to bake
+		uint64_t mainBakes = 0;     // chunks baked by the main thread
+		uint64_t workerBakes = 0;   // chunks baked by the workers
+		uint64_t framesWithWorkers = 0;
+		double bakeMs = 0;          // the whole bake step, main bake + wait + upload
+		double waitMs = 0;          // of it, waiting for the workers
+		double uploadMs = 0;        // of it, sending the workers' faces to the GPU
+		std::vector<float> bakingFrameMs; // the bake step, per frame with something to bake
+	} bakeStats;
+
+	double msSince(std::chrono::steady_clock::time_point start)
+	{
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	}
+}
+
 
 Block *ChunkSystem::getBlockAndData(glm::ivec3 blockPos, std::vector<unsigned char> &data, Chunk *&chunk)
 {
@@ -167,7 +198,9 @@ int determineLodLevel(glm::ivec2 playerChunkPosition, glm::ivec2 chunkPosition, 
 	return currentLod;
 }
 
-void bakeLogicForOneThread(ThreadPool &threadPool,
+// Returns how many chunks this thread baked (the main thread's count; a
+// worker bakes one at most and reports it through outChunk).
+int bakeLogicForOneThread(ThreadPool &threadPool,
 	std::vector<TransparentCandidate> &transparentCandidates,
 	std::vector<int> &opaqueGeometry,
 	std::vector<int> &transparentGeometry,
@@ -295,6 +328,7 @@ void bakeLogicForOneThread(ThreadPool &threadPool,
 		}
 	}
 
+	return currentBaked + currentBakedTransparency;
 }
 
 
@@ -362,6 +396,319 @@ void bakeWorkerThread(int index, ThreadPool &threadPool)
 	}
 
 	//std::cout << "CLOSED THREAD CHUNK BAKER! " << index << "\n";
+}
+
+// ---- Optimization roadmap O1: chunks baked alongside the frames ---------
+//
+// Before, ChunkSystem::update handed a few dirty chunks to the bake pool,
+// baked one or two on the main thread itself, and waited for all of them:
+// the frame paid for every bake it started. Here the main thread only hands
+// out jobs and picks up finished ones. A job is a *copy*: the chunk's blocks
+// and, from each of its eight neighbours, the one column-wide border the bake
+// reads (Chunk::bake reaches a neighbour only through justGetBlock, which
+// always reads its edge). The copy is taken on the main thread, so the frame
+// can keep changing the real chunks (block edits, the light system, chunks
+// arriving and leaving) while a worker bakes. A chunk changed while its job
+// is out is dirty again when the result comes in, so it bakes once more.
+// The chunks the player edited this frame (BakeNow) still bake on the main
+// thread at once, as before, so a broken block goes in the same frame.
+namespace asyncBake
+{
+	// Neighbour order, as in ChunkTask: left, right, front, back, frontLeft,
+	// frontRight, backLeft, backRight; and each one's offset in chunks.
+	constexpr int neighbourDx[8] = {-1, 1, 0, 0, -1, 1, -1, 1};
+	constexpr int neighbourDz[8] = {0, 0, 1, -1, 1, 1, -1, -1};
+
+	struct Job
+	{
+		Chunk *target = nullptr; // the real chunk: the main thread's only
+		bool cancelled = false;  // main thread only
+		Renderer *renderer = nullptr;
+		int lod = 0;
+		glm::ivec3 playerPosition = {};
+		std::unique_ptr<Chunk> copy;          // the chunk
+		std::unique_ptr<Chunk> neighbours[8]; // their borders only
+		bool present[8] = {};
+		std::vector<TransparentCandidate> transparentCandidates;
+		std::vector<int> opaqueGeometry, transparentGeometry;
+		std::vector<glm::ivec4> lights;
+		bool updateGeometry = false, updateTransparency = false;
+	};
+
+	struct Pool
+	{
+		std::vector<std::thread> threads;
+		std::mutex mutex;
+		std::condition_variable wake;
+		std::deque<Job *> todo;
+		std::vector<Job *> done;
+		bool stopping = false;
+
+		// The main thread's alone.
+		std::vector<std::unique_ptr<Job>> jobs;
+		std::vector<Job *> idle;
+		std::vector<Job *> out; // handed out, result not yet taken in
+
+		// At exit, only the threads: the chunks may be gone by then.
+		~Pool()
+		{
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				stopping = true;
+			}
+			wake.notify_all();
+			for (auto &t : threads) { if (t.joinable()) { t.join(); } }
+		}
+
+		void stop()
+		{
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				stopping = true;
+			}
+			wake.notify_all();
+			for (auto &t : threads) { if (t.joinable()) { t.join(); } }
+			threads.clear();
+			{
+				std::lock_guard<std::mutex> lock(mutex);
+				stopping = false;
+				for (Job *j : todo) { idle.push_back(j); }
+				for (Job *j : done) { idle.push_back(j); }
+				todo.clear();
+				done.clear();
+			}
+			// Results that never came in: those chunks bake again (their dirty
+			// flags were cleared when the job was handed out).
+			for (Job *j : out)
+			{
+				if (j->target && !j->cancelled)
+				{
+					j->target->setBaking(false);
+					j->target->setDirty(true);
+				}
+			}
+			out.clear();
+		}
+	} pool;
+
+	struct Stats
+	{
+		uint64_t handedOut = 0, takenIn = 0, cancelled = 0, nowBakes = 0;
+		double copyMs = 0, takeInMs = 0;
+	} stats;
+
+	void worker()
+	{
+		while (true)
+		{
+			Job *job = nullptr;
+			{
+				std::unique_lock<std::mutex> lock(pool.mutex);
+				pool.wake.wait(lock, [] { return pool.stopping || !pool.todo.empty(); });
+				if (pool.stopping) { return; }
+				job = pool.todo.front();
+				pool.todo.pop_front();
+			}
+
+			Chunk *n[8] = {};
+			for (int i = 0; i < 8; i++) { n[i] = job->present[i] ? job->neighbours[i].get() : nullptr; }
+			job->copy->bakeAndDontSendDataToOpenGl(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7],
+				job->playerPosition, job->transparentCandidates, job->opaqueGeometry,
+				job->transparentGeometry, job->lights, job->updateGeometry, job->updateTransparency,
+				job->lod, *job->renderer);
+
+			std::lock_guard<std::mutex> lock(pool.mutex);
+			pool.done.push_back(job);
+		}
+	}
+
+	void setThreads(int count)
+	{
+		if ((int)pool.threads.size() == count) { return; }
+		pool.stop();
+		for (int i = 0; i < count; i++) { pool.threads.emplace_back(worker); }
+	}
+
+	// The columns of `from` that the bake reads as a neighbour dx, dz away
+	// (x and z are chunk offsets): one edge, or one corner column, at both
+	// levels of detail.
+	void copyBorder(Chunk &to, Chunk &from, int dx, int dz)
+	{
+		to.data.x = from.data.x;
+		to.data.z = from.data.z;
+		const auto range = [](int d, int size, int &first, int &last)
+		{
+			if (d < 0) { first = last = size - 1; }      // the chunk to the -x (or -z) side: its far edge
+			else if (d > 0) { first = last = 0; }        // to the + side: its near edge
+			else { first = 0; last = size - 1; }
+		};
+		int x0, x1, z0, z1;
+		range(dx, CHUNK_SIZE, x0, x1);
+		range(dz, CHUNK_SIZE, z0, z1);
+		for (int x = x0; x <= x1; x++)
+			for (int z = z0; z <= z1; z++)
+			{
+				std::memcpy(to.data.blocks[x][z], from.data.blocks[x][z], sizeof(from.data.blocks[x][z]));
+			}
+		range(dx, CHUNK_SIZE / 2, x0, x1);
+		range(dz, CHUNK_SIZE / 2, z0, z1);
+		for (int x = x0; x <= x1; x++)
+			for (int z = z0; z <= z1; z++)
+			{
+				std::memcpy(to.chunkLod1[x][z], from.chunkLod1[x][z], sizeof(from.chunkLod1[x][z]));
+			}
+	}
+
+	Job *takeIdleJob()
+	{
+		if (pool.idle.empty())
+		{
+			pool.jobs.push_back(std::make_unique<Job>());
+			Job *j = pool.jobs.back().get();
+			j->copy = std::make_unique<Chunk>();
+			for (auto &n : j->neighbours) { n = std::make_unique<Chunk>(); }
+			return j;
+		}
+		Job *j = pool.idle.back();
+		pool.idle.pop_back();
+		return j;
+	}
+
+	// Copies the chunk and its neighbours' borders and hands the job out.
+	// The real chunk's dirty flags are cleared now, as the bake would clear
+	// them: anything that dirties it while the job is out shows when the
+	// result comes back.
+	void handOut(const ChunkTask &t, int lod, glm::ivec3 playerPosition, Renderer &renderer)
+	{
+		const auto start = std::chrono::steady_clock::now();
+		Job *job = takeIdleJob();
+		job->target = t.chunk;
+		job->cancelled = false;
+		job->renderer = &renderer;
+		job->lod = lod;
+		job->playerPosition = playerPosition;
+
+		Chunk &copy = *job->copy;
+		copy.data = t.chunk->data;
+		std::memcpy(copy.chunkLod1, t.chunk->chunkLod1, sizeof(copy.chunkLod1));
+		copy.flags = t.chunk->flags;
+		copy.currentLod = t.chunk->currentLod;
+
+		Chunk *neighbours[8] = {t.left, t.right, t.front, t.back, t.frontLeft, t.frontRight, t.backLeft, t.backRight};
+		for (int i = 0; i < 8; i++)
+		{
+			job->present[i] = neighbours[i] != nullptr;
+			if (neighbours[i]) { copyBorder(*job->neighbours[i], *neighbours[i], neighbourDx[i], neighbourDz[i]); }
+		}
+
+		t.chunk->setDirty(false);
+		t.chunk->setDirtyTransparency(false);
+		t.chunk->setBaking(true);
+		pool.out.push_back(job);
+		stats.handedOut++;
+		stats.copyMs += msSince(start);
+
+		{
+			std::lock_guard<std::mutex> lock(pool.mutex);
+			pool.todo.push_back(job);
+		}
+		pool.wake.notify_one();
+	}
+
+	// The finished jobs: their faces go to the GPU and what the bake learned
+	// (the level of detail, the half-detail blocks, which neighbours it saw)
+	// goes into the real chunk. Returns how many were taken in.
+	int takeInFinished()
+	{
+		const auto start = std::chrono::steady_clock::now();
+		std::vector<Job *> finished;
+		{
+			std::lock_guard<std::mutex> lock(pool.mutex);
+			finished.swap(pool.done);
+		}
+		int taken = 0;
+		for (Job *job : finished)
+		{
+			pool.out.erase(std::find(pool.out.begin(), pool.out.end(), job));
+			if (!job->cancelled)
+			{
+				Chunk *c = job->target;
+				c->setBaking(false);
+				c->currentLod = job->copy->currentLod;
+				if (job->updateGeometry)
+				{
+					std::memcpy(c->chunkLod1, job->copy->chunkLod1, sizeof(c->chunkLod1));
+					c->setNeighbourToLeft(job->present[0]);
+					c->setNeighbourToRight(job->present[1]);
+					c->setNeighbourToFront(job->present[2]);
+					c->setNeighbourToBack(job->present[3]);
+					c->setNeighbourToFrontLeft(job->present[4]);
+					c->setNeighbourToFrontRight(job->present[5]);
+					c->setNeighbourToBackLeft(job->present[6]);
+					c->setNeighbourToBackRight(job->present[7]);
+				}
+				c->sendDataToOpenGL(job->updateGeometry, job->updateTransparency, job->transparentCandidates,
+					job->opaqueGeometry, job->transparentGeometry, job->lights);
+				taken++;
+			}
+			job->target = nullptr;
+			pool.idle.push_back(job);
+		}
+		stats.takenIn += taken;
+		stats.takeInMs += msSince(start);
+		return taken;
+	}
+
+	void cancel(Chunk *c)
+	{
+		if (!c || !c->isBaking()) { return; }
+		for (Job *job : pool.out)
+		{
+			if (job->target == c && !job->cancelled)
+			{
+				job->cancelled = true;
+				stats.cancelled++;
+			}
+		}
+		c->setBaking(false);
+	}
+}
+
+void printChunkBakeStats()
+{
+	BakeStats &s = bakeStats;
+	if (!s.frames) { return; }
+	std::vector<float> times = s.bakingFrameMs;
+	std::sort(times.begin(), times.end());
+	const auto percentile = [&](double p) -> float
+	{
+		if (times.empty()) { return 0; }
+		const size_t rank = (size_t)std::ceil(p / 100.0 * (double)times.size());
+		return times[std::min(times.size() - 1, rank > 0 ? rank - 1 : 0)];
+	};
+	std::cout << "chunk bakes: " << s.mainBakes + s.workerBakes << " chunks (" << s.mainBakes << " on the main thread, "
+		<< s.workerBakes << " on workers, which ran in " << s.framesWithWorkers << " frames) in " << s.bakingFrames
+		<< " of " << s.frames << " frames; the bake step took " << s.bakeMs << " ms in all (waiting on workers "
+		<< s.waitMs << ", uploading their faces " << s.uploadMs << "); per frame that baked: 50% " << percentile(50)
+		<< " ms, 90% " << percentile(90) << ", 99% " << percentile(99) << ", slowest " << (times.empty() ? 0.f : times.back())
+		<< "\n";
+	const auto &a = asyncBake::stats;
+	if (a.handedOut || a.nowBakes)
+	{
+		std::cout << "chunk bakes alongside the frames (O1): " << a.handedOut << " jobs handed out (copying them "
+			<< a.copyMs << " ms in all), " << a.takenIn << " results taken in (" << a.takeInMs << " ms, their upload), "
+			<< a.cancelled << " thrown away (the chunk left or was edited), " << a.nowBakes
+			<< " edited chunks baked in the frame\n";
+	}
+	asyncBake::stats = {};
+	s = {};
+}
+
+static void cancelAsyncBake(Chunk *c) { asyncBake::cancel(c); }
+
+void stopAsyncChunkBaking()
+{
+	asyncBake::pool.stop();
 }
 
 //x and z are the block positions of the player
@@ -620,6 +967,26 @@ void ChunkSystem::update(glm::ivec3 playerBlockPosition, float deltaTime, UndoQu
 	chunkVectorCopyNoNullsOnlyToBake.clear();
 
 	chunkVectorCopyNoNullsOnlyToBake.reserve(loadedChunks.size());
+
+	// O1: chunks bake alongside the frames when the setting says so and
+	// there is a worker thread to do it.
+	const int workerSetting = getShadingSettings().workerThreadsForBaking;
+	const bool bakeAlongside = asyncChunkBakingInEffect() && workerSetting > 0;
+	static std::vector<ChunkTask> bakeNowTasks;
+	bakeNowTasks.clear();
+	double takeInMs = 0;
+	if (bakeAlongside)
+	{
+		threadPool.setThreadsNumber(0, bakeWorkerThread); // the old pool's threads, idle
+		asyncBake::setThreads(workerSetting);
+		const auto takeInStart = std::chrono::steady_clock::now();
+		bakeStats.workerBakes += asyncBake::takeInFinished();
+		takeInMs = msSince(takeInStart);
+	}
+	else
+	{
+		asyncBake::setThreads(0);
+	}
 	::minPosGlobal = minPos;
 	::playerBlockPositionGlobal = playerBlockPosition;
 	::mainRenderer = &renderer;
@@ -635,7 +1002,14 @@ void ChunkSystem::update(glm::ivec3 playerBlockPosition, float deltaTime, UndoQu
 			totalChunks++;
 			if (c->isDontDrawYet() == true) { c->setDontDrawYet(false); continue; }
 
-			if (c->forShureShouldntbake(lod)) { continue; }
+			if (c->isBaking())
+			{
+				// O1: a worker has it. If the player has just edited it, its
+				// job is thrown away and it bakes in the frame below.
+				if (bakeAlongside && c->isBakeNow()) { cancelAsyncBake(c); }
+				else { continue; }
+			}
+			if (c->forShureShouldntbake(lod)) { c->setBakeNow(false); continue; }
 
 			int x = c->data.x - minPos.x;
 			int z = c->data.z - minPos.y;
@@ -665,9 +1039,16 @@ void ChunkSystem::update(glm::ivec3 playerBlockPosition, float deltaTime, UndoQu
 				t.backLeft = backLeft;
 				t.backRight = backRight;
 
-
-				chunkVectorCopyNoNullsOnlyToBake.push_back(t);
+				if (bakeAlongside && c->isBakeNow())
+				{
+					bakeNowTasks.push_back(t);
+				}
+				else
+				{
+					chunkVectorCopyNoNullsOnlyToBake.push_back(t);
+				}
 			}
+			c->setBakeNow(false);
 			
 
 		}
@@ -709,39 +1090,110 @@ void ChunkSystem::update(glm::ivec3 playerBlockPosition, float deltaTime, UndoQu
 	for (auto &i : threadPool.taskTaken) { i = 0; }
 
 
-	//launch work!
-
-	threadPool.setThrerIsWork();
-
-	static std::vector<TransparentCandidate> transparentCandidates;
-	static std::vector<int> opaqueGeometry;
-	static std::vector<int> transparentGeometry;
-	static std::vector<glm::ivec4> lights;
-	bakeLogicForOneThread(threadPool, transparentCandidates, 
-		opaqueGeometry, transparentGeometry, lights, true, 0,0,0);
-
-	threadPool.waitForEveryoneToFinish();
-
-	//send the rest of the data to OpenGL!
-	for (int t = 0; t < threadPool.currentCounter; t++)
+	if (bakeAlongside)
 	{
-		auto &data = perThreadData[t];
-		if (data.chunk)
+		const auto launchStart = std::chrono::steady_clock::now();
+		// O1. The chunks the player edited bake here and now, as before.
+		static std::vector<TransparentCandidate> nowTransparentCandidates;
+		static std::vector<int> nowOpaque, nowTransparent;
+		static std::vector<glm::ivec4> nowLights;
+		int nowBaked = 0;
+		for (auto &t : bakeNowTasks)
 		{
-			data.chunk->sendDataToOpenGL(data.updateGeometry, data.updateTransparency,
-				data.transparentCandidates, data.opaqueGeometry, data.transparentGeometry,
-				data.lights);
+			t.chunk->bake(t.left, t.right, t.front, t.back, t.frontLeft, t.frontRight, t.backLeft, t.backRight,
+				playerBlockPosition, nowTransparentCandidates, nowOpaque, nowTransparent, nowLights,
+				determineLodLevel(playerChunkPos, {t.chunk->data.x, t.chunk->data.z}, t.chunk->currentLod), renderer);
+			nowBaked++;
+		}
+		asyncBake::stats.nowBakes += nowBaked;
+
+		// The rest, nearest first, to the workers: up to two jobs a thread
+		// out at once, so a thread never waits for the next frame for work.
+		const int room = 2 * workerSetting - (int)asyncBake::pool.out.size();
+		for (int i = 0; i < (int)chunkVectorCopyNoNullsOnlyToBake.size() && i < room; i++)
+		{
+			const ChunkTask &t = chunkVectorCopyNoNullsOnlyToBake[i];
+			asyncBake::handOut(t, determineLodLevel(playerChunkPos, {t.chunk->data.x, t.chunk->data.z}, t.chunk->currentLod),
+				playerBlockPosition, renderer);
 		}
 
+		// Comparable with the old path's step: taking the workers' results in
+		// (their upload), the main thread's bakes and handing jobs out.
+		const double stepMs = takeInMs + msSince(launchStart);
+		const bool anything = nowBaked > 0 || !chunkVectorCopyNoNullsOnlyToBake.empty() || !asyncBake::pool.out.empty();
+		bakeStats.frames++;
+		bakeStats.mainBakes += nowBaked;
+		if (anything)
+		{
+			bakeStats.bakingFrames++;
+			bakeStats.bakeMs += stepMs;
+			bakeStats.uploadMs += takeInMs;
+			bakeStats.bakingFrameMs.push_back((float)stepMs);
+		}
+		if (!asyncBake::pool.threads.empty()) { bakeStats.framesWithWorkers++; }
 	}
+	else
+	{
+		//launch work!
+
+		const auto bakeStart = std::chrono::steady_clock::now();
+		const bool anythingToBake = !chunkVectorCopyNoNullsOnlyToBake.empty();
+		const int workers = threadPool.currentCounter;
+
+		threadPool.setThrerIsWork();
+
+		static std::vector<TransparentCandidate> transparentCandidates;
+		static std::vector<int> opaqueGeometry;
+		static std::vector<int> transparentGeometry;
+		static std::vector<glm::ivec4> lights;
+		const int mainBaked = bakeLogicForOneThread(threadPool, transparentCandidates, 
+			opaqueGeometry, transparentGeometry, lights, true, 0,0,0);
+
+		const auto waitStart = std::chrono::steady_clock::now();
+		threadPool.waitForEveryoneToFinish();
+		const double waitMs = msSince(waitStart);
+		const auto uploadStart = std::chrono::steady_clock::now();
+		int workerBaked = 0;
+
+		//send the rest of the data to OpenGL!
+		for (int t = 0; t < threadPool.currentCounter; t++)
+		{
+			auto &data = perThreadData[t];
+			if (data.chunk)
+			{
+				data.chunk->sendDataToOpenGL(data.updateGeometry, data.updateTransparency,
+					data.transparentCandidates, data.opaqueGeometry, data.transparentGeometry,
+					data.lights);
+				workerBaked++;
+			}
+
+		}
+
+		{
+			const double uploadMs = msSince(uploadStart);
+			const double stepMs = msSince(bakeStart);
+			bakeStats.frames++;
+			bakeStats.mainBakes += mainBaked;
+			bakeStats.workerBakes += workerBaked;
+			if (workers > 0 && anythingToBake) { bakeStats.framesWithWorkers++; }
+			if (anythingToBake)
+			{
+				bakeStats.bakingFrames++;
+				bakeStats.bakeMs += stepMs;
+				bakeStats.waitMs += waitMs;
+				bakeStats.uploadMs += uploadMs;
+				bakeStats.bakingFrameMs.push_back((float)stepMs);
+			}
+		}
 
 
-	//update worker threads
-	int maxThreads = getShadingSettings().workerThreadsForBaking;
-	if (chunkRatio < 0.4) { maxThreads /= 2; }
-	if (chunkRatio < 0.2) { maxThreads = 0; }
+		//update worker threads
+		int maxThreads = getShadingSettings().workerThreadsForBaking;
+		if (chunkRatio < 0.4) { maxThreads /= 2; }
+		if (chunkRatio < 0.2) { maxThreads = 0; }
 
-	threadPool.setThreadsNumber(maxThreads, bakeWorkerThread);
+		threadPool.setThreadsNumber(maxThreads, bakeWorkerThread);
+	}
 
 
 	//for (int i = 0; i < chunkVectorCopyNoNullsOnlyToBake.size(); i++)
@@ -819,6 +1271,16 @@ glm::ivec2 ChunkSystem::fromBlockPosToMatrixSpace(int x, int z)
 glm::ivec2 ChunkSystem::fromMatrixSpaceToChunkSpace(int x, int z)
 {
 	return glm::ivec2(x + cornerPos.x, z + cornerPos.y);
+}
+
+void ChunkSystem::markChunkEditedFromBlockPos(int x, int z)
+{
+	if (auto c = getChunkSafeFromBlockPos(x, z)) { c->setBakeNow(true); }
+	const int inX = modBlockToChunk(x), inZ = modBlockToChunk(z);
+	if (inX == 0) { if (auto c = getChunkSafeFromBlockPos(x - 1, z)) { c->setBakeNow(true); } }
+	if (inX == CHUNK_SIZE - 1) { if (auto c = getChunkSafeFromBlockPos(x + 1, z)) { c->setBakeNow(true); } }
+	if (inZ == 0) { if (auto c = getChunkSafeFromBlockPos(x, z - 1)) { c->setBakeNow(true); } }
+	if (inZ == CHUNK_SIZE - 1) { if (auto c = getChunkSafeFromBlockPos(x, z + 1)) { c->setBakeNow(true); } }
 }
 
 void ChunkSystem::setChunkAndNeighboursFlagDirtyFromBlockPos(int x, int z)
@@ -1325,6 +1787,7 @@ void ChunkSystem::dropAllChunks(bool notifyServer)
 
 void ChunkSystem::dropChunkAtIndexUnsafe(int index)
 {
+	cancelAsyncBake(loadedChunks[index]); // O1: its result, if a worker has it, is thrown away
 	loadedChunks[index]->clearGpuData();
 	delete loadedChunks[index];
 	loadedChunks[index] = nullptr;
@@ -1417,6 +1880,7 @@ bool ChunkSystem::placeBlockByClient(glm::ivec3 pos, unsigned char inventorySlot
 			if (b->isOpaque() && !b->isLightEmitor()) { b->lightLevel = 0; }
 
 			setChunkAndNeighboursFlagDirtyFromBlockPos(pos.x, pos.z);
+			markChunkEditedFromBlockPos(pos.x, pos.z); // O1: baked in the frame
 
 			if (decreaseCounter)
 			{
@@ -1487,6 +1951,7 @@ bool ChunkSystem::placeBlockByClientForce(glm::ivec3 pos, Block block,
 
 
 		setChunkAndNeighboursFlagDirtyFromBlockPos(pos.x, pos.z);
+		markChunkEditedFromBlockPos(pos.x, pos.z); // O1: baked in the frame
 
 		clientEntityManager.addBlockEntity(pos, b->getType());
 
@@ -1550,6 +2015,7 @@ bool ChunkSystem::breakBlockByClient(glm::ivec3 pos, UndoQueue &undoQueue,
 			b->colorAndOtherFlags = 0;
 
 			setChunkAndNeighboursFlagDirtyFromBlockPos(pos.x, pos.z);
+			markChunkEditedFromBlockPos(pos.x, pos.z); // O1: baked in the frame
 
 			return true;
 		}

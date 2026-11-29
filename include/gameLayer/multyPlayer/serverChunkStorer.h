@@ -202,3 +202,8 @@ struct ServerChunkStorer
 
 
 std::array<glm::ivec2, 9> *getChunkNeighboursOffsets();
+
+// Optimization roadmap O0: chunks the server made (generated or loaded from
+// disk) and the time each step took, printed when the server closes as one
+// "server chunks:" line.
+void printChunkGenerationStats();

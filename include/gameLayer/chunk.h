@@ -162,6 +162,11 @@ struct Chunk
 	DECLARE_FLAG(NeighbourToFrontRight, 9);
 	DECLARE_FLAG(DontDrawYet, 10);
 	DECLARE_FLAG(Culled, 11);
+	// Optimization roadmap O1: a worker is baking a copy of this chunk (it
+	// is not handed out again until the result is in), and: the player
+	// edited a block here this frame, so it bakes in the frame, as before.
+	DECLARE_FLAG(Baking, 12);
+	DECLARE_FLAG(BakeNow, 13);
 
 
 	void clear()

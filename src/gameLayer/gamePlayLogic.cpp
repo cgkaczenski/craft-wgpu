@@ -4093,6 +4093,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 void closeGameLogic()
 {
+	printChunkBakeStats(); // optimization roadmap O0
 	gameData.chunkSystem.cleanup(false);
 	gameData.currentSkinTexture.cleanup();
 	gameData.entityManager.cleanup();
@@ -4104,6 +4105,7 @@ void closeGameLogic()
 	//free all resources
 	gameData.clearData();
 	threadPoolForChunkBaking.cleanup();
+	stopAsyncChunkBaking(); // O1: after the chunks are dropped (their jobs cancelled)
 	AudioEngine::stopAllMusicAndSounds();
 
 }
