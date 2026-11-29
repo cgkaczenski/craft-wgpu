@@ -61,6 +61,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sstream>
 #include <cstdint>
 #include <iostream>
 #include <iterator>
@@ -1000,6 +1001,10 @@ namespace
 		// Roadmap F0: every timed frame's interval, for the percentiles and
 		// the frames that missed a refresh (a mean hides the pacing).
 		std::vector<float> frameMs;
+		// O15: per timed frame (as frameMs), whether the far shadow map was
+		// redrawn in it.
+		std::vector<uint8_t> frameFarRedraw;
+		bool farRedrawThisFrame = false;
 
 		// The last frame's numbers, printed at shutdown.
 		uint32_t lastDrawCalls = 0;
@@ -1026,6 +1031,7 @@ namespace
 			const char *names[timerPasses] = {};      // each pass's group (static strings)
 			uint32_t count = 0;
 			std::chrono::steady_clock::time_point cpuTime = {};
+			bool farRedraw = false;                   // O15: the far shadow map was redrawn this frame
 		};
 		bool timerWanted = false;                     // setGpuTiming
 		QuerySet timerSet = nullptr;
@@ -2803,6 +2809,9 @@ namespace
 		}
 		if (last <= first) { return; }
 		addTiming("frame", (double)(last - first) * w.timerNsPerTick * 1e-6);
+		// O15: the frames that redrew the far shadow map, and the rest.
+		addTiming(frame.farRedraw ? "frame, far shadow redrawn" : "frame, far shadow kept",
+			(double)(last - first) * w.timerNsPerTick * 1e-6);
 		for (uint32_t g = 0; g < groups; g++) { addTiming(names[g], sums[g]); }
 		w.timerReadings++;
 
@@ -7437,6 +7446,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	// asks for it again (or it holds nothing yet).
 	const bool drawFarShadow = drawShadows && (lighting.farShadowRedraw || !w.farShadowValid);
 	if (drawShadows) { w.farShadowFrames++; }
+	w.timerNow.farRedraw = drawFarShadow;
+	w.farRedrawThisFrame = drawFarShadow;
 	for (int i = 0; i < shadowCascades && drawShadows; i++)
 	{
 		if (i == shadowCascades - 1 && !drawFarShadow) { continue; }
@@ -7991,6 +8002,7 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const double frameMs = std::chrono::duration<double, std::milli>(recordStart - w.lastFrameStart).count();
 		w.frameMsTotal += frameMs;
 		w.frameMs.push_back((float)frameMs);
+		w.frameFarRedraw.push_back(w.farRedrawThisFrame ? 1 : 0);
 	}
 	w.lastFrameStart = recordStart;
 
@@ -8593,7 +8605,17 @@ void setGrassCells(const std::vector<glm::ivec4> &cells, const GrassGroup groups
 	w.grassCells = (uint32_t)cells.size();
 }
 
-void setGpuTiming(bool on) { w.timerWanted = on; }
+void setGpuTiming(bool on)
+{
+	// O15: OURCRAFT_GPU_TIMING=1 times the passes outside the grass bench
+	// too (without its presets).
+	static const bool environment = []()
+	{
+		const char *env = std::getenv("OURCRAFT_GPU_TIMING");
+		return env && std::atoi(env) != 0;
+	}();
+	w.timerWanted = on || environment;
+}
 
 bool gpuTimingAvailable() { return w.timerSet != nullptr; }
 
@@ -8971,6 +8993,37 @@ bool reloadShaders()
 // tell them apart. With vsync a frame takes a whole number of refreshes,
 // but the CPU's clock around them wobbles (13.3 ms frames read 12 to 16),
 // so a frame counts as two refreshes from 1.5 of one and three from 2.5.
+// O15: the frames around each far shadow redraw, against the rest. A
+// frame's time here is from the frame before it started to its own start,
+// and the GPU runs a frame or two behind, so a redraw's cost can show in
+// the frames after it: each of the next four is given on its own.
+static void printFarRedrawPacing(const std::vector<float> &times, const std::vector<uint8_t> &redraw)
+{
+	if (times.size() != redraw.size() || times.empty()) { return; }
+	constexpr int after = 5;
+	std::vector<float> near[after], rest;
+	for (size_t i = 0; i < times.size(); i++)
+	{
+		int since = -1;
+		for (int k = 0; k < after && k <= (int)i; k++) { if (redraw[i - k]) { since = k; break; } }
+		if (since >= 0) { near[since].push_back(times[i]); }
+		else { rest.push_back(times[i]); }
+	}
+	auto describe = [](std::vector<float> v)
+	{
+		std::ostringstream o;
+		if (v.empty()) { o << "none"; return o.str(); }
+		std::sort(v.begin(), v.end());
+		const auto pick = [&](double p) { return v[std::min(v.size() - 1, (size_t)std::ceil(p / 100.0 * v.size()) - (p > 0 ? 1 : 0))]; };
+		double sum = 0; for (float x : v) { sum += x; }
+		o << v.size() << " frames, mean " << sum / v.size() << " ms, 50% " << pick(50) << ", 90% " << pick(90) << ", slowest " << v.back();
+		return o.str();
+	};
+	std::cout << "WebGPU far shadow redraws (O15):";
+	for (int k = 0; k < after; k++) { std::cout << " frame " << (k == 0 ? "of the redraw" : "+" + std::to_string(k)) << ": " << describe(near[k]) << ";"; }
+	std::cout << " other frames: " << describe(rest) << "\n";
+}
+
 static void printFramePacing(std::vector<float> times)
 {
 	if (times.empty()) { return; }
@@ -9025,6 +9078,7 @@ void shutdown()
 				<< w.frameMsTotal / w.timedFrames << " ms; the world drawn at " << w.depthWidth << "x" << w.depthHeight
 				<< "\n";
 			printFramePacing(w.frameMs);
+			printFarRedrawPacing(w.frameMs, w.frameFarRedraw);
 		}
 		// Roadmap G0: the GPU's time per pass, over the last readings.
 		if (w.timerReadings)

@@ -324,6 +324,31 @@ and after.
   sit well under the cap, so these scenes are heavier than the scripted
   spot (16.5 ms there); the far shadow cascade (1.68 against 2.26 million
   faces) is O15's question.
+- 2026-11-29, opt-meshing (timed in O15, with the user's OK): the still
+  scene back to back, the old way then merged, 1920x1080 borderless full
+  screen, vsync off, no cap, 3000 frames after 1500: frame median 17.53 to
+  16.60 ms, mean 17.62 to 16.67, 99% 20.5 to 19.4; GPU frame 17.16 to
+  16.24; the opaque pass 7.78 to 7.16 and shadow 1 2.58 to 2.11. About 5%
+  off the frame for 25% fewer faces: the faces' vertices are only part of
+  each pass. One run each way.
+- 2026-11-29, opt-meshing: merged tops made the grass edge decals flicker
+  (the user's bug snapshot: the dark border a grass block lays on the path
+  blocks beside it). The decal is a separate transparent face drawn at the
+  same height as the top under it. Over a one-block top the two have the
+  same corners and the same depth; over a merged top the depth comes from a
+  bigger triangle, comes out a hair different, and the two fight: horizontal
+  streaks through the border that shimmer as the camera moves. Fix: a top
+  that may get a decal (a decal-taking block, not grass, with a grass block
+  on any of its 8 sides) is marked while baking (bit 13 of the `y` int,
+  `keepApartBit`, cleared before the face is stored) and stays one face a
+  block. Checked at the snapshot spot (snapTmp, 70,74,7 looking 123.4/-27.4,
+  1920x1080, frames 2400-2407): without the mark the streaks are there,
+  with it the border matches the old path, and the frame-to-frame change is
+  the same as the old path's (about 600 pixels, the grass swaying). The
+  first check, at frame 1500, was useless: the player was still settling
+  and the grass block not yet loaded. Wait for a settled frame (2400 here)
+  before comparing. The same goes for O3, and for anything else drawn on
+  top of a face at the same depth.
 
 - 2026-11-29, from reading `binary_greedy_mesher_demo` (Rust/Bevy, the
   mesher behind Tantan's video; nothing run or measured): its merge key is
@@ -508,7 +533,45 @@ the far cascade's redraw over several frames, drawing it from half-detail
 **Done when.** The user has the numbers and has picked what (if anything)
 to build.
 
-**Learnings.** _None yet._
+**Built for measuring (2026-11-29, `opt-meshing`).** `OURCRAFT_GPU_TIMING=1`
+turns on the grass bench's per-pass GPU timer without the bench (and its
+presets), and the shutdown's `WebGPU GPU time` line then has two more
+groups, `frame, far shadow redrawn` and `frame, far shadow kept`. A new
+shutdown line, `WebGPU far shadow redraws (O15):`, gives the wall-clock
+frame times of each redraw's frame and the four after it, against every
+other frame.
+
+**Learnings.**
+
+- 2026-11-29, opt-meshing: the far map's redraw isn't what makes frames
+  slow. test2's still scene (179,80,-26 looking west, 1920x1080 borderless
+  full screen, vsync off, no cap, 3000 frames after 1500, merging on): it
+  redraws every 60 frames, and the second frame after each redraw takes
+  about 2 ms more (18.7 against 16.6 ms; the redraw's own frame and the
+  next don't move: the GPU runs two frames behind). That is 49 frames in
+  3000. On the O1 walk (600 blocks west in 1800 frames) it redraws every 8
+  blocks, 91 times, and the frames around a redraw are no slower than the
+  rest (medians 16.3-16.8 against 16.4 ms, 90% 21.8-23.5 against 22.4).
+  The walk's slow frames (19.5% took two refreshes, as in O1) come from
+  something else.
+- 2026-11-29, opt-meshing: the near two cascades cost far more than the far
+  one, every frame. GPU time per pass at the still scene, merged: opaque
+  7.16 ms, shadow 1 (the middle cascade, 2048², 581,051 faces) 2.11,
+  shadow 0 1.57, AO 1.12, sun 0.88, TAA 0.63, bloom 0.54; shadow 2 is 1.40
+  ms but only on a redraw frame (one in 60). The GPU frame is 16.2 ms, so
+  shadows 0 and 1 are about a quarter of it. The far cascade's faces (1.61
+  million) cost less per face than the middle one's (a 1024² map, most
+  faces tiny).
+- 2026-11-29, opt-meshing: on the walk the wall-clock frame (17.1 ms mean)
+  is about 2 ms over the GPU's (15.1), where the still scene's are within
+  0.4 ms (16.7 and 16.2): while land arrives, something besides the GPU
+  holds frames up (the uploads, the arena, the server's thread?). That is
+  where the walk's two-refresh frames are, not in the shadows. The GPU
+  means are of the last 120 readings, so the walk's are of its end.
+- What could come next (the user picks): the middle cascade drawn less
+  often or from fewer faces (2.1 ms every frame); the walk's slow frames
+  traced on the CPU side; the far redraw spread over frames (2 ms once a
+  second, smallest win).
 
 ---
 
@@ -778,6 +841,16 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **A merged face can't share its depth with a decal drawn on it.** Grass
+  edge decals flickered over merged path tops; tops that may get one now
+  stay unmerged. Keep this in mind for O3 and any face drawn on another.
+  (O2)
+- **Shadows 0 and 1 cost about a quarter of the GPU frame every frame;**
+  the far map's redraw adds 2 ms once a second and isn't behind the slow
+  frames. On a walk the slow frames come from something besides the GPU.
+  (O15)
+- **Merging took about 5% off the frame** (17.5 to 16.6 ms at test2's still
+  scene). (O2)
 - **Merging only identical faces cuts a quarter of the faces** in test2's
   hilly land, and the far shadow cascade as much. The AO pattern blocks
   most of the rest. (O2)
