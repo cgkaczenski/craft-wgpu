@@ -107,6 +107,11 @@ void printGreedyMeshingStats()
 		<< greedySpanned.exchange(0) << " cube faces left alone for a spanned texture\n";
 }
 
+// A face the bake marks to leave unmerged (a grass decal may lie on it):
+// bit 13 of the third int, one of the size's bits, so only set when
+// mergeFaces will run and clear it.
+constexpr int keepApartBit = 1 << 13;
+
 static void mergeFaces(std::vector<int> &faces, int chunkX, int chunkZ)
 {
 	const int count = (int)(faces.size() / 4);
@@ -148,6 +153,8 @@ static void mergeFaces(std::vector<int> &faces, int chunkX, int chunkZ)
 		if (shape >= lod1Parts && shape < lod1Parts + 6) { level = 1; side = shape - lod1Parts; }
 		else if (shape >= 6) { continue; }
 		if ((third >> 24) & 1) { continue; }          // water
+		// Marked by the bake to stay apart: the mark cleared, the face kept.
+		if (third & keepApartBit) { faces[i * 4 + 2] &= ~keepApartBit; continue; }
 		if (third & 0x3F00) { continue; }             // bits the size would use
 		if (wgpuWorld::textureSlotSpansBlocks((first >> 16) & 0x07FF)) { greedySpanned++; continue; }
 
@@ -386,6 +393,10 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 	lights.clear();
 
 	currentLod = lod;
+
+	// O2: read once, so the faces marked to stay apart below (keepApartBit)
+	// are always cleared by mergeFaces.
+	const bool greedyThisBake = greedyMeshingActive();
 
 #pragma region helpers
 
@@ -888,6 +899,25 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 						&& (type == BlockTypes::grassBlock || type == BlockTypes::yellowGrass)))
 					{
 						(*currentVector)[currentVector->size() - 2] |= (1 << 27) | (tuft ? (1 << 15) : 0);
+					}
+				}
+
+				// O2: a top that may have a grass decal laid on it
+				// (blockBakeLogicForDecals: a grass block beside it, sides or
+				// corners) stays one face a block. The decal is drawn at the
+				// same depth as the top under it, which a merged face would
+				// reach by a slightly different sum, and the two would flicker.
+				// More tops than get a decal, which only costs some merging.
+				if (greedyThisBake && i == TOP && !isAnimated && b.canHaveDecals() && type != BlockTypes::grassBlock)
+				{
+					const int around[8] = {FRONT, BACK, LEFT, RIGHT, FRONTLEFT, FRONTRIGHT, BACKLEFT, BACKRIGHT};
+					for (int k : around)
+					{
+						if (sides[k] && sides[k]->getType() == BlockTypes::grassBlock)
+						{
+							(*currentVector)[currentVector->size() - 2] |= keepApartBit;
+							break;
+						}
 					}
 				}
 
@@ -2984,7 +3014,7 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 		//todo see if removing this improves speed!!!!!1
 		//trying to place the data in a better way for the gpu
 		arangeData(opaqueGeometry);
-		if (greedyMeshingActive()) { mergeFaces(opaqueGeometry, data.x, data.z); }
+		if (greedyThisBake) { mergeFaces(opaqueGeometry, data.x, data.z); }
 	}
 
 	if (updateTransparency)
