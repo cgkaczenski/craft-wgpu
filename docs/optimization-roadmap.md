@@ -615,6 +615,45 @@ other frame.
   0, the grass blades. That points at option B (a depth-only pipeline
   with no fragment shader for plain blocks) or smaller maps, not at fewer
   faces.
+- 2026-11-29, opt-meshing (option B, the user's pick after the timing
+  above): block faces whose texture has no clear texel go into the shadow
+  maps with no fragment stage. The texture build's `mean` pass
+  (`blockTextures.wgsl`) also writes, per layer, whether every level-0
+  texel has alpha 255; it is read back once at load (a blocking map, a few
+  ms) into `solidSlots`, a slot being solid if every layer it uses is (a
+  spanned texture's slices too). `setChunkFaces` puts a chunk's solid faces
+  first (orientation 0-5 or 82-87, not water or tall grass, a solid slot)
+  and keeps the rest in order after them, so the tufts stay last, and
+  `ChunkRange::solidFaces` says how many. Each shadow pass draws those with
+  `shadowSolidPipelines` (the same vertex stage, no fragment) and the rest
+  as before. Why it can't change the look: depth comes from the vertex
+  stage alone, and `fs_depth` only discards where the texture's alpha is 0
+  (the mips are rounded averages, so a layer with no clear texel has none
+  at any level) or for the grass sprites' dissolve and the cards, which
+  aren't block faces. `OURCRAFT_SHADOW_SOLID=0` draws every face with the
+  alpha test. At load: 411 of 486 layers are fully opaque. Faces drawn with
+  no fragment stage, morning sun, 1920x1080: test2 looking south 41,150 of
+  46,738 (near), 322,945 of 370,716 (middle), 1,520,806 of 1,628,429 (far);
+  the bug snapshot spot 47,087 of 62,422, 313,013 of 387,927. Frames old
+  against new differ by 303 and 389 pixels (noise is 390). Not timed yet.
+  Not handled: a texture pack change rebuilds `solidSlots`, but chunks
+  already uploaded keep the split they were given until they are baked
+  again.
+- 2026-11-29, opt-meshing (B timed, with the user's OK): the shadow passes
+  got much cheaper and the opaque pass dearer by most of it, so the frame
+  hardly moved. test2's still scene, alpha test everywhere then the split,
+  one run each, 1920x1080 borderless full screen, vsync off, no cap, day
+  time 0.357, 3000 frames after 1500: shadow 0 0.92 to 0.14 ms, shadow 1
+  2.03 to 1.01, shadow 2 (on its redraw frames) 1.92 to 1.33, but opaque
+  7.42 to 8.99; GPU frame 15.66 to 15.49 (the frames that keep the far map
+  15.62 to 15.45); frame median 16.10 to 15.90 ms. Everything else the
+  same within 0.03 ms. So about 0.2 ms off the frame, inside one run's
+  noise. The per-pass timestamps on this GPU (Apple M6, tile-based) don't
+  isolate a pass's cost: a pass with no fragment stage seems to leave part
+  of its work (or the wait for it) to the next pass that reads its maps.
+  Judge a change by the GPU frame and the frame times, not by one pass.
+  The same may hold for the tighter casters above (shadow 0 -0.25 ms,
+  frame -0.1).
 - Same change, for O6: the chunks' height ranges now exist
   (`ChunkRange::minY/maxY`), used only by the shadow casters. The camera's
   culling still uses whole columns.
@@ -893,6 +932,10 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **On this Mac a pass's GPU timestamp doesn't isolate its cost.** Shadow
+  maps drawn with no fragment stage fell from 3.0 to 1.2 ms, the opaque
+  pass grew by 1.6, and the frame moved 0.2 ms. Judge by the GPU frame and
+  the frame times. (O15)
 - **The near shadow map drew four times the casters it needed:** culling
   them by each chunk's real height, and not past the receivers on the side
   away from the sun, cut its faces by about 70% at a morning sun (the

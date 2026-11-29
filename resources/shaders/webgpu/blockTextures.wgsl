@@ -79,6 +79,10 @@ fn downsample(@builtin(global_invocation_id) id: vec3u)
 
 @group(0) @binding(4) var fullLevel: texture_2d_array<f32>;
 @group(0) @binding(5) var meanLevel: texture_storage_2d_array<rgba8unorm, write>;
+// O15: 1 for a layer whose every level-0 texel is fully opaque (alpha 255),
+// so no level of it (the rounded averages below) has a clear texel either
+// and the depth passes' alpha test can't discard on it.
+@group(0) @binding(6) var<storage, read_write> solidLayers: array<u32>;
 
 // One invocation per layer (z), once at load: 128x128 reads each.
 @compute @workgroup_size(1)
@@ -88,6 +92,7 @@ fn mean(@builtin(global_invocation_id) id: vec3u)
     let size = textureDimensions(fullLevel);
     var colour = vec3f(0.0);
     var cover = 0.0;
+    var solid = 1u;
     for (var y = 0u; y < size.y; y++)
     {
         for (var x = 0u; x < size.x; x++)
@@ -95,8 +100,10 @@ fn mean(@builtin(global_invocation_id) id: vec3u)
             let t = textureLoad(fullLevel, vec2u(x, y), layer, 0);
             colour += t.rgb * t.a;
             cover += t.a;
+            if (t.a < 1.0) { solid = 0u; }
         }
     }
+    solidLayers[layer] = solid;
     let rgb = select(vec3f(0.0), colour / cover, cover > 0.0);
     textureStore(meanLevel, vec2u(0u), layer, vec4f(rgb, cover / f32(size.x * size.y)));
 }
