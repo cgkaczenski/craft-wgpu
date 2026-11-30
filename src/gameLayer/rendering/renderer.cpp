@@ -2895,6 +2895,28 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 	lighting.ssao = programData.renderer.ssao;
 	lighting.aoViewDistance = (chunkSystem.squareSize / 2.f) * 16.f;
 	lighting.ssr = getShadingSettings().SSR != 0;
+	// O17: OURCRAFT_SSR=0|1 sets the reflections (the menu's SSR), for timing
+	// one against the other. Not saved.
+	{
+		static const int environmentSsr = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SSR");
+			return env ? std::atoi(env) : -1;
+		}();
+		if (environmentSsr >= 0) { lighting.ssr = environmentSsr != 0; }
+	}
+	// O17: the transparent surfaces' reflections at half size (the menu's
+	// "Half size" under Screen Space Reflections); OURCRAFT_SSR_HALF=0|1
+	// sets it for one run, not saved.
+	lighting.ssrHalf = getShadingSettings().halfSizeReflections != 0;
+	{
+		static const int environmentHalf = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SSR_HALF");
+			return env ? std::atoi(env) : -1;
+		}();
+		if (environmentHalf >= 0) { lighting.ssrHalf = environmentHalf != 0; }
+	}
 	// Milestone 18: under water.
 	lighting.underWaterColor = shadingSettings.underWaterColor;
 	lighting.underwaterDarkenStrength = shadingSettings.underwaterDarkenStrength;
@@ -3074,10 +3096,19 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		return env ? std::atoi(env) : -1;
 	}();
 	if (environmentPrepass >= 0) { zprepass = environmentPrepass != 0; }
+	// O17: OURCRAFT_WATER_PEEL=0|1 sets the water's peel (the menu's water
+	// type: what is under the water drawn first and seen through it), for
+	// timing one against the other. Not saved.
+	static const int environmentWaterPeel = []()
+	{
+		const char *env = std::getenv("OURCRAFT_WATER_PEEL");
+		return env ? std::atoi(env) : -1;
+	}();
+	const bool waterPeel = environmentWaterPeel >= 0 ? environmentWaterPeel != 0 : getShadingSettings().waterType != 0;
 	{
 		const auto renderStart = std::chrono::steady_clock::now();
 		wgpuWorld::render(c, chunkVectorCopy, blockCubes, shadingSettings.waterColor,
-			getShadingSettings().waterType != 0, zprepass, lighting);
+			waterPeel, zprepass, lighting);
 		wgpuWorld::addCpuTime(wgpuWorld::cpuWorldRender,
 			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - renderStart).count());
 	}

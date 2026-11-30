@@ -92,6 +92,9 @@ struct ShadingSettings
 	int bloom = 1;
 
 	int SSR = 1;
+	// O17: the water's, glass's and ice's reflections at half size (about a
+	// quarter of the work; a little softer). 0 brings back each pixel's own.
+	int halfSizeReflections = 1;
 
 	float toneMapSaturation = 1;
 	float toneMapVibrance = 1;

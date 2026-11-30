@@ -125,6 +125,15 @@
 @group(1) @binding(5) var lastFramePositions: texture_2d<f32>;
 @group(1) @binding(6) var lastFrameSampler: sampler;
 
+// O17: the transparent faces' reflections at half size (fs_reflect), for
+// the final pass to read (halfReflection). Group 2 of the peel and final
+// passes; bindings 1 and 2, as the grass's group 2 has 0.
+@group(2) @binding(1) var reflectionColor: texture_2d<f32>;
+@group(2) @binding(2) var reflectionDistance: texture_2d<f32>;
+// And group 2 of the reflection pass: last frame's view depth at half size
+// (in r), what its rays march instead of the positions.
+@group(2) @binding(3) var lastHalfDepth: texture_2d<f32>;
+
 override passMode: u32 = 1u;
 
 // zpass.vert's u_zBias, added to clip z. GL's depth is (z/w + 1)/2 and this
@@ -1517,9 +1526,12 @@ fn lastUv(coord: vec2f) -> vec2f {
 }
 
 // The view-space depth last frame had there. GL asks for mip 2 of a texture
-// with one mip and a non-mipmap filter, which reads level 0.
-fn lastDepthAt(coord: vec2f) -> f32 {
-    return textureSampleLevel(lastFramePositions, lastFrameSampler, lastUv(coord), 0.0).z;
+// with one mip and a non-mipmap filter, which reads level 0. `depths` is
+// the positions (z), or for O17's half-size pass its half-size depth (r):
+// ssrDepthChannel picks which.
+var<private> ssrDepthChannel = vec4f(0.0, 0.0, 1.0, 0.0);
+fn lastDepthAt(depths: texture_2d<f32>, coord: vec2f) -> f32 {
+    return dot(textureSampleLevel(depths, lastFrameSampler, lastUv(coord), 0.0), ssrDepthChannel);
 }
 
 struct Ray {
@@ -1529,11 +1541,11 @@ struct Ray {
 };
 
 // Halves the step, toward the surface, 20 times.
-fn ssrBinarySearch(ray: ptr<function, Ray>, oldValue: vec2f) -> vec2f {
+fn ssrBinarySearch(depths: texture_2d<f32>, ray: ptr<function, Ray>, oldValue: vec2f) -> vec2f {
     var found = oldValue;
     for (var i = 0; i < ssrBinarySearchSteps; i++) {
         let coord = ssrProject((*ray).hit);
-        let depth = lastDepthAt(coord);
+        let depth = lastDepthAt(depths, coord);
         if (depth < -1000.0) { continue; }
         found = coord;
         (*ray).dDepth = (*ray).hit.z - depth;
@@ -1541,7 +1553,7 @@ fn ssrBinarySearch(ray: ptr<function, Ray>, oldValue: vec2f) -> vec2f {
         if ((*ray).dDepth > 0.0) { (*ray).hit += (*ray).dir; } else { (*ray).hit -= (*ray).dir; }
     }
     let coord = ssrProject((*ray).hit);
-    if (!(lastDepthAt(coord) < -1000.0)) { found = coord; }
+    if (!(lastDepthAt(depths, coord) < -1000.0)) { found = coord; }
     return found;
 }
 
@@ -1552,7 +1564,7 @@ struct RayHit {
 
 // Steps along `dir` (longer the more the surface faces the eye) until the
 // ray is behind what last frame drew, then searches back for the surface.
-fn ssrRayMarch(dir: vec3f, start: vec3f, worldNormal: vec3f, viewDir: vec3f) -> RayHit {
+fn ssrRayMarch(depths: texture_2d<f32>, dir: vec3f, start: vec3f, worldNormal: vec3f, viewDir: vec3f) -> RayHit {
     var ray: Ray;
     ray.dir = dir * mix(ssrMinRayStep, ssrMaxRayStep, abs(dot(worldNormal, viewDir)));
     ray.hit = start;
@@ -1564,14 +1576,14 @@ fn ssrRayMarch(dir: vec3f, start: vec3f, worldNormal: vec3f, viewDir: vec3f) -> 
         ray.hit += ray.dir;
         let coord = ssrProject(ray.hit);
         if (coord.x > 1.0 || coord.y > 1.0 || coord.x < -1.0 || coord.y < -1.0) { break; }
-        let depth = lastDepthAt(coord);
+        let depth = lastDepthAt(depths, coord);
         if (depth > 1000.0) { continue; }
         if (depth < -1000.0) { continue; }
         ray.dDepth = ray.hit.z - depth;
         if ((ray.dir.z - ray.dDepth) < ssrMaxRayStep && ray.dDepth <= 0.0) {
-            let found = ssrBinarySearch(&ray, coord);
+            let found = ssrBinarySearch(depths, &ray, coord);
             if (ray.dDepth < -ssrMaxRayDelta) { break; }
-            if (lastDepthAt(found) < -10000.0) { break; }
+            if (lastDepthAt(depths, found) < -10000.0) { break; }
             result.coord = found;
             result.hit = true;
             break;
@@ -1622,7 +1634,7 @@ struct Reflection {
 
 // GL's SSR(): the color last frame had where the reflected ray lands, or
 // not found (off screen, toward the camera, faded out at the screen's edge).
-fn ssr(viewPos: vec3f, N: vec3f, roughness: f32, wp: vec3f, viewDir: vec3f, viewSpaceNormal: vec3f) -> Reflection {
+fn ssr(depths: texture_2d<f32>, viewPos: vec3f, N: vec3f, roughness: f32, wp: vec3f, viewDir: vec3f, viewSpaceNormal: vec3f) -> Reflection {
     var r: Reflection;
     r.color = vec3f(0.0);
     r.found = false;
@@ -1630,7 +1642,7 @@ fn ssr(viewPos: vec3f, N: vec3f, roughness: f32, wp: vec3f, viewDir: vec3f, view
     let reflected = normalize(reflect(normalize(viewPos), viewSpaceNormal));
     if (reflected.z > 0.0) { return r; }
     let jitter = computeJitter(wp, viewSpaceNormal, roughness);
-    let march = ssrRayMarch(normalize((jitter + reflected) * max(ssrMinRayStep, -viewPos.z)), viewPos, N, viewDir);
+    let march = ssrRayMarch(depths, normalize((jitter + reflected) * max(ssrMinRayStep, -viewPos.z)), viewPos, N, viewDir);
     if (!march.hit) { return r; }
     let dCoords = smoothstep(vec2f(0.2), vec2f(0.6), abs(vec2f(0.5) - march.coord));
     let screenEdgeFactor = clamp(1.0 - (dCoords.x + dCoords.y), 0.0, 1.0);
@@ -1671,7 +1683,7 @@ fn reflectPuddle(in: VertexOutput, s: Shaded) -> Reflection {
     if (u.lightParams.w != 0) {
         let viewPos = (u.view * vec4f(in.relative, 1.0)).xyz;
         let viewSpaceNormal = normalize((u.view * vec4f(s.normal, 0.0)).xyz);
-        let found = ssr(viewPos, in.normal, s.roughness * s.roughness, in.relative, V, viewSpaceNormal);
+        let found = ssr(lastFramePositions, viewPos, in.normal, s.roughness * s.roughness, in.relative, V, viewSpaceNormal);
         if (found.found) {
             mirrored = found.color;
             r.found = true;
@@ -1695,17 +1707,140 @@ fn reflectSurface(in: VertexOutput, s: Shaded) -> Reflection {
     r.color = s.color;
     r.found = false;
     r.amount = 0.0;
-    if (u.lightParams.w == 0 || s.roughness >= 0.45) { return r; }
+    if (!surfaceMirrors(s)) { return r; }
     let viewPos = (u.view * vec4f(in.relative, 1.0)).xyz;
     let viewSpaceNormal = normalize((u.view * vec4f(s.normal, 0.0)).xyz);
     let V = -normalize(in.relative);
-    let found = ssr(viewPos, s.normal, s.roughness * s.roughness, in.relative, V, viewSpaceNormal);
+    let found = ssr(lastFramePositions, viewPos, s.normal, s.roughness * s.roughness, in.relative, V, viewSpaceNormal);
     if (!found.found) { return r; }
     r.found = true;
     r.amount = found.amount;
-    let fresnel = fresnelSchlickRoughness(s.dotNV, s.F0, s.roughness);
-    r.color = mix(mix(found.color, s.color, fresnel), s.color, pow(s.roughness, 0.5));
+    r.color = surfaceReflection(s, found.color);
     return r;
+}
+
+// Whether reflectSurface throws a ray for a face that is no puddle: with
+// the SSR setting on, on faces smoother than 0.45.
+fn surfaceMirrors(s: Shaded) -> bool {
+    return s.puddle <= 0.0 && u.lightParams.w != 0 && s.roughness < 0.45;
+}
+
+// reflectSurface's colour where its ray found something: the face's own
+// colour and what the ray landed on, mixed by its fresnel and roughness.
+fn surfaceReflection(s: Shaded, found: vec3f) -> vec3f {
+    let fresnel = fresnelSchlickRoughness(s.dotNV, s.F0, s.roughness);
+    return mix(mix(found, s.color, fresnel), s.color, pow(s.roughness, 0.5));
+}
+
+// ---- O17: the transparent faces' reflections at half size ----------------
+// With the setting on (lightParams.w 2), the reflection pass draws the
+// transparent faces at half size (fs_reflect): at each texel the nearest
+// face that mirrors throws its ray, as waterColour and reflectSurface
+// would, and keeps what it landed on and the face's view depth. The final
+// pass's water and glass then read that (halfReflection) instead of each
+// pixel throwing its own: a quarter of the rays. The peel's faces (seen
+// through the nearest water) still throw their own.
+
+fn halfReflections() -> bool {
+    return u.lightParams.w == 2 && (passMode == 1u || passMode == 2u);
+}
+
+struct HalfReflection {
+    color: vec3f,
+    // How much of it: water's fade at the screen's edge, glass's share of
+    // texels that found something; 0 for none.
+    amount: f32,
+};
+
+// What the half-size pass found for this pixel: the four texels around
+// it, each by how near it is (bilinear), kept only where the face the
+// texel holds is this one (its view depth within 3% of this pixel's). Where
+// none is (a sliver, or water seen through glass), any face's there; where
+// no texel has a face, nothing.
+fn halfReflection(in: VertexOutput) -> HalfReflection {
+    let distance = -(u.view * vec4f(in.relative, 1.0)).z;
+    let tolerance = distance * 0.03 + 0.25;
+    let last = vec2i(textureDimensions(reflectionColor)) - 1;
+    let p = in.position.xy * 0.5 - 0.5;
+    let base = vec2i(floor(p));
+    let f = p - floor(p);
+    var near = vec4f(0.0);
+    var nearWeight = 0.0;
+    var anyFace = vec4f(0.0);
+    var anyFaceWeight = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let o = vec2i(i & 1, i >> 1);
+        let texel = clamp(base + o, vec2i(0), last);
+        let faceDistance = textureLoad(reflectionDistance, texel, 0).r;
+        if (faceDistance <= 0.0) { continue; }
+        let weight = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1) + 0.0001;
+        let c = textureLoad(reflectionColor, texel, 0);
+        let taken = vec4f(c.rgb * c.a, c.a) * weight;
+        anyFace += taken;
+        anyFaceWeight += weight;
+        if (abs(faceDistance - distance) < tolerance) {
+            near += taken;
+            nearWeight += weight;
+        }
+    }
+    var sum = near;
+    var weight = nearWeight;
+    if (nearWeight <= 0.0) {
+        sum = anyFace;
+        weight = anyFaceWeight;
+    }
+    var r: HalfReflection;
+    r.amount = 0.0;
+    r.color = vec3f(0.0);
+    if (weight > 0.0 && sum.a > 0.0) {
+        r.amount = sum.a / weight;
+        r.color = sum.rgb / sum.a;
+    }
+    return r;
+}
+
+struct ReflectionOutput {
+    @location(0) color: vec4f, // what the ray landed on; a how much of it (0: nothing)
+    @location(1) distance: f32, // the face's view depth (0: no face mirrors here)
+};
+
+@fragment
+fn fs_reflect(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> ReflectionOutput {
+    // Behind what was drawn at all four pixels under this texel: hidden.
+    // (The peel depth holds the scene's depth by now: the final pass's.)
+    let pixel = vec2i(in.position.xy) * 2;
+    let last = vec2i(textureDimensions(peelDepth)) - 1;
+    var scene = 0.0;
+    for (var i = 0; i < 4; i++) {
+        scene = max(scene, textureLoad(peelDepth, min(pixel + vec2i(i & 1, i >> 1), last), 0));
+    }
+    if (in.position.z > scene) { discard; }
+
+    let t = readTexels(in, faceUV(in));
+    if (t.albedo.a <= 0.0) { discard; }
+    let s = shade(in, t, frontFacing);
+    let water = isWater(in);
+    // A face that throws no ray leaves the texel to what is behind it.
+    if (!water && !surfaceMirrors(s)) { discard; }
+
+    let viewPos = (u.view * vec4f(in.relative, 1.0)).xyz;
+    let viewSpaceNormal = normalize((u.view * vec4f(s.normal, 0.0)).xyz);
+    let V = -normalize(in.relative);
+    ssrDepthChannel = vec4f(1.0, 0.0, 0.0, 0.0);
+    var out: ReflectionOutput;
+    out.color = vec4f(0.0);
+    out.distance = max(-viewPos.z, 0.0001);
+    if (water) {
+        // waterColour's ray.
+        let found = ssr(lastHalfDepth, viewPos, select(-in.normal, in.normal, frontFacing), waterRoughness * waterRoughness,
+            in.relative, V, viewSpaceNormal);
+        if (found.found) { out.color = vec4f(found.color, found.amount); }
+    } else {
+        // reflectSurface's.
+        let found = ssr(lastHalfDepth, viewPos, s.normal, s.roughness * s.roughness, in.relative, V, viewSpaceNormal);
+        if (found.found) { out.color = vec4f(found.color, 1.0); }
+    }
+    return out;
 }
 
 // defaultShader.frag's computeFog (after Sildur's shaders, as GL notes):
@@ -1969,10 +2104,14 @@ fn waterColour(in: VertexOutput, s: Shaded, t: Texels, frontFacing: bool) -> vec
     toward.y = abs(toward.y);
     var mirrored = mix(s.ambient * 0.25, skyColourToward(toward), open);
     if (inside) { mirrored = u.underWaterColor.rgb * mix(0.3, 1.0, open); }
-    if (u.lightParams.w != 0) {
+    if (halfReflections()) {
+        // O17: from the half-size pass.
+        let found = halfReflection(in);
+        if (found.amount > 0.0) { mirrored = mix(mirrored, found.color, found.amount); }
+    } else if (u.lightParams.w != 0) {
         let viewPos = (u.view * vec4f(in.relative, 1.0)).xyz;
         let viewSpaceNormal = normalize((u.view * vec4f(N, 0.0)).xyz);
-        let found = ssr(viewPos, select(-in.normal, in.normal, frontFacing), waterRoughness * waterRoughness,
+        let found = ssr(lastFramePositions, viewPos, select(-in.normal, in.normal, frontFacing), waterRoughness * waterRoughness,
             in.relative, V, viewSpaceNormal);
         if (found.found) { mirrored = mix(mirrored, found.color, found.amount); }
     }
@@ -2168,7 +2307,15 @@ fn fs_blend(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> Blend
 
     // Glass and ice: lit, with GL's alpha (more opaque at grazing angles).
     if (!isWater(in)) {
-        return blendOutput(in, s, vec4f(applyFog(in, reflectSurface(in, s).color), s.alpha));
+        var lit = s.color;
+        if (halfReflections() && surfaceMirrors(s)) {
+            // O17: from the half-size pass.
+            let found = halfReflection(in);
+            lit = mix(s.color, surfaceReflection(s, found.color), found.amount);
+        } else {
+            lit = reflectSurface(in, s).color;
+        }
+        return blendOutput(in, s, vec4f(applyFog(in, lit), s.alpha));
     }
     return blendOutput(in, s, waterColour(in, s, t, frontFacing));
 }

@@ -5,7 +5,7 @@ Drafted 2026-11-29 from
 (a transcript of another voxel engine's write-up), checked against ourCraft's
 code at commit `d6286ca`. It is two things at once:
 
-- **A roadmap.** Items O0 to O16, in the order to build them, grouped into
+- **A roadmap.** Items O0 to O17, in the order to build them, grouped into
   tracks (one branch and one session each, as in
   [`next-roadmap.md`](next-roadmap.md)).
 - **A learning outline.** Each item says what the technique is, how it works,
@@ -793,6 +793,109 @@ the build (`xcrun xctrace record --template 'Time Profiler' --env ...
   passes (merged into one encoder where they share targets), about 1 ms a
   frame, which only matters once the GPU isn't the limit.
 
+### O17. What the water costs (the sea from the hill, 2026-11-29)
+
+**What.** Finding why the transparent pass reaches 7.5 to 12.5 ms in play
+at the sea (the user's traced play, O16), and what in the water costs.
+
+**Built for measuring (2026-11-29, `optimization`).** `OURCRAFT_SSR=0|1`
+sets the reflections (the menu's Screen Space Reflections) and
+`OURCRAFT_WATER_PEEL=0|1` the water's peel (the menu's water type: off is
+the plain water) for one run, not saved (`renderer.cpp`). The GPU timer
+groups now give the water's depth pass and peel pass their own columns
+("water depth", "water peel") instead of counting them in "transparent"
+(`wgpuWorld.cpp`'s timerGroup).
+
+**Learnings.**
+
+- 2026-11-29, optimization: the water's cost is its reflections. At the sea
+  spot (test2 copy, 217,83,-63 looking 331.3,-18.1; 1920x1080 borderless
+  full screen, vsync off, no cap, frames 900 to 2700): GPU frame 26.8 ms,
+  transparent 10.9. With SSR off: 18.5 and 3.0, so the reflections are
+  8.3 ms of the frame. With the peel off: 25.8 (the peel's two passes and
+  copies are about 1 ms). Both off: 18.5. The opaque pass (9.4) doesn't
+  move with either. A second baseline run gave 26.5, so read about 0.3 ms
+  as noise.
+- Same spot, what in the SSR: `ssr()` in `chunkFaces.wgsl` marches the
+  reflected ray up to 50 steps (`ssrMaxSteps`), each a read of last frame's
+  positions (RGBA16Float, full size), then halves back 20 times
+  (`ssrBinarySearchSteps`) when it passes behind something, then reads
+  last frame's colour: up to 72 reads for each water pixel, at full size.
+  A heatmap of the steps (a test edit) shows the middle of the sea marching
+  all 50 without a hit (the ray stays over the water further off as it
+  closes on the horizon) and the far band running the search after a few.
+  Test edits, each timed: 25 march steps saves 1.5 ms, 8 search steps
+  2.4 ms, stopping when the ray leaves the screen (the test lets it run
+  from -1 to 2) 1.3 ms. Each changes the look: 100,000 to 160,000 pixels
+  differ by more than 16/255, against 49,000 between two runs of the
+  unchanged game (the water and the time of day move).
+- Didn't work: stopping the march where it meets the sky. The positions
+  are cleared to 0 where nothing was drawn, and a ray there starts the
+  search, which can only walk back and find nothing; stopping there
+  instead saved nothing measurable (26.4 against 26.5) and still changed
+  the look. So the sky isn't where the reads go.
+- What could come next (the user picks; nothing changed yet): (1) the
+  water's reflections worked out at half size in a pass of their own and
+  stretched back (about a quarter of the reads; softer reflections);
+  (2) fewer steps (8 search steps, 2.4 ms, or both trims together), which
+  changes what the water mirrors; (3) leave it: the SSR setting already
+  turns them off, 8.3 ms at this spot. The user picked (1), for every
+  surface with SSR at first.
+- 2026-11-29, optimization: the opaque surfaces' reflections cost next to
+  nothing, so they stay as they were. Puddles, wet ground and smooth blocks
+  throw their rays in the opaque G-buffer pass (`reflectSurface`,
+  `reflectPuddle`): with rain and full wetness (`OURCRAFT_WEATHER=rain
+  OURCRAFT_WETNESS=1`) the opaque pass is 5.22 ms with SSR against 5.15
+  without at the sea spot, 4.99 against 4.91 on the test2 meadow
+  (40,71,40); dry, the same to the hundredth. Half size for them would need
+  a deferred pass after the opaque one for under 0.1 ms. Agreed with the
+  user: water, glass and ice only. (Rain's fog also hides most of the sea:
+  its reflections are 0.6 ms in rain.)
+- Built (`optimization`): the reflection pass ("world reflection pass",
+  `fs_reflect`) draws the final pass's transparent records again into
+  half-size targets with a half-size depth of their own: at each texel the
+  nearest face that mirrors (water always; glass and ice where
+  `surfaceMirrors`, the old `reflectSurface` test) throws the same ray
+  `waterColour` or `reflectSurface` would, and keeps what it landed on, how
+  much (water's edge fade; 1 for glass) and the face's view depth. Faces
+  that throw no ray (leaves' see-through faces, rough glass) discard, so
+  the water behind them still gets texels. A face hidden by the scene at
+  all four pixels under its texel discards before anything else. The final
+  pass's water and glass then read it back (`halfReflection`): the four
+  texels around the pixel, bilinear, kept only where the texel's face is
+  this one (view depth within 3% + 0.25), else any face's there, else
+  nothing (the sky that way, as a ray that finds nothing). The peel pass's
+  faces (seen through the nearest water) still throw their own.
+  `lightParams.w` is 2 for it. Setting: Settings → Screen Space
+  Reflections → "Half size" (`halfSizeReflections`, on by default; off is
+  each pixel's own ray, as before); `OURCRAFT_SSR_HALF=0|1` for one run.
+- Same work, measured at the sea spot (1920x1080 borderless, vsync off, no
+  cap, frames 900 to 2700, `OURCRAFT_DAY_TIME=0.44`): GPU frame 26.48 ms
+  with each pixel's own ray, 23.48 at half size: 3.0 ms, not the 6 a
+  quarter of the rays promised. The reflection pass is 3.81 ms and the
+  transparent pass 3.72 (2.99 with no reflections at all, so the read-back
+  costs 0.73). With the pass's rays taken out (a test edit) it is 0.82 ms
+  (drawing the faces again and `shade()` at half size), so its rays are
+  about 3.0 ms against about 7.7 at full size: a quarter of the rays for 40%
+  of the time. The likely reason is that a ray's march runs 1 to 70 reads
+  and a GPU thread group waits for its longest ray: at half size a group
+  covers four times the screen, so more of its rays are long ones.
+- What didn't help much: marching a half-size copy of last frame's view
+  depth (`fs_averageDepth` into an R16Float, each texel the 2x2 under it,
+  what the old read's linear filter does between texels) instead of the
+  full-size positions (RGBA16Float, 8 bytes a texel). Built because a
+  quarter of the rays first cost 4.26 ms, as if the cache were the limit;
+  it saved 0.45 ms (23.90 to 23.48). Kept: it is cheaper and the look is
+  the same to the eye.
+- The look: with the clock held and the far land loaded (frame 2600), only
+  water pixels differ from full size (72,000 by more than 16/255, against
+  10,000 to 49,000 between two runs of one build), the reflections a little
+  softer and their sparkle a little coarser. Hold the clock for any
+  screenshot comparison between builds of different speed: the world's
+  time runs in seconds, so a faster build reaches a frame earlier in the
+  day (16:36 against 16:40 at frame 1500), and before frame ~2600 fewer far
+  chunks are drawn, which shows as the far hills' outline changing.
+
 ---
 
 ## Track B: `opt-culling`
@@ -1067,6 +1170,13 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **The water's cost is its reflections.** SSR is 8.3 ms of a 26.8 ms GPU
+  frame at the sea from the hill (1920x1080): up to 72 reads of last
+  frame's buffers for each water pixel. The peel is about 1 ms. Fewer steps
+  saves 1.5 to 2.4 ms but changes what the water mirrors. Worked out at
+  half size (water, glass, ice; on by default) it is 3.0 ms cheaper, not
+  the 6 a quarter of the rays suggests: a thread group waits for its
+  longest ray, and at half size a group spans more of them. (O17)
 - **The turf's layers cost where they are seen low, not from above.** Each
   layer is about 2.5 ms when an overlook fills the screen with turf, but
   seen steeply the depth test already drops the hidden layers; cutting

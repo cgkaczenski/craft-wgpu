@@ -221,3 +221,10 @@ fn fs_apply(in: BloomOutput) -> @location(0) vec4f {
 fn fs_average(in: BloomOutput) -> @location(0) vec4f {
     return vec4f(textureSampleLevel(source, sourceSampler, in.uv, 0.0).rgb, 1.0);
 }
+
+// O17: the positions' view depth (z) into a half-size copy, each texel the
+// 2x2 under it averaged (as above), for the half-size reflections' rays.
+@fragment
+fn fs_averageDepth(in: BloomOutput) -> @location(0) vec4f {
+    return vec4f(textureSampleLevel(source, sourceSampler, in.uv, 0.0).z, 0.0, 0.0, 1.0);
+}

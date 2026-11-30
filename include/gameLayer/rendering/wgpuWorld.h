@@ -524,6 +524,10 @@ namespace wgpuWorld
 		bool ssao = true;
 		float aoViewDistance = 128;
 		bool ssr = true;
+		// O17: water's, glass's and ice's reflections worked out at half
+		// size in a pass of their own (the setting "Half size"); off, each
+		// pixel's own, as before.
+		bool ssrHalf = true;
 
 		// Milestone 18: under water (`underWater` above), GL's shading
 		// settings for the darkening (used as GL uses them, unconverted).

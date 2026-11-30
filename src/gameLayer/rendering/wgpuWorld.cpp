@@ -460,6 +460,33 @@ namespace
 		BindGroupLayout peelBindGroupLayout = nullptr;
 		BindGroup peelBindGroup = nullptr; // the two copies below; remade with them
 
+		// O17: the transparent surfaces' reflections at half size. The
+		// reflection pass draws the transparent faces into these (each
+		// texel the nearest water or glass face's reflection and its view
+		// depth); the peel and final passes read them as group 2.
+		RenderPipeline reflectionPipeline = nullptr;
+		PipelineLayout blendPipelineLayout = nullptr; // groups 0, 1 and the reflections
+		BindGroupLayout reflectionBindGroupLayout = nullptr;
+		BindGroup reflectionBindGroup = nullptr;
+		Texture reflectionColorTexture = nullptr; // rgb what is mirrored, a how much (0 none)
+		Texture reflectionDistanceTexture = nullptr; // the face's view depth, 0 where none
+		Texture reflectionDepthTexture = nullptr; // the half-size depth the pass tests against
+		TextureView reflectionColorView = nullptr;
+		TextureView reflectionDistanceView = nullptr;
+		TextureView reflectionDepthView = nullptr;
+		int reflectionWidth = 0, reflectionHeight = 0;
+		bool frameHalfReflections = false; // this frame's setting (lightParams.w 2)
+		// Last frame's view depth at half size, what the reflection pass's
+		// rays march (group 2 of that pass): a quarter of the texels, 2
+		// bytes each, against the positions' 8.
+		RenderPipeline lastHalfDepthPipeline = nullptr;
+		BindGroup positionSourceGroup = nullptr; // the positions, read by it
+		Texture lastHalfDepthTexture = nullptr;
+		TextureView lastHalfDepthView = nullptr;
+		BindGroupLayout reflectionSourceBindGroupLayout = nullptr;
+		BindGroup reflectionSourceBindGroup = nullptr;
+		PipelineLayout reflectionPipelineLayout = nullptr;
+
 		// Milestone 10a: dropped block cubes, the crack decal, gizmo lines.
 		RenderPipeline cubePipeline = nullptr;
 		RenderPipeline decalPipeline = nullptr;
@@ -1117,6 +1144,7 @@ namespace
 	// Defined with the bloom (milestone 16), used by the targets.
 	bool ensureBloomTargets(int width, int height);
 	void releaseBloomTargets();
+	BindGroup bloomGroup(TextureView view, const char *label);
 	bool ensureHbaoTargets(int width, int height);
 	bool ensureRayTargets(int width, int height);
 	bool ensureTaaTargets(int width, int height);
@@ -1375,6 +1403,40 @@ namespace
 		w.peelBindGroupLayout = wgpuDevice().createBindGroupLayout(peelLayoutDesc);
 		if (!w.peelBindGroupLayout) { return false; }
 
+		// O17: group 2 of the peel and final passes, the half-size
+		// reflections (chunkFaces.wgsl's reflectionColor and
+		// reflectionDistance, bindings 1 and 2: the grass's group 2 has 0),
+		// read with textureLoad.
+		BindGroupLayoutEntry reflectionEntries[2];
+		for (uint32_t i = 0; i < 2; i++)
+		{
+			reflectionEntries[i] = Default;
+			reflectionEntries[i].binding = i + 1;
+			reflectionEntries[i].visibility = ShaderStage::Fragment;
+			reflectionEntries[i].buffer.type = BufferBindingType::BindingNotUsed;
+			reflectionEntries[i].sampler.type = SamplerBindingType::BindingNotUsed;
+			reflectionEntries[i].storageTexture.access = StorageTextureAccess::BindingNotUsed;
+			reflectionEntries[i].texture.viewDimension = TextureViewDimension::_2D;
+			reflectionEntries[i].texture.multisampled = false;
+			reflectionEntries[i].texture.sampleType = TextureSampleType::UnfilterableFloat;
+		}
+		BindGroupLayoutDescriptor reflectionLayoutDesc = Default;
+		reflectionLayoutDesc.label = StringView("world reflection bind group layout");
+		reflectionLayoutDesc.entryCount = 2;
+		reflectionLayoutDesc.entries = reflectionEntries;
+		w.reflectionBindGroupLayout = wgpuDevice().createBindGroupLayout(reflectionLayoutDesc);
+		if (!w.reflectionBindGroupLayout) { return false; }
+		// And group 2 of the reflection pass: last frame's half-size depth
+		// (binding 3, lastHalfDepth), sampled as the positions are.
+		BindGroupLayoutEntry reflectionSourceEntry = reflectionEntries[0];
+		reflectionSourceEntry.binding = 3;
+		reflectionSourceEntry.texture.sampleType = TextureSampleType::Float;
+		reflectionLayoutDesc.label = StringView("world reflection source bind group layout");
+		reflectionLayoutDesc.entryCount = 1;
+		reflectionLayoutDesc.entries = &reflectionSourceEntry;
+		w.reflectionSourceBindGroupLayout = wgpuDevice().createBindGroupLayout(reflectionLayoutDesc);
+		if (!w.reflectionSourceBindGroupLayout) { return false; }
+
 		// Group 1 of the cube pipeline: the cube's vertices and the cubes.
 		BindGroupLayoutEntry cubeEntries[2];
 		for (uint32_t i = 0; i < 2; i++)
@@ -1502,6 +1564,7 @@ namespace
 		GBufferTransparent, // the four, the color blended, bloom masked: the transparent passes
 		Surface,       // the screen, after the composite: decal, lines
 		HdrMasked,     // the HDR color, nothing written: the grass count pass (roadmap G0)
+		Reflection,    // O17: the half-size reflection's color and distance
 	};
 
 	uint32_t colorTargets(ColorTargets kind, const BlendState *blend, ColorTargetState (&out)[GBufferSlots])
@@ -1543,6 +1606,10 @@ namespace
 				out[0].format = gBufferFormat(GColor);
 				out[0].writeMask = ColorWriteMask::None;
 				return 1;
+			case ColorTargets::Reflection:
+				out[0].format = TextureFormat::RGBA16Float;
+				out[1].format = TextureFormat::R32Float;
+				return 2;
 		}
 		return 0;
 	}
@@ -2051,9 +2118,12 @@ namespace
 		w.waterDepthPipeline = createFacePipeline(module, waterDepth);
 
 		// Pass 5: the peel, blended, GL_LESS, culled, into the G-buffer.
+		// fs_blend reads the half-size reflections (O17), so group 2 too.
+		BindGroupLayout blendGroups[3] = { w.bindGroupLayout, w.peelBindGroupLayout, w.reflectionBindGroupLayout };
+		w.blendPipelineLayout = createPipelineLayout("world transparent blend pipeline layout", blendGroups, 3);
 		FacePipelineDesc peel;
 		peel.label = "world transparent peel";
-		peel.layout = w.transparentPipelineLayout;
+		peel.layout = w.blendPipelineLayout;
 		peel.fragmentEntry = "fs_blend";
 		peel.targets = ColorTargets::GBufferTransparent;
 		peel.blend = true;
@@ -2072,6 +2142,21 @@ namespace
 		final.passMode = 2;
 		w.finalPlainPipeline = createFacePipeline(module, final);
 
+		// O17: the transparent faces again, at half size, for their
+		// reflections: the nearest that mirrors (fs_reflect drops the rest)
+		// by its own half-size depth, no culling as the final pass.
+		BindGroupLayout reflectionGroups[3] = { w.bindGroupLayout, w.peelBindGroupLayout,
+			w.reflectionSourceBindGroupLayout };
+		w.reflectionPipelineLayout = createPipelineLayout("world reflection pipeline layout", reflectionGroups, 3);
+		FacePipelineDesc reflection;
+		reflection.label = "world transparent reflections";
+		reflection.layout = w.reflectionPipelineLayout;
+		reflection.fragmentEntry = "fs_reflect";
+		reflection.targets = ColorTargets::Reflection;
+		reflection.cull = CullMode::None;
+		reflection.passMode = 3;
+		w.reflectionPipeline = createFacePipeline(module, reflection);
+
 		// The crack decal: drawn after the world with GL_LEQUAL, culled, and
 		// zpass.vert's bias.
 		BindGroupLayout decalGroups[2] = { w.bindGroupLayout, w.decalBindGroupLayout };
@@ -2088,7 +2173,7 @@ namespace
 		const bool invalid = scope.failed(); // a rejected pipeline can still be non-null
 		module.release();
 		return w.pipeline && w.waterDepthPipeline && w.peelPipeline && w.finalPeelPipeline
-			&& w.finalPlainPipeline && w.decalPipeline && w.shadowPipelines[0] && w.shadowPipelines[1]
+			&& w.finalPlainPipeline && w.reflectionPipeline && w.decalPipeline && w.shadowPipelines[0] && w.shadowPipelines[1]
 			&& w.shadowPipelines[2] && w.bladePipeline && w.bladeEqualPipeline && w.bladePrepassPipeline && w.bladeShadowPipeline
 			&& w.bushPipeline && w.bushEqualPipeline && w.bushPrepassPipeline && w.bushShadowPipeline
 			&& w.shellPipeline && w.shellEqualPipeline && w.shellPrepassPipeline
@@ -2673,7 +2758,10 @@ namespace
 			{"world grass pass", "grass"},
 			{"world grass count pass", "grass count"},
 			{"world entity pass", "entities"},
-			{"world water depth pass", "transparent"}, {"world peel pass", "transparent"},
+			// O17: the water's depth and peel apart from the last pass (until
+			// then all three were "transparent").
+			{"world water depth pass", "water depth"}, {"world peel pass", "water peel"},
+			{"world reflection pass", "reflections"},
 			{"world transparent pass", "transparent"},
 			{"world snow pass", "snow"},
 			{"world precipitation pass", "weather"}, {"world weather draw pass", "weather"},
@@ -3311,6 +3399,12 @@ namespace
 		to.texture = w.lastPositionsTexture;
 		Extent3D size = { (uint32_t)w.depthWidth, (uint32_t)w.depthHeight, 1 };
 		encoder.copyTextureToTexture(from, to, size);
+		// O17: the half-size reflections' rays march its depth at half size.
+		if (w.frameHalfReflections && w.lastHalfDepthView && w.positionSourceGroup)
+		{
+			fullscreenPass(encoder, w.lastHalfDepthView, false, w.lastHalfDepthPipeline, w.positionSourceGroup,
+				"world last frame depth, half");
+		}
 	}
 
 	// The asked-for debug views, each into its own small wgpu2d target, and
@@ -4286,7 +4380,8 @@ namespace
 	{
 		releaseBloomTargets();
 		releaseDofTargets();
-		for (BindGroup *group : { &w.peelBindGroup, &w.viewBindGroup, &w.toneMapBindGroup, &w.fxaaBindGroup,
+		for (BindGroup *group : { &w.peelBindGroup, &w.reflectionBindGroup, &w.positionSourceGroup,
+			&w.reflectionSourceBindGroup, &w.viewBindGroup, &w.toneMapBindGroup, &w.fxaaBindGroup,
 			&w.hbaoBindGroup, &w.hbaoApplyBindGroup, &w.sunCountBindGroup, &w.rayMaskBindGroup, &w.rayBlurBindGroup,
 			&w.warpBindGroup, &w.toneMapWarpBindGroup, &w.taaResolveGroups[0], &w.taaResolveGroups[1],
 			&w.taaCopyGroups[0], &w.taaCopyGroups[1] })
@@ -4295,13 +4390,15 @@ namespace
 		}
 		for (TextureView *view : { &w.depthView, &w.peelDepthView, &w.peelColorView, &w.depthSampleView, &w.skyView,
 			&w.fxaaInputView, &w.hbaoView, &w.lastColorView, &w.lastPositionsView, &w.sunRaysView, &w.sunRaysBlurView,
-			&w.warpView, &w.taaHistoryViews[0], &w.taaHistoryViews[1], &w.taaDepthViews[0], &w.taaDepthViews[1] })
+			&w.warpView, &w.taaHistoryViews[0], &w.taaHistoryViews[1], &w.taaDepthViews[0], &w.taaDepthViews[1],
+			&w.reflectionColorView, &w.reflectionDistanceView, &w.reflectionDepthView, &w.lastHalfDepthView })
 		{
 			if (*view) { view->release(); *view = nullptr; }
 		}
 		for (Texture *texture : { &w.depthTexture, &w.peelDepthTexture, &w.peelColorTexture, &w.skyTexture,
 			&w.fxaaInputTexture, &w.hbaoTexture, &w.lastColorTexture, &w.lastPositionsTexture, &w.sunRaysTexture,
-			&w.sunRaysBlurTexture, &w.warpTexture, &w.taaHistory[0], &w.taaHistory[1], &w.taaDepth[0], &w.taaDepth[1] })
+			&w.sunRaysBlurTexture, &w.warpTexture, &w.taaHistory[0], &w.taaHistory[1], &w.taaDepth[0], &w.taaDepth[1],
+			&w.reflectionColorTexture, &w.reflectionDistanceTexture, &w.reflectionDepthTexture, &w.lastHalfDepthTexture })
 		{
 			if (*texture) { texture->destroy(); texture->release(); *texture = nullptr; }
 		}
@@ -4409,6 +4506,54 @@ namespace
 		groupDesc.entries = entries;
 		w.peelBindGroup = wgpuDevice().createBindGroup(groupDesc);
 		if (!w.peelBindGroup || scope.failed()) { return false; }
+
+		// O17: the half-size reflections (rounded up, so every pixel has a
+		// texel over it) and their group.
+		w.reflectionWidth = std::max(1, (width + 1) / 2);
+		w.reflectionHeight = std::max(1, (height + 1) / 2);
+		const TextureUsage reflectionUsage = TextureUsage::RenderAttachment | TextureUsage::TextureBinding;
+		w.reflectionColorTexture = createTarget("world reflection color", TextureFormat::RGBA16Float,
+			reflectionUsage, w.reflectionWidth, w.reflectionHeight);
+		w.reflectionDistanceTexture = createTarget("world reflection distance", TextureFormat::R32Float,
+			reflectionUsage, w.reflectionWidth, w.reflectionHeight);
+		w.reflectionDepthTexture = createTarget("world reflection depth", depthFormat,
+			TextureUsage::RenderAttachment, w.reflectionWidth, w.reflectionHeight);
+		if (!w.reflectionColorTexture || !w.reflectionDistanceTexture || !w.reflectionDepthTexture) { return false; }
+		w.reflectionColorView = createTargetView(w.reflectionColorTexture, "world reflection color view",
+			TextureFormat::RGBA16Float, TextureAspect::All, reflectionUsage);
+		w.reflectionDistanceView = createTargetView(w.reflectionDistanceTexture, "world reflection distance view",
+			TextureFormat::R32Float, TextureAspect::All, reflectionUsage);
+		w.reflectionDepthView = createTargetView(w.reflectionDepthTexture, "world reflection depth view",
+			depthFormat, TextureAspect::DepthOnly, TextureUsage::RenderAttachment);
+		if (!w.reflectionColorView || !w.reflectionDistanceView || !w.reflectionDepthView) { return false; }
+		BindGroupEntry reflectionEntries[2] = { Default, Default };
+		reflectionEntries[0].binding = 1;
+		reflectionEntries[0].textureView = w.reflectionColorView;
+		reflectionEntries[1].binding = 2;
+		reflectionEntries[1].textureView = w.reflectionDistanceView;
+		BindGroupDescriptor reflectionDesc = Default;
+		reflectionDesc.label = StringView("world reflection bind group");
+		reflectionDesc.layout = w.reflectionBindGroupLayout;
+		reflectionDesc.entryCount = 2;
+		reflectionDesc.entries = reflectionEntries;
+		w.reflectionBindGroup = wgpuDevice().createBindGroup(reflectionDesc);
+		if (!w.reflectionBindGroup || scope.failed()) { return false; }
+		w.lastHalfDepthTexture = createTarget("world last frame depth, half", TextureFormat::R16Float,
+			reflectionUsage, w.reflectionWidth, w.reflectionHeight);
+		if (!w.lastHalfDepthTexture) { return false; }
+		w.lastHalfDepthView = createTargetView(w.lastHalfDepthTexture, "world last frame depth, half view",
+			TextureFormat::R16Float, TextureAspect::All, reflectionUsage);
+		if (!w.lastHalfDepthView) { return false; }
+		w.positionSourceGroup = bloomGroup(w.gBufferViews[GPosition], "world last frame depth source: positions");
+		BindGroupEntry reflectionSourceEntry = Default;
+		reflectionSourceEntry.binding = 3;
+		reflectionSourceEntry.textureView = w.lastHalfDepthView;
+		reflectionDesc.label = StringView("world reflection source bind group");
+		reflectionDesc.layout = w.reflectionSourceBindGroupLayout;
+		reflectionDesc.entryCount = 1;
+		reflectionDesc.entries = &reflectionSourceEntry;
+		w.reflectionSourceBindGroup = wgpuDevice().createBindGroup(reflectionDesc);
+		if (!w.positionSourceGroup || !w.reflectionSourceBindGroup || scope.failed()) { return false; }
 
 		// The post passes' groups (milestone 15): each the uniforms, its
 		// source, the sampler.
@@ -5017,12 +5162,15 @@ namespace
 		// for texel (the same size, so the read lands on texel centers).
 		w.lastColorPipeline = pass("world last frame color", "fs_average", TextureFormat::RGBA8Unorm, false,
 			layout, nullptr);
+		// O17: and its view depth at half size, for the half-size reflections.
+		w.lastHalfDepthPipeline = pass("world last frame depth, half", "fs_averageDepth", TextureFormat::R16Float,
+			false, layout, nullptr);
 
 		const bool invalid = scope.failed();
 		module.release();
 		return w.bloomFilterPipeline && w.bloomDownPipeline && w.bloomTentPipeline && w.bloomUpPipeline
 			&& w.bloomBlurPipelines[0] && w.bloomBlurPipelines[1] && w.bloomApplyPipeline && w.exposurePipeline
-			&& w.lastColorPipeline && !invalid;
+			&& w.lastColorPipeline && w.lastHalfDepthPipeline && !invalid;
 	}
 
 	// A bloom group: the uniforms, one view, the linear sampler.
@@ -6644,13 +6792,13 @@ namespace
 	{
 		RenderPipeline *const pipelines[] = {
 			&w.pipeline, &w.prepassPipeline, &w.solidLessPipeline, &w.waterDepthPipeline, &w.peelPipeline,
-			&w.finalPeelPipeline, &w.finalPlainPipeline, &w.decalPipeline,
+			&w.finalPeelPipeline, &w.finalPlainPipeline, &w.reflectionPipeline, &w.decalPipeline,
 			&w.cubePipeline, &w.linePipeline, &w.modelPipeline, &w.itemPipeline,
 			&w.skyBakePipeline, &w.skyPipeline, &w.sunPipeline, &w.sunRaysPipeline,
 			&w.toneMapToTexturePipeline, &w.toneMapToSurfacePipeline, &w.fxaaPipeline,
 			&w.bloomFilterPipeline, &w.bloomDownPipeline, &w.bloomTentPipeline, &w.bloomUpPipeline,
 			&w.bloomBlurPipelines[0], &w.bloomBlurPipelines[1], &w.bloomApplyPipeline, &w.exposurePipeline,
-			&w.lastColorPipeline, &w.hbaoPipeline, &w.hbaoApplyPipeline,
+			&w.lastColorPipeline, &w.lastHalfDepthPipeline, &w.hbaoPipeline, &w.hbaoApplyPipeline,
 			&w.rayMaskPipeline, &w.rayBlurPipeline, &w.warpPipeline, &w.taaResolvePipeline, &w.taaCopyPipeline,
 			&w.dofPipelines[0], &w.dofPipelines[1], &w.dofPipelines[2], &w.dofPipelines[3], &w.dofPipelines[4],
 			&w.precipitationPipeline,
@@ -6668,7 +6816,7 @@ namespace
 		for (RenderPipeline &pipeline : w.viewPipelines) { onPipeline(pipeline); }
 
 		PipelineLayout *const layouts[] = {
-			&w.pipelineLayout, &w.transparentPipelineLayout, &w.decalPipelineLayout, &w.cubePipelineLayout,
+			&w.pipelineLayout, &w.transparentPipelineLayout, &w.blendPipelineLayout, &w.reflectionPipelineLayout, &w.decalPipelineLayout, &w.cubePipelineLayout,
 			&w.entityPipelineLayout, &w.viewPipelineLayout, &w.skyBakePipelineLayout, &w.skyPipelineLayout,
 			&w.sunRaysPipelineLayout, &w.postPipelineLayout, &w.toneMapPipelineLayout, &w.bloomPipelineLayout, &w.bloomApplyPipelineLayout,
 			&w.hbaoPipelineLayout, &w.hbaoApplyPipelineLayout, &w.rayMaskPipelineLayout, &w.rayBlurPipelineLayout,
@@ -7229,7 +7377,9 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	uniforms.ambientColor = glm::vec4(lighting.ambientColor, 0.f);
 	uniforms.lightParams = glm::ivec4(lighting.skyLightIntensity,
 		(int)std::min<size_t>(w.frameLights.size(), (size_t)std::max(lighting.maxLights, 0)),
-		drawShadows ? shadows : 0, lighting.ssr ? 1 : 0);
+		drawShadows ? shadows : 0, lighting.ssr ? (lighting.ssrHalf ? 2 : 1) : 0);
+	// O17: 2, the transparent surfaces' reflections from the half-size pass.
+	w.frameHalfReflections = lighting.ssr && lighting.ssrHalf;
 	uniforms.projection = projection;
 	uniforms.underWaterColor = glm::vec4(lighting.underWaterColor, lighting.underwaterDarkenStrength);
 	uniforms.underWaterParams = glm::vec4(lighting.underwaterDarkenDistance, lighting.fogGradientUnderWater, 0.f, 0.f);
@@ -8475,6 +8625,7 @@ void renderTransparent()
 			{
 				RenderPassEncoder pass = beginGBufferPass(encoder, false, "world peel pass");
 				bindFaces(pass, w.peelPipeline, true);
+				pass.setBindGroup(2, w.reflectionBindGroup, 0, nullptr);
 				drawRecords(pass, mode, peelFirst, peelCount);
 				pass.end();
 				pass.release();
@@ -8488,10 +8639,52 @@ void renderTransparent()
 			copyWholeTexture(encoder, w.depthTexture, w.peelDepthTexture, width, height);
 		}
 
+		// O17: the transparent faces' reflections, at half size, for the
+		// final pass to read: the nearest face that mirrors at each texel,
+		// what its reflected ray lands on and the face's view depth.
+		if (w.frameHalfReflections && finalCount)
+		{
+			RenderPassColorAttachment colors[2] = { Default, Default };
+			const TextureView views[2] = { w.reflectionColorView, w.reflectionDistanceView };
+			for (int i = 0; i < 2; i++)
+			{
+				colors[i].view = views[i];
+				colors[i].depthSlice = WGPU_DEPTH_SLICE_UNDEFINED;
+				colors[i].resolveTarget = nullptr;
+				colors[i].loadOp = LoadOp::Clear;
+				colors[i].storeOp = StoreOp::Store;
+				colors[i].clearValue = Color{ 0.0, 0.0, 0.0, 0.0 }; // distance 0: nothing there
+			}
+			RenderPassDepthStencilAttachment depthAttachment = Default;
+			depthAttachment.view = w.reflectionDepthView;
+			depthAttachment.depthLoadOp = LoadOp::Clear;
+			depthAttachment.depthStoreOp = StoreOp::Discard;
+			depthAttachment.depthClearValue = depthClear;
+			depthAttachment.depthReadOnly = false;
+			depthAttachment.stencilLoadOp = LoadOp::Undefined;
+			depthAttachment.stencilStoreOp = StoreOp::Undefined;
+			depthAttachment.stencilClearValue = 0;
+			depthAttachment.stencilReadOnly = false;
+			RenderPassDescriptor passDesc = Default;
+			passDesc.label = StringView("world reflection pass");
+			passDesc.colorAttachmentCount = 2;
+			passDesc.colorAttachments = colors;
+			passDesc.depthStencilAttachment = &depthAttachment;
+			passDesc.occlusionQuerySet = nullptr;
+			passDesc.timestampWrites = timePass("world reflection pass");
+			RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
+			bindFaces(pass, w.reflectionPipeline, true);
+			pass.setBindGroup(2, w.reflectionSourceBindGroup, 0, nullptr);
+			drawRecords(pass, mode, finalFirst, finalCount);
+			pass.end();
+			pass.release();
+		}
+
 		// The final transparency (7).
 		{
 			RenderPassEncoder pass = beginGBufferPass(encoder, false, "world transparent pass");
 			bindFaces(pass, waterPeel ? w.finalPeelPipeline : w.finalPlainPipeline, true);
+			pass.setBindGroup(2, w.reflectionBindGroup, 0, nullptr);
 			drawRecords(pass, mode, finalFirst, finalCount);
 			pass.end();
 			pass.release();
@@ -9314,11 +9507,13 @@ void shutdown()
 	releaseTargets();
 	releaseDepthUpscale();
 	for (RenderPipeline *pipeline : { &w.pipeline, &w.waterDepthPipeline, &w.peelPipeline,
-		&w.finalPeelPipeline, &w.finalPlainPipeline })
+		&w.finalPeelPipeline, &w.finalPlainPipeline, &w.reflectionPipeline })
 	{
 		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
 	}
 	if (w.transparentPipelineLayout) { w.transparentPipelineLayout.release(); w.transparentPipelineLayout = nullptr; }
+	if (w.blendPipelineLayout) { w.blendPipelineLayout.release(); w.blendPipelineLayout = nullptr; }
+	if (w.reflectionPipelineLayout) { w.reflectionPipelineLayout.release(); w.reflectionPipelineLayout = nullptr; }
 	for (RenderPipeline *pipeline : { &w.prepassPipeline, &w.solidLessPipeline })
 	{
 		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
@@ -9402,7 +9597,7 @@ void shutdown()
 	}
 	if (w.dirtSampler) { w.dirtSampler.release(); w.dirtSampler = nullptr; }
 	// Milestone 17.
-	for (RenderPipeline *pipeline : { &w.hbaoPipeline, &w.hbaoApplyPipeline, &w.lastColorPipeline })
+	for (RenderPipeline *pipeline : { &w.hbaoPipeline, &w.hbaoApplyPipeline, &w.lastColorPipeline, &w.lastHalfDepthPipeline })
 	{
 		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
 	}
@@ -9584,6 +9779,12 @@ void shutdown()
 	if (w.whiteView) { w.whiteView.release(); w.whiteView = nullptr; }
 	if (w.whiteTexture) { w.whiteTexture.destroy(); w.whiteTexture.release(); w.whiteTexture = nullptr; }
 	if (w.peelBindGroupLayout) { w.peelBindGroupLayout.release(); w.peelBindGroupLayout = nullptr; }
+	if (w.reflectionBindGroupLayout) { w.reflectionBindGroupLayout.release(); w.reflectionBindGroupLayout = nullptr; }
+	if (w.reflectionSourceBindGroupLayout)
+	{
+		w.reflectionSourceBindGroupLayout.release();
+		w.reflectionSourceBindGroupLayout = nullptr;
+	}
 	if (w.pipelineLayout) { w.pipelineLayout.release(); w.pipelineLayout = nullptr; }
 	if (w.bindGroup) { w.bindGroup.release(); w.bindGroup = nullptr; }
 	if (w.uniformBuffer) { w.uniformBuffer.release(); w.uniformBuffer = nullptr; }

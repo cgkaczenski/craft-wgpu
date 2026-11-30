@@ -345,7 +345,10 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 
 	if (getShadingSettings().SSR)
 	{
-		//... other SSR settings like quality stuff
+		programData.ui.menuRenderer.toggleOptions("Half size: ", "OFF|ON", &getShadingSettings().halfSizeReflections, true,
+			Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+			"Water, glass and ice\n-On: their reflections are worked out at half size, a little softer and much faster.\n\
+-Off: every pixel works out its own.");
 	};
 
 	programData.ui.menuRenderer.EndMenu();
@@ -1191,6 +1194,7 @@ void saveShadingSettings()
 	SET_INT(waterType);
 	SET_INT(PBR);
 	SET_INT(SSR);
+	SET_INT(halfSizeReflections);
 	SET_INT(maxLights);
 	SET_INT(useLights);
 	SET_INT(bloom);
@@ -1347,6 +1351,7 @@ void loadShadingSettings()
 		GET_INT(waterType);
 		GET_INT(PBR);
 		GET_INT(SSR);
+		GET_INT(halfSizeReflections);
 		GET_INT(maxLights);
 		GET_INT(bloom);
 		GET_INT(useLights);
@@ -2187,6 +2192,7 @@ void ShadingSettings::normalize()
 	PBR = glm::clamp(PBR, 0, 1);
 	bloom = glm::clamp(bloom, 0, 1);
 	SSR = glm::clamp(SSR, 0, 1);
+	halfSizeReflections = glm::clamp(halfSizeReflections, 0, 1);
 	useLights = glm::clamp(useLights, 0, 1);
 	lightsStrength = glm::clamp(lightsStrength, 0.1f, 2.f);
 
