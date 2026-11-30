@@ -22,6 +22,8 @@ namespace frameTrace
 			float yaw = 0, pitch = 0;
 			static constexpr int maxGroups = 32;
 			float groups[maxGroups];
+			int64_t marks[markCount] = {};
+			uint64_t gpuFirst = 0, gpuLast = 0;
 			Row() { for (float &g : groups) { g = -1; } }
 		};
 
@@ -30,6 +32,7 @@ namespace frameTrace
 		const char *const countNames[countCount] =
 			{ "chunks received", "faces uploaded", "chunks uploaded", "arena grows", "chunks visible", "faces drawn",
 			"half-detail faces", "transparent faces drawn", "turf tops drawn", "draw calls" };
+		const char *const markNames[markCount] = { "frame start", "acquired", "submitted", "presented" };
 
 		struct State
 		{
@@ -69,6 +72,8 @@ namespace frameTrace
 			for (const char *n : partNames) { std::fprintf(f, ",%s ms", n); }
 			for (const char *n : countNames) { std::fprintf(f, ",%s", n); }
 			for (const std::string &n : s.groupNames) { std::fprintf(f, ",gpu %s ms", n.c_str()); }
+			for (const char *n : markNames) { std::fprintf(f, ",%s ns", n); }
+			std::fprintf(f, ",gpu first tick,gpu last tick");
 			std::fprintf(f, "\n");
 			for (size_t i = 0; i < s.rows.size(); i++)
 			{
@@ -79,6 +84,8 @@ namespace frameTrace
 				for (float p : r.parts) { std::fprintf(f, ",%.4f", p); }
 				for (uint32_t c : r.counts) { std::fprintf(f, ",%u", c); }
 				for (size_t g = 0; g < s.groupNames.size(); g++) { std::fprintf(f, ",%.4f", r.groups[g]); }
+				for (int64_t m : r.marks) { std::fprintf(f, ",%lld", (long long)m); }
+				std::fprintf(f, ",%llu,%llu", (unsigned long long)r.gpuFirst, (unsigned long long)r.gpuLast);
 				std::fprintf(f, "\n");
 			}
 			std::fclose(f);
@@ -87,6 +94,26 @@ namespace frameTrace
 	}
 
 	bool on() { return state().enabled; }
+
+	void markAt(Mark m, std::chrono::steady_clock::time_point t)
+	{
+		State &s = state();
+		if (!s.enabled) { return; }
+		s.now.marks[m] = std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+	}
+
+	void mark(Mark m)
+	{
+		if (state().enabled) { markAt(m, std::chrono::steady_clock::now()); }
+	}
+
+	void gpuSpan(uint64_t frame, uint64_t firstTick, uint64_t lastTick)
+	{
+		State &s = state();
+		if (!s.enabled) { return; }
+		Row *row = frame < s.rows.size() ? &s.rows[frame] : (frame == s.rows.size() ? &s.now : nullptr);
+		if (row) { row->gpuFirst = firstTick; row->gpuLast = lastTick; }
+	}
 
 	void add(Part part, double ms)
 	{

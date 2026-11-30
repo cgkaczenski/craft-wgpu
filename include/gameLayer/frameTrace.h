@@ -11,7 +11,9 @@
 // OURCRAFT_LOOK; empty before play), the main loop's parts (Part, in ms), what
 // happened in it (Count), whether the far shadow map was redrawn, and the
 // GPU's time for the frame where the GPU timer read it (OURCRAFT_GPU_TIMING;
-// -1 where it didn't).
+// -1 where it didn't). Last, the Marks' times and the GPU's first and last
+// timestamp (gpuSpan), raw, 0 where not taken (2026-11-29, for the turning
+// judder: where the frame waits).
 
 #include <chrono>
 #include <cstdint>
@@ -46,7 +48,24 @@ namespace frameTrace
 		countCount
 	};
 
+	// When things happened in a frame, on the steady clock (written as
+	// nanoseconds since its epoch), for laying the CPU's frame beside the
+	// GPU's (gpuSpan): whether the GPU waits for the CPU or the CPU for it.
+	enum Mark
+	{
+		frameStart, // before waiting for the next drawable
+		acquired,   // the drawable in hand
+		submitted,  // the frame's commands handed to the GPU (wgpuEndFrame)
+		presented,  // after present
+		markCount
+	};
+
 	bool on();
+	void mark(Mark m);
+	void markAt(Mark m, std::chrono::steady_clock::time_point t);
+	// The frame's first and last GPU timestamps (the GPU timer's raw ticks,
+	// nanoseconds on Metal), OURCRAFT_GPU_TIMING only.
+	void gpuSpan(uint64_t frame, uint64_t firstTick, uint64_t lastTick);
 	void add(Part part, double ms);
 	// For spans that cross scopes: the time from begin to end is added.
 	void begin(Part part);

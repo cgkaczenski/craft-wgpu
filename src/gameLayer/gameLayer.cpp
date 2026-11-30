@@ -511,9 +511,21 @@ bool gameLogic(float deltaTime)
 		loadAllDefaultTexturePacks();
 	}
 
-	if (platform::isKeyPressedOn(platform::Button::F11))
+	// Full screen (2026-11-30): the saved setting, which F11 flips (and the
+	// settings are saved when they change, below). OURCRAFT_FULLSCREEN=0|1
+	// holds it for test runs.
 	{
-		platform::setFullScreen(!platform::isFullScreen());
+		if (platform::isKeyPressedOn(platform::Button::F11))
+		{
+			getShadingSettings().fullScreen = !getShadingSettings().fullScreen;
+		}
+		static const int fullScreenFromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_FULLSCREEN");
+			return env ? (std::atoi(env) != 0 ? 1 : 0) : -1;
+		}();
+		platform::setFullScreen(fullScreenFromEnvironment >= 0 ? fullScreenFromEnvironment != 0
+			: getShadingSettings().fullScreen != 0);
 	}
 
 	// Roadmap F5: vsync, and the frame cap while it is off.

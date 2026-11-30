@@ -721,8 +721,10 @@ int main()
 
 		// The frame must be open before gameLogic: wgpu2d's flush records into it.
 		{
+			frameTrace::mark(frameTrace::frameStart);
 			frameTrace::Scope traced(frameTrace::acquire);
 			wgpuWindow::beginFrame();
+			frameTrace::mark(frameTrace::acquired);
 		}
 
 		playScriptedInput(wind);
@@ -745,8 +747,11 @@ int main()
 		// monitor the window is on, at its origin, with no display mode
 		// change (macOS's own full screen, glfwSetWindowMonitor, misses
 		// refreshes the borderless window doesn't). F11 again gives the old
-		// window back, where it was.
-		if ((platform::isFocused() || fullScreenFromEnvironment) && currentFullScreen != fullScreen)
+		// window back, where it was. The first frame's (the saved Full
+		// screen setting, 2026-11-30) goes in whether or not the window has
+		// the focus yet, as OURCRAFT_FULLSCREEN's does.
+		static bool firstFullScreenCheck = true;
+		if ((platform::isFocused() || fullScreenFromEnvironment || firstFullScreenCheck) && currentFullScreen != fullScreen)
 		{
 			static int lastW = w;
 			static int lastH = h;
@@ -794,6 +799,7 @@ int main()
 			}
 
 		}
+		firstFullScreenCheck = false;
 
 	#pragma endregion
 
@@ -829,6 +835,8 @@ int main()
 		wgpuWindow::endFrame();
 		pl.end();
 		frameTrace::end(frameTrace::present);
+		frameTrace::markAt(frameTrace::submitted, render::wgpuLastSubmitTime());
+		frameTrace::mark(frameTrace::presented);
 
 		// Roadmap F5: the frame cap. Each frame is held to the next tick of
 		// a steady clock (the last tick plus a period), so frames are even

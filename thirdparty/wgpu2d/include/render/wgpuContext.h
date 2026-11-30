@@ -25,6 +25,7 @@
 #include <webgpu/webgpu.h>
 
 #include <vector>
+#include <chrono>
 
 namespace render
 {
@@ -69,6 +70,9 @@ namespace render
 	// wgpuEndFrame ends the pass, submits, and presents.
 	void wgpuBeginFrame();
 	void wgpuEndFrame();
+	// When the last wgpuEndFrame submitted its commands (steady clock), for
+	// the game's frame trace (ourCraft addition).
+	std::chrono::steady_clock::time_point wgpuLastSubmitTime();
 
 	// ---- Frame capture ---------------------------------------------------
 	//

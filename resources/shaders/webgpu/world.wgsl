@@ -157,6 +157,12 @@ struct Uniforms {
     // the old hand-over (0.62 to 0.95), as the bare tops' short grass
     // always does (bladeBareShare). wgpuWorld's GrassTechniques::bands.
     grassBands: vec4f,
+    // The reflections' rays (chunkFaces.wgsl's ssrLast, 2026-11-30): this
+    // frame's view space to last frame's, and last frame's projection as it
+    // drew; together where a point was on last frame's screen. Identity and
+    // this frame's projection with OURCRAFT_SSR_REPROJECT=0.
+    lastFrameView: mat4x4f,
+    lastFrameProjection: mat4x4f,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 

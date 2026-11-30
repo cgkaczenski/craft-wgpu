@@ -792,6 +792,33 @@ the build (`xcrun xctrace record --template 'Time Profiler' --env ...
   walk as the turf's worst case; (3) on the CPU side, fewer full-screen
   passes (merged into one encoder where they share targets), about 1 ms a
   frame, which only matters once the GPU isn't the limit.
+- 2026-11-30, optimization: the trace now has the frame's marks on the
+  steady clock (`frame start`, `acquired`, `submitted`, `presented`, in ns)
+  and the GPU's first and last timestamp (`gpu first tick`, `gpu last
+  tick`, OURCRAFT_GPU_TIMING). On Metal the GPU's ticks are nanoseconds on
+  the same clock (the least gap from submit to the GPU starting read
+  -0.18 ms), so the CPU's frame and the GPU's lie on one timeline. At the
+  19:15 snapshot spot (test2, 117,67,118 looking at the sea, 1920x1080,
+  vsync, 60 Hz) a good frame waits about 12 ms for the drawable, works
+  about 4.5 ms on the CPU, submits, and the GPU (about 14.5 ms) starts
+  0.3 ms later and ends about 3.8 ms after the next refresh.
+- Same trace: **macOS's own full screen (the window's green button) loses
+  frames the game's full screen doesn't.** The same play at the same spot
+  took two refreshes in 40.6% of frames in the green button's full screen
+  and 0.1% in the game's borderless one, with the same CPU and GPU times.
+  Only the drawable's return differs: there it came back every other
+  refresh (the log's `macOS: ... Dock shown` marks that state). This is
+  F1's finding again, for the green button. The game now opens in its own
+  full screen (the saved Full screen setting, on by default; F11 flips it).
+- Same session, not a speed matter but found with the trace: the "jitter on
+  the horizon while turning" the user reported wasn't frame pacing (it
+  looked the same at 0.1% and 40.6%). It was the reflections: SSR marched
+  last frame's positions and took last frame's colour at this frame's
+  screen position, so every hit was off by that frame's turn. They are now
+  looked up by last frame's camera (`ssrLast` in chunkFaces.wgsl,
+  Uniforms::lastFrameView; OURCRAFT_SSR_REPROJECT=0 for the old way). In a
+  1° a frame scripted turn, the far reflection sat 21 px from the land it
+  mirrors before and 7 px after; the cost is a matrix per ray step.
 
 ### O17. What the water costs (the sea from the hill, 2026-11-29)
 
@@ -1224,3 +1251,6 @@ the item it came from.
 - **A new chunk takes about 8 ms to generate,** on one thread. (O0, for O9)
 - **Compare runs by face counts in a still, loaded scene,** not by the last
   frame's draw count, and allow a few faces of drift. (O0)
+- **Check how the window got full screen before reading frame pacing.**
+  macOS's own full screen (the green button) took two refreshes in 41% of
+  frames where the game's borderless one took 0.1%, same work. (O16)

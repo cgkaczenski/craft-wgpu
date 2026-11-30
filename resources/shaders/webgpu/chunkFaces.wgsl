@@ -1521,6 +1521,22 @@ fn ssrProject(p: vec3f) -> vec2f {
     return c.xy / c.w * 0.5 + 0.5;
 }
 
+// Where a point of this frame's view space was on last frame's screen
+// (GL's coordinates, as ssrProject's), and its depth in last frame's view:
+// the textures the rays march are last frame's (2026-11-30).
+struct LastPoint {
+    coord: vec2f,
+    z: f32,
+};
+fn ssrLast(p: vec3f) -> LastPoint {
+    let q = (u.lastFrameView * vec4f(p, 1.0)).xyz;
+    let c = u.lastFrameProjection * vec4f(q, 1.0);
+    var r: LastPoint;
+    r.coord = c.xy / c.w * 0.5 + 0.5;
+    r.z = q.z;
+    return r;
+}
+
 fn lastUv(coord: vec2f) -> vec2f {
     return vec2f(coord.x, 1.0 - coord.y);
 }
@@ -1544,15 +1560,16 @@ struct Ray {
 fn ssrBinarySearch(depths: texture_2d<f32>, ray: ptr<function, Ray>, oldValue: vec2f) -> vec2f {
     var found = oldValue;
     for (var i = 0; i < ssrBinarySearchSteps; i++) {
-        let coord = ssrProject((*ray).hit);
+        let last = ssrLast((*ray).hit);
+        let coord = last.coord;
         let depth = lastDepthAt(depths, coord);
         if (depth < -1000.0) { continue; }
         found = coord;
-        (*ray).dDepth = (*ray).hit.z - depth;
+        (*ray).dDepth = last.z - depth;
         (*ray).dir *= 0.5;
         if ((*ray).dDepth > 0.0) { (*ray).hit += (*ray).dir; } else { (*ray).hit -= (*ray).dir; }
     }
-    let coord = ssrProject((*ray).hit);
+    let coord = ssrLast((*ray).hit).coord;
     if (!(lastDepthAt(depths, coord) < -1000.0)) { found = coord; }
     return found;
 }
@@ -1574,12 +1591,13 @@ fn ssrRayMarch(depths: texture_2d<f32>, dir: vec3f, start: vec3f, worldNormal: v
     result.hit = false;
     for (var i = 0; i < ssrMaxSteps; i++) {
         ray.hit += ray.dir;
-        let coord = ssrProject(ray.hit);
+        let last = ssrLast(ray.hit);
+        let coord = last.coord;
         if (coord.x > 1.0 || coord.y > 1.0 || coord.x < -1.0 || coord.y < -1.0) { break; }
         let depth = lastDepthAt(depths, coord);
         if (depth > 1000.0) { continue; }
         if (depth < -1000.0) { continue; }
-        ray.dDepth = ray.hit.z - depth;
+        ray.dDepth = last.z - depth;
         if ((ray.dir.z - ray.dDepth) < ssrMaxRayStep && ray.dDepth <= 0.0) {
             let found = ssrBinarySearch(depths, &ray, coord);
             if (ray.dDepth < -ssrMaxRayDelta) { break; }

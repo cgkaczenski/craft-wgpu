@@ -202,6 +202,10 @@ struct ShadingSettings
 	// refresh rate, 2 60.
 	int vsync = 1;
 	int frameCap = 0;
+	// Full screen (2026-11-30): 1 the game opens in its own full screen (a
+	// borderless window the monitor's size, F11's), 0 in a window. F11
+	// flips it and it is saved, so the game opens the way it was left.
+	int fullScreen = 1;
 	// Roadmap F2: the world drawn at 0 100%, 1 75% or 2 50% of the
 	// screen's size (renderScaleShare), stretched onto it; the HUD and
 	// menus stay at full size.

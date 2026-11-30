@@ -127,8 +127,10 @@ namespace
 		glm::mat4 farShadowBefore;   // the far cascade's map before its last redraw, as shadowMatrices (farShadow)
 		glm::vec4 farShadow;         // x how far the far shadows are from that map to the new one, 0..1 (1: the new one alone); y where the middle cascade ends, z its blend (blocks)
 		glm::vec4 grassBands;        // roadmap M8: x, y where a tuft's blades start and finish giving way to the far cards, shares of the reach (y 0: the old 0.62 to 0.95)
+		glm::mat4 lastFrameView;       // this frame's view space to last frame's (the reflections' rays, 2026-11-30)
+		glm::mat4 lastFrameProjection; // last frame's projection, as it drew (its jitter too)
 	};
-	static_assert(sizeof(Uniforms) == 2064, "uniform layout must match world.wgsl");
+	static_assert(sizeof(Uniforms) == 2192, "uniform layout must match world.wgsl");
 
 	// The PSX look's lines down the screen: the PlayStation's usual 240.
 	constexpr float psxLines = 240.f;
@@ -797,6 +799,12 @@ namespace
 		uint32_t taaFrame = 0;
 		glm::dmat4 taaPreviousViewProjection = glm::dmat4(1.0); // unjittered
 		glm::dvec3 taaPreviousCamera = {};
+		// Last frame's camera as it drew, for the reflections' rays
+		// (Uniforms::lastFrameView, lastFrameProjection).
+		glm::dmat4 ssrPreviousView = glm::dmat4(1.0);
+		glm::mat4 ssrPreviousProjection = glm::mat4(1.f);
+		glm::dvec3 ssrPreviousCamera = {};
+		bool ssrPreviousValid = false;
 
 		// Depth of field (dof.wgsl, 2026-11-25, far field only): the focus
 		// (1x1, two in turn), the half-size far field and its passes'
@@ -2923,6 +2931,7 @@ namespace
 		if (last <= first) { return; }
 		addTiming("frame", (double)(last - first) * w.timerNsPerTick * 1e-6);
 		frameTrace::gpuFrame(frame.traceFrame, (double)(last - first) * w.timerNsPerTick * 1e-6);
+		frameTrace::gpuSpan(frame.traceFrame, first, last);
 		// O15: the frames that redrew the far shadow map, and the rest.
 		addTiming(frame.farRedraw ? "frame, far shadow redrawn" : "frame, far shadow kept",
 			(double)(last - first) * w.timerNsPerTick * 1e-6);
@@ -7381,6 +7390,39 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 	// O17: 2, the transparent surfaces' reflections from the half-size pass.
 	w.frameHalfReflections = lighting.ssr && lighting.ssrHalf;
 	uniforms.projection = projection;
+	// The reflections march through last frame's positions and take last
+	// frame's colour (recordLastFrame). They look a point of the ray up
+	// where it was on last frame's screen, by last frame's camera (as TAA
+	// reads its history), and compare its depth there in last frame's view
+	// (2026-11-30). Read at this frame's screen position instead, a turning
+	// camera put every hit off by that frame's turn, which far off at a low
+	// angle threw the water's reflection about. OURCRAFT_SSR_REPROJECT=0
+	// reads them at this frame's position (as before). A step of more than
+	// 16 blocks (a teleport) reads them as before for that frame.
+	{
+		static const bool reprojectReflections = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SSR_REPROJECT");
+			return !env || std::atoi(env) != 0;
+		}();
+		const glm::dmat4 viewNow = glm::dmat4(camera.getViewMatrix());
+		const glm::dvec3 step = camera.position - w.ssrPreviousCamera;
+		if (reprojectReflections && w.ssrPreviousValid && glm::length(step) <= 16.0)
+		{
+			uniforms.lastFrameView = glm::mat4(w.ssrPreviousView * glm::translate(glm::dmat4(1.0), step)
+				* glm::inverse(viewNow));
+			uniforms.lastFrameProjection = w.ssrPreviousProjection;
+		}
+		else
+		{
+			uniforms.lastFrameView = glm::mat4(1.f);
+			uniforms.lastFrameProjection = projection;
+		}
+		w.ssrPreviousView = viewNow;
+		w.ssrPreviousProjection = projection;
+		w.ssrPreviousCamera = camera.position;
+		w.ssrPreviousValid = true;
+	}
 	uniforms.underWaterColor = glm::vec4(lighting.underWaterColor, lighting.underwaterDarkenStrength);
 	uniforms.underWaterParams = glm::vec4(lighting.underwaterDarkenDistance, lighting.fogGradientUnderWater, 0.f, 0.f);
 	const int rippleCount = glm::clamp(lighting.rippleCount, 0, 32);

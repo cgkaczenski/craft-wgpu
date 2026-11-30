@@ -397,6 +397,10 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 		"The world drawn at this share of the screen's size, then stretched onto it.\n"
 		"Lower is faster and softer; the HUD and menus stay sharp.");
 
+	programData.ui.menuRenderer.toggleOptions("Full screen: ", "OFF|ON", &getShadingSettings().fullScreen, true,
+		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"On: the game fills the screen it is on, and opens that way. F11 switches it too.");
+
 	// Roadmap F5.
 	programData.ui.menuRenderer.toggleOptions("Vsync: ", "OFF|ON", &getShadingSettings().vsync, true,
 		Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
@@ -1252,6 +1256,7 @@ void saveShadingSettings()
 	data.setInt("grassStyleV2", shadingSettings.grassStyle);
 	SET_INT(vsync);
 	SET_INT(frameCap);
+	SET_INT(fullScreen);
 	SET_INT(renderScale);
 	SET_VEC3(toneMapLift);
 	SET_VEC3(toneMapGain);
@@ -1386,6 +1391,7 @@ void loadShadingSettings()
 		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
+		GET_INT(fullScreen);
 		GET_INT(renderScale);
 
 
@@ -2292,6 +2298,7 @@ void ShadingSettings::normalize()
 	grassTurf = glm::clamp(grassTurf, 0, 1);
 	grassStyle = glm::clamp(grassStyle, 0, 2);
 	vsync = glm::clamp(vsync, 0, 1);
+	fullScreen = glm::clamp(fullScreen, 0, 1);
 	frameCap = glm::clamp(frameCap, 0, 2);
 	renderScale = glm::clamp(renderScale, 0, 2);
 	glm::vec3 toneMapLift = glm::clamp(toneMapLift ,glm::vec3(0.f), glm::vec3(1));

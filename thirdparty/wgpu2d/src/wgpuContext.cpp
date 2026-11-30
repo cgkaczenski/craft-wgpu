@@ -394,6 +394,7 @@ namespace
 	// figure. One outstanding at a time; a frame that submits while the last
 	// is still pending simply does not measure itself.
 	std::chrono::steady_clock::time_point submitAt;
+	std::chrono::steady_clock::time_point lastSubmitAt; // every frame's, for wgpuLastSubmitTime
 	bool workDonePending = false;
 	float lastGpuMillis = -1.f;
 
@@ -3497,6 +3498,8 @@ void wgpuBeginFrame()
 	g.frameOpen = true;
 }
 
+std::chrono::steady_clock::time_point wgpuLastSubmitTime() { return lastSubmitAt; }
+
 void wgpuEndFrame()
 {
 	if (!g.frameOpen) { return; }
@@ -3526,6 +3529,7 @@ void wgpuEndFrame()
 
 	g.queue.submit(1, &commands);
 	commands.release();
+	lastSubmitAt = std::chrono::steady_clock::now();
 
 	// N2b. Only one in flight: if the previous frame's work has not been
 	// reported yet, this frame goes unmeasured rather than overwriting the
