@@ -819,6 +819,31 @@ the build (`xcrun xctrace record --template 'Time Profiler' --env ...
   Uniforms::lastFrameView; OURCRAFT_SSR_REPROJECT=0 for the old way). In a
   1° a frame scripted turn, the far reflection sat 21 px from the land it
   mirrors before and 7 px after; the cost is a matrix per ray step.
+- 2026-11-30, optimization (built, the user's pick: 4 / 2 / 1 layers by
+  distance, "Far turf: FULL|LIGHT" in the menu, `grassTurfThin`, LIGHT by
+  default; `OURCRAFT_TURF_THIN=0` for FULL): a chunk wholly past 48 blocks
+  draws layers 7 and 3 (each walking four down), past 96 layer 7 alone
+  (walking to the ground), and both a bottom layer that only fills in the
+  turf's colour. Timed hovering at 179,110,-26 looking 90,-10 (test2Tmp
+  copy, 1920x1080 borderless, vsync off, no cap, about 2,400 frames after
+  300, the wall-clock world frame): FULL 26.2 ms, LIGHT 21.1. Screenshots:
+  the overlook's turf matches FULL to the eye, the meadow at 40,71,40 is
+  unchanged (it is all near turf).
+- Same work, what went wrong on the way: the first LIGHT (18.2 ms) was
+  darker and streaked along the block rows. A debug view painting each
+  pixel by the layer that drew it showed the dark dashes weren't turf: they
+  were the ground and dirt at the near edge of each terrain step, where the
+  view passes under the block's lowest drawn layer and reaches the ground.
+  That strip is as wide as the lowest layer is high: 1/7 of the turf on
+  four layers, 3/7 or all of it when thinned. Longer walks, more walk steps
+  (1.5 ms for little), a fill at the walk's end (a block grid) and moving
+  the lighting to where the strand was met only helped a little. A bottom
+  layer at 1/7 that only fills fixed the look, but drawn as one more layer
+  it cost 5 ms (24.4): as much as a walking layer, so a layer's cost is
+  mostly the prepass's `discard` (every fragment shaded), not the walk.
+  Drawn on its own after the turf (`fs_turfFill`, depth Less, not in the
+  prepass, never discarding) it costs about 1.8 ms (21.1 against 19.3
+  for the streaky version).
 
 ### O17. What the water costs (the sea from the hill, 2026-11-29)
 
@@ -1197,6 +1222,12 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **A turf layer's cost is mostly its prepass `discard`, not its walk.** A
+  layer that walks nothing cost as much as one that does (5 ms at the
+  overlook) until drawn apart with no discard (1.8 ms). Thinning the far
+  turf to 2 and 1 layers takes the overlook from 26.2 to 21.1 ms
+  (1920x1080). Lowest layers matter at terrain steps: the ground shows as
+  high as the lowest layer stands. (O16)
 - **The water's cost is its reflections.** SSR is 8.3 ms of a 26.8 ms GPU
   frame at the sea from the hill (1920x1080): up to 72 reads of last
   frame's buffers for each water pixel. The peel is about 1 ms. Fewer steps

@@ -27,6 +27,18 @@ namespace grassBench
 {
 namespace
 {
+	// The Far turf setting (GrassTechniques::turfThin), in play and in the
+	// bench alike; OURCRAFT_TURF_THIN=0|1 holds it for test runs.
+	bool turfThinSetting()
+	{
+		static const int fromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_TURF_THIN");
+			return env ? std::atoi(env) : -1;
+		}();
+		return (fromEnvironment >= 0 ? fromEnvironment : getShadingSettings().grassTurfThin) != 0;
+	}
+
 	// ---- Presets and bookmarks --------------------------------------------
 
 	// Every grass switch the bench knows, by name. The renderer's own
@@ -1086,6 +1098,7 @@ void update(Renderer &renderer)
 			t.steadyBlades = p.steady != 0;
 			t.farPaint = p.farPaint != 0;
 			t.turf = p.turf != 0;
+			t.turfThin = turfThinSetting();
 			t.psxAverage = p.psxAverage != 0;
 			t.taa = p.taa != 0;
 			t.dof = p.dof != 0;
@@ -1173,6 +1186,7 @@ void update(Renderer &renderer)
 				return env ? std::atoi(env) : -1;
 			}();
 			t.turf = (turfFromEnvironment >= 0 ? turfFromEnvironment : getShadingSettings().grassTurf) != 0;
+			t.turfThin = turfThinSetting();
 			// The PSX pixels setting (1 averaged, 0 one sample);
 			// OURCRAFT_PSX_AVERAGE=0|1 holds it for test runs.
 			static const int psxAverageFromEnvironment = []()

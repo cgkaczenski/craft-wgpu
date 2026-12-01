@@ -1732,11 +1732,23 @@ fn turfShare(away: f32, tuft: bool) -> f32 {
 @vertex
 fn vs_turf(@builtin(vertex_index) vertexIndex: u32, face: FaceInput) -> VertexOutput {
     // Six vertices a layer, as vs_shell's, the top layer first: near, the
-    // seven layers; far (from turfFarFirstVertex), every other one of them.
-    let far = vertexIndex >= turfFarFirstVertex;
-    let index = select(vertexIndex, vertexIndex - turfFarFirstVertex, far);
+    // seven layers; far (from turfFarFirstVertex), every other one of them;
+    // farther (from twice it, Far turf light) layers 7 and 3; farthest
+    // (three times) layer 7 alone (2026-11-30). `stride`: the layers each
+    // one stands for, which its walk goes down (turfWalk's slab).
+    let tier = min(vertexIndex / turfFarFirstVertex, 4u);
+    let index = vertexIndex - tier * turfFarFirstVertex;
     let step = index / 6u;
-    let layer = select(turfLayers - step, turfLayers - 2u * step, far);
+    let strides = array<u32, 5>(1u, 2u, 4u, turfLayers, turfLayers);
+    let stride = strides[tier];
+    var layer = turfLayers - min(stride * step, turfLayers);
+    var mark = -f32(stride);
+    // Four times turfFarFirstVertex: the fill under two layers or one, layer
+    // 1 again (turfStrand's turfFillMark), drawn on its own (fs_turfFill).
+    if (tier == 4u) {
+        layer = select(0u, 1u, step == 0u);
+        mark = turfFillMark;
+    }
     let corner = u32(clamp(i32(index % 6u) - 1, 0, 3));
     var out = faceVertex(corner, face, false);
     let hidden = bladeHidden;
@@ -1755,8 +1767,10 @@ fn vs_turf(@builtin(vertex_index) vertexIndex: u32, face: FaceInput) -> VertexOu
     // Not the ground: shade leaves a strand's colour alone.
     out.flags = out.flags & (tuftAboveFlag | halfDetailFlag);
     out.blade = vec4f(0.0);
-    // z: -1 a near chunk's layer, -2 a far one's (every other layer drawn).
-    out.shell = vec4f(h, f32(layer), select(-1.0, -2.0, far), share);
+    // z: minus the layers it stands for: -1 a near chunk's layer, -2 a far
+    // one's (every other layer drawn), -4 and -7 the Far turf light's, and
+    // turfFillMark its bottom layer.
+    out.shell = vec4f(h, f32(layer), mark, share);
     return out;
 }
 
@@ -1784,14 +1798,15 @@ fn turfCell(cellCoord: vec2f, size: f32, a: BladeClump, b: BladeClump, lush: f32
     // gone (`share`).
     let d = min(da, db) / curvedClumpSpacing;
     let stand = 1.0 - smoothstep(0.25, mix(0.5, 0.7, clump.r.x), d);
+    // Kept with no strand too, for the Far turf light's bottom layer (turfStrand).
+    out.r = r;
+    out.clump = clump;
+    out.lush = lush;
     if (r.y > mix(0.45, 0.95, stand) || r.z >= share) { return out; }
     // As tall as a blade there would be (bladeVertex's heights), as a share
     // of the layers' height.
     out.s = select(mix(0.2, 0.45, r.x), mix(0.45, 0.95, r.x), tuft) * mix(0.7, 1.3, clump.r.x)
         * mix(0.85, 1.0, lush) / tallest;
-    out.r = r;
-    out.clump = clump;
-    out.lush = lush;
     return out;
 }
 
@@ -1808,6 +1823,8 @@ fn turfCell(cellCoord: vec2f, size: f32, a: BladeClump, b: BladeClump, lush: f32
 // pixel covers more); its size down the screen is the walk's to cover.
 const turfSteps = 6u;                // the most strands a layer's walk looks at
 const turfWalkMargin = 0.5;          // blocks round the block the walk may go
+const turfThinMargin = 6.0;          // the same, in a chunk on two layers or one (2026-11-30)
+const turfFillMark = -8.0;           // shell.z of a thinned chunk's bottom layer (turfStrand)
 // A pixel of a turf layer on the ground: its middle, and half its size along
 // x and z (from the screen derivatives of where it lies on the layer).
 struct TurfPixel {
@@ -1837,7 +1854,7 @@ fn turfWalk(in: VertexOutput, h: f32, tallest: f32) -> TurfWalk {
     var w: TurfWalk;
     let view = normalize(in.relative);
     let flat = length(view.xz);
-    w.slab = select(1.0, 2.0, in.shell.z < -1.5) / f32(turfLayers);
+    w.slab = max(-in.shell.z, 1.0) / f32(turfLayers);
     w.run = 0.0;
     w.heading = vec2f(0.0);
     w.fall = 0.0;
@@ -1845,9 +1862,12 @@ fn turfWalk(in: VertexOutput, h: f32, tallest: f32) -> TurfWalk {
         w.heading = view.xz / flat;
         w.fall = -view.y / flat / tallest;
         w.run = min(h, w.slab) / w.fall;
-        // Out of the block and the margin round it.
+        // Out of the block and the margin round it. A chunk on two layers
+        // or one (Far turf light) walks on past it (turfThinMargin): its
+        // layers are too few to catch at the next block what the walk
+        // leaves, and so far off the next block is nearly always grass.
         let p = in.inBlock.xz;
-        let edge = 0.5 + turfWalkMargin;
+        let edge = 0.5 + select(turfWalkMargin, turfThinMargin, in.shell.z < -3.5);
         let outX = select((edge - p.x) / w.heading.x, (-edge - p.x) / w.heading.x, w.heading.x < 0.0);
         let outZ = select((edge - p.y) / w.heading.y, (-edge - p.y) / w.heading.y, w.heading.y < 0.0);
         if (abs(w.heading.x) > 1e-4) { w.run = min(w.run, outX); }
@@ -1865,6 +1885,21 @@ fn turfStrand(in: VertexOutput, footprint: f32, pixel: TurfPixel) -> vec4f {
     let h = in.shell.x;
     let mean = toLinear(pictureMean(in.layer).rgb);
     let green = pictureGreen(mean);
+    // Far turf light (2026-11-30): a thinned chunk's bottom layer (layer 1,
+    // shell.z turfFillMark) walks nothing: it is the turf's colour at every
+    // texel, the cell's strand as met about halfway up. It catches what the
+    // layers above let through, which there would be the ground (a dark
+    // band past 48 blocks), and keeps the strip of ground the view reaches
+    // at a step's edge under the lowest layer as narrow as the four
+    // layers' (it is as wide as that layer is high: one seventh).
+    if (in.shell.z < turfFillMark + 0.5) {
+        let coord = floor((here + 0.5) * 16.0 / size);
+        let clump = bladeClumpAt(here);
+        let lush = smoothstep(0.25, 0.75, bladePatch(here));
+        var cell = turfCell(coord, size, clump, clump, lush, tuft, in.shell.w, tallest);
+        cell.s = max(cell.s, 0.6);
+        return vec4f(turfStrandColour(cell, coord, size, 0.45, mean, green), 1.0);
+    }
     let walk = turfWalk(in, h, tallest);
 
     // The first strand the walk meets, and in front of it a flower's head
@@ -1876,7 +1911,9 @@ fn turfStrand(in: VertexOutput, footprint: f32, pixel: TurfPixel) -> vec4f {
     let flower = turfFlower(in, walk, pixel, h, tallest, tuft, green < 0.5);
     let flowerFirst = flower.cover > 0.0;
     if (strand.a >= 0.0) {
-        return vec4f(select(strand.rgb, mix(strand.rgb, flower.colour, flower.cover), flowerFirst), 1.0);
+        // a: 1 and how far along the walk it was met (blocks), for
+        // turfMetAt.
+        return vec4f(select(strand.rgb, mix(strand.rgb, flower.colour, flower.cover), flowerFirst), 1.0 + strand.a);
     }
     if (flowerFirst && flower.cover >= 0.5) { return vec4f(flower.colour, 1.0); }
     return vec4f(0.0);
@@ -2047,11 +2084,42 @@ fn fs_turfDepth(in: VertexOutput) {
     if (turfStrand(in, across, turfPixel(in)).a < 0.5) { discard; }
 }
 
+// Far turf light (2026-11-30): in a chunk on two layers or one, where the
+// view met the strand (`along` blocks across the ground from where it
+// entered the layer, on down the view), for the lighting and the positions
+// the AO and the reflections read. Its walk goes up to several blocks, and
+// the layer's own place there darkened the far turf in streaks along the
+// block rows (the AO saw a step at every block). Nearer chunks keep the
+// layer's place, as before: their walks are a block or so.
+fn turfMetAt(in: VertexOutput, along: f32) -> VertexOutput {
+    var out = in;
+    if (in.shell.z < -3.5) {
+        let view = normalize(in.relative);
+        out.relative = in.relative + view * (along / max(length(view.xz), 1e-4));
+    }
+    return out;
+}
+
 @fragment
-fn fs_turf(in: VertexOutput) -> GBuffer {
-    let footprint = max(length(dpdx(in.relative)), length(dpdy(in.relative)));
-    let strand = turfStrand(in, min(length(dpdx(in.relative)), length(dpdy(in.relative))), turfPixel(in));
+fn fs_turf(input: VertexOutput) -> GBuffer {
+    let strand = turfStrand(input, min(length(dpdx(input.relative)), length(dpdy(input.relative))), turfPixel(input));
     if (strand.a < 0.5) { discard; }
+    return turfLit(input, strand);
+}
+
+// Far turf light (2026-11-30): the fill under a thinned chunk's layers, on
+// its own after them (depth Less, not in the prepass). It never discards, so
+// what lies behind the layers' strands is skipped before it is shaded; drawn
+// as one more layer of the prepass it cost about as much as a walking one.
+@fragment
+fn fs_turfFill(input: VertexOutput) -> GBuffer {
+    let strand = turfStrand(input, min(length(dpdx(input.relative)), length(dpdy(input.relative))), turfPixel(input));
+    return turfLit(input, strand);
+}
+
+fn turfLit(input: VertexOutput, strand: vec4f) -> GBuffer {
+    let footprint = max(length(dpdx(input.relative)), length(dpdy(input.relative)));
+    let in = turfMetAt(input, strand.a - 1.0);
     var t: Texels;
     t.albedo = vec4f(fromLinear(strand.rgb), 1.0);
     t.normalMap = vec3f(0.5, 0.5, 1.0);

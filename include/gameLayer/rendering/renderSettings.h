@@ -197,6 +197,10 @@ struct ShadingSettings
 	// cards and the paint: 1 on, 0 off. On by default, as the newest grass
 	// work (2026-11-24). Only with curved blades.
 	int grassTurf = 1;
+	// The far turf on fewer layers (GrassTechniques::turfThin): 1 on (four
+	// layers near, two past 48 blocks, one past 96), 0 four everywhere. On
+	// by default, as the newest grass work (2026-11-30).
+	int grassTurfThin = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

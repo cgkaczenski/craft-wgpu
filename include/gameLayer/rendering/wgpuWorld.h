@@ -751,6 +751,12 @@ namespace wgpuWorld
 		// farCards off) and the paint's (the ground under it keeps the
 		// roots' colour). Only with curvedBlades.
 		bool turf = true;
+		// Fewer turf layers far off (2026-11-30): four in a chunk nearer
+		// than 48 blocks, two to 96, one past (wgpuWorld's turfTier), where
+		// the strands are under a pixel. Seen across a slope or a meadow
+		// from up high every layer is shaded, about 2.5 ms each (roadmap
+		// O16). Off: four everywhere, as before.
+		bool turfThin = true;
 		// Not the grass's own, but here for the bench: the PSX look's cells
 		// each the average of the screen pixels under them (post.wgsl's
 		// psxCellAverage), Karis-weighted so a bright speck does not light

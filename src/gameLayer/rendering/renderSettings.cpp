@@ -247,6 +247,9 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.toggleOptions("Grass turf: ", "OFF|ON",
 		&getShadingSettings().grassTurf, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
 		"Comes in as the blades and far cards go, in the painted grass's place. Off: painted or bare ground past them. Only with curved blades.");
+	programData.ui.menuRenderer.toggleOptions("Far turf: ", "FULL|LIGHT",
+		&getShadingSettings().grassTurfThin, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"Light: the turf far off drawn with fewer layers (two past 48 blocks, one past 96). Much faster from up high.");
 
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
@@ -1250,6 +1253,7 @@ void saveShadingSettings()
 	SET_INT(grassSteadyBlades);
 	SET_INT(grassFarPaint);
 	SET_INT(grassTurf);
+	SET_INT(grassTurfThin);
 	// Saved as grassStyleV2 (2026-11-22): the newest grass work is the
 	// default, so a value saved before curved blades became it is left
 	// behind and everyone opens on the default once.
@@ -1388,6 +1392,7 @@ void loadShadingSettings()
 		GET_INT(grassSteadyBlades);
 		GET_INT(grassFarPaint);
 		GET_INT(grassTurf);
+		GET_INT(grassTurfThin);
 		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
@@ -2296,6 +2301,7 @@ void ShadingSettings::normalize()
 	grassSteadyBlades = glm::clamp(grassSteadyBlades, 0, 1);
 	grassFarPaint = glm::clamp(grassFarPaint, 0, 1);
 	grassTurf = glm::clamp(grassTurf, 0, 1);
+	grassTurfThin = glm::clamp(grassTurfThin, 0, 1);
 	grassStyle = glm::clamp(grassStyle, 0, 2);
 	vsync = glm::clamp(vsync, 0, 1);
 	fullScreen = glm::clamp(fullScreen, 0, 1);
