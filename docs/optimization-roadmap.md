@@ -878,6 +878,21 @@ the build (`xcrun xctrace record --template 'Time Profiler' --env ...
   lit up (blown to white by the tone map, not magenta: look for white).
   What is left of the prepass is the walk (up to 6 cells) and its
   discard; the lit pass still walks and searches for flowers again.
+- 2026-12-01, optimization (built, uncommitted): the far turf's walk
+  capped (setting Far turf walk: 6|3|2, `OURCRAFT_TURF_FAR_STEPS`), only
+  in chunks on two layers or one (past 48 blocks), both passes. Same
+  setup, 2,400 frames after 300, one run each, in the order 6, 3, 2. High
+  spot opaque 13.81, 13.17, 12.54 (frame 28.52, 27.70, 27.11); sea 8.62,
+  8.54, 8.53 (no real change: little turf there is past 48 blocks). These
+  6-step numbers are about 1 ms above the same build's earlier runs (12.75
+  high, 7.52 sea): readings from different sittings don't compare. Less
+  than the one-step walk's 2.9, probably because the steps are
+  `ceil(run * 16 / size)` and from high up the run is short and the
+  strands big, so many far pixels already took only 2 or 3 (not
+  measured). No change
+  I could see at the high spot or across the meadow
+  (docs/lookCandidates/turfWalk_*.png), and the user, playing both, saw
+  none either: 2 is the default.
 
 ### O17. What the water costs (the sea from the hill, 2026-11-29)
 

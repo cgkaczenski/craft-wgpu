@@ -1822,6 +1822,16 @@ fn turfCell(cellCoord: vec2f, size: f32, a: BladeClump, b: BladeClump, lush: f32
 // which picks the strands' size (a texel, or a square of 2 to 16 where a
 // pixel covers more); its size down the screen is the walk's to cover.
 const turfSteps = 6u;                // the most strands a layer's walk looks at
+// The most a layer's walk looks at here: turfSteps near; in a chunk on two
+// layers or one (Far turf light, past 48 blocks) the Far turf walk setting
+// (u.flowerSetup.z: 6, 3 or 2; 2026-12-01). From high up every turf top is
+// there, and the walk was about 3 ms of the turf's 10, run in the prepass
+// and again in the lit pass. Fewer steps spread over the same run, so a
+// strand between two of them is passed over: the turf a little thinner.
+fn turfStepsHere(in: VertexOutput) -> f32 {
+    let far = u.flowerSetup.z;
+    return select(f32(turfSteps), clamp(far, 1.0, f32(turfSteps)), in.shell.z < -3.5 && far > 0.5);
+}
 const turfWalkMargin = 0.5;          // blocks round the block the walk may go
 const turfThinMargin = 6.0;          // the same, in a chunk on two layers or one (2026-11-30)
 const turfFillMark = -8.0;           // shell.z of a thinned chunk's bottom layer (turfStrand)
@@ -1925,7 +1935,7 @@ fn turfStrandMet(in: VertexOutput, walk: TurfWalk, here: vec2f, size: f32, h: f3
         mean: vec3f, green: f32) -> vec4f {
     let run = walk.run;
     let heading = walk.heading;
-    let steps = u32(clamp(ceil(run * 16.0 / size), 1.0, f32(turfSteps)));
+    let steps = u32(clamp(ceil(run * 16.0 / size), 1.0, turfStepsHere(in)));
     let a = bladeClumpAt(here);
     var b = a;
     if (run > 0.25 * curvedClumpSpacing) { b = bladeClumpAt(here + heading * run); }
@@ -2115,7 +2125,7 @@ fn turfStrandFound(in: VertexOutput, walk: TurfWalk, here: vec2f, size: f32, h: 
         tuft: bool) -> bool {
     let run = walk.run;
     let heading = walk.heading;
-    let steps = u32(clamp(ceil(run * 16.0 / size), 1.0, f32(turfSteps)));
+    let steps = u32(clamp(ceil(run * 16.0 / size), 1.0, turfStepsHere(in)));
     let a = bladeClumpAt(here);
     var b = a;
     if (run > 0.25 * curvedClumpSpacing) { b = bladeClumpAt(here + heading * run); }

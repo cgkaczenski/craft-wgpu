@@ -204,6 +204,11 @@ struct ShadingSettings
 	// layers near, two past 48 blocks, one past 96), 0 four everywhere. On
 	// by default, as the newest grass work (2026-11-30).
 	int grassTurfThin = 1;
+	// The far turf's walk (GrassTechniques::farTurfSteps): the most strands
+	// a layer looks at in a chunk past 48 blocks, 0 six (as before), 1
+	// three, 2 two (2026-12-01, roadmap O16). Nearer turf keeps six. Two
+	// by default: the user saw no difference from six, and it is the fastest.
+	int grassFarTurfWalk = 2;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

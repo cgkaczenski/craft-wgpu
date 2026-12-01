@@ -198,6 +198,17 @@ sharpness.
 
 From `roadmap.md`'s Meadow, Performance and gap sections:
 
+- **Next: the middle band (the user, 2026-12-01).** Seen from a hill, a band
+  of grass partway out looks different from the grass nearer and farther:
+  another colour and less dense. Probably there before the turf speed work
+  (the user saw it with Far turf walk at 6, the old walk). Bug snapshot
+  `bugSnapshots/2026-12-01_17-17-49` (frame.png, info.txt):
+  `OURCRAFT_WORLD=test2Tmp OURCRAFT_SPAWN=328,105,81 OURCRAFT_LOOK=177.9,-36.0`,
+  grass reach 48, LOD 5, view distance 50. Not looked into yet. Suspects:
+  the hand-over from the blades to the turf, and the turf's tiers (four
+  layers near, two past 48 blocks: Far turf LIGHT). Toggling Far turf
+  FULL|LIGHT and Grass turf OFF|ON at that spot should tell which. Ask
+  before changing how either looks.
 - **M4.** Gusts that travel: a brighter band of bent blades crossing the field.
   Still nothing moves with sway off (F6).
 - **M9 / S4.** Grass that parts where the player and creatures walk, and rises

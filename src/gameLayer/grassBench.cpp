@@ -39,6 +39,20 @@ namespace
 		return (fromEnvironment >= 0 ? fromEnvironment : getShadingSettings().grassTurfThin) != 0;
 	}
 
+	// The Far turf walk setting (GrassTechniques::farTurfSteps);
+	// OURCRAFT_TURF_FAR_STEPS=6|3|2 (or any 1 to 6) holds it for test runs.
+	int farTurfStepsSetting()
+	{
+		static const int fromEnvironment = []()
+		{
+			const char *env = std::getenv("OURCRAFT_TURF_FAR_STEPS");
+			return env ? std::atoi(env) : -1;
+		}();
+		if (fromEnvironment > 0) { return std::min(fromEnvironment, 6); }
+		const int steps[3] = { 6, 3, 2 };
+		return steps[std::clamp(getShadingSettings().grassFarTurfWalk, 0, 2)];
+	}
+
 	// ---- Presets and bookmarks --------------------------------------------
 
 	// Every grass switch the bench knows, by name. The renderer's own
@@ -1099,6 +1113,7 @@ void update(Renderer &renderer)
 			t.farPaint = p.farPaint != 0;
 			t.turf = p.turf != 0;
 			t.turfThin = turfThinSetting();
+			t.farTurfSteps = farTurfStepsSetting();
 			t.psxAverage = p.psxAverage != 0;
 			t.taa = p.taa != 0;
 			t.dof = p.dof != 0;
@@ -1187,6 +1202,7 @@ void update(Renderer &renderer)
 			}();
 			t.turf = (turfFromEnvironment >= 0 ? turfFromEnvironment : getShadingSettings().grassTurf) != 0;
 			t.turfThin = turfThinSetting();
+			t.farTurfSteps = farTurfStepsSetting();
 			// The PSX pixels setting (1 averaged, 0 one sample);
 			// OURCRAFT_PSX_AVERAGE=0|1 holds it for test runs.
 			static const int psxAverageFromEnvironment = []()

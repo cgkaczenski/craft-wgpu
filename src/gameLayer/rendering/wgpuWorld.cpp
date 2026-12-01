@@ -122,7 +122,7 @@ namespace
 		glm::vec4 ripples[64];       // the rings on the water, two each (Lighting's ripples); animation.w how many
 		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all; z the far tuft's first row, w the blade cards' (M7, 0 none)
 		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*); yz the bush model's middle (M0); w the blade cards' faces (M7)
-		glm::vec4 flowerSetup;       // roadmap M6: x the flower kinds loaded (0 none), y the most quads of any kind
+		glm::vec4 flowerSetup;       // roadmap M6: x the flower kinds loaded (0 none), y the most quads of any kind; z the far turf walk's most steps (O16)
 		glm::vec4 flowerKinds[4];    // roadmap M6: each kind's x first corner row, y quads, z height in blocks
 		glm::mat4 farShadowBefore;   // the far cascade's map before its last redraw, as shadowMatrices (farShadow)
 		glm::vec4 farShadow;         // x how far the far shadows are from that map to the new one, 0..1 (1: the new one alone); y where the middle cascade ends, z its blend (blocks)
@@ -7627,7 +7627,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		const glm::vec2 centre = w.clumpInUse ? glm::vec2(0.f) : glm::vec2(0.075f, 0.002f);
 		// w: the blade cards' faces (roadmap M7, setGrassFarCardModels).
 		uniforms.grassSwitches = glm::vec4((float)bits, centre.x, centre.y, (float)w.bladeCardsFaces);
-		uniforms.flowerSetup = glm::vec4((float)w.flowerKinds, (float)w.flowerMaxQuads, 0.f, 0.f);
+		// z: the far turf walk's most steps (grass.wgsl's turfStepsHere).
+		uniforms.flowerSetup = glm::vec4((float)w.flowerKinds, (float)w.flowerMaxQuads, (float)t.farTurfSteps, 0.f);
 		// Roadmap M8: where a tuft's curved blades give way to the far cards.
 		uniforms.grassBands = bandsOn() ? glm::vec4(bandShares(), 0.f, 0.f) : glm::vec4(0.f);
 		for (int k = 0; k < grassFlowerKindsMax; k++) { uniforms.flowerKinds[k] = w.flowerKindData[k]; }

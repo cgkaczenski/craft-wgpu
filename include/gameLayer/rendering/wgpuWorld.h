@@ -761,6 +761,10 @@ namespace wgpuWorld
 		// from up high every layer is shaded, about 2.5 ms each (roadmap
 		// O16). Off: four everywhere, as before.
 		bool turfThin = true;
+		// The most strands a far turf layer's walk looks at (2026-12-01): in
+		// a chunk on two layers or one (grass.wgsl's turfStepsHere). 6 is
+		// the old walk, as near.
+		int farTurfSteps = 2;
 		// Not the grass's own, but here for the bench: the PSX look's cells
 		// each the average of the screen pixels under them (post.wgsl's
 		// psxCellAverage), Karis-weighted so a bright speck does not light
