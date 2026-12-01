@@ -844,6 +844,40 @@ the build (`xcrun xctrace record --template 'Time Profiler' --env ...
   Drawn on its own after the turf (`fs_turfFill`, depth Less, not in the
   prepass, never discarding) it costs about 1.8 ms (21.1 against 19.3
   for the streaky version).
+- 2026-12-01, optimization (measured, nothing changed): the opaque pass
+  split by turning its parts off (OURCRAFT_GRASS=0 turns off the plants
+  and the turf with them; OURCRAFT_GRASS_TURF=0 the turf alone). GPU, ms,
+  1920x1080 borderless, vsync off, no cap, clear weather, 1,220 frames
+  after 300. Sea spot (217,83,-63 looking 331.3,-18.1): opaque 7.89 =
+  chunk faces 2.92 + plants (blades, bush, flowers) 2.61 + turf 2.36;
+  frame 21.34, 16.25 with neither. High spot (217,140,-63 looking
+  331.3,-35): opaque 14.71 = chunk faces 3.77 + plants 0.80 + turf 10.14;
+  frame 29.07, 18.13 with neither. The plants' shadows are small (shadow 2
+  0.41 to 0.28 at the sea). So the block faces are a quarter to a fifth of
+  the opaque pass, and the turf seen from above is the biggest single cost
+  in the frame, even with the Far turf LIGHT tiers (from 77 blocks up,
+  every turf top is past 48 blocks: 2 layers or 1 and the fill).
+- 2026-12-01, optimization (built, uncommitted): what the turf's 10 ms
+  from high up are, each piece taken out on its own (look-changing
+  variants, measured only; same setup and spot, opaque ms against 14.70):
+  no prepass strand test (every layer kept) 9.78, so the prepass's test
+  is about 4.9; no flowers 11.37 (3.3); a one-cell walk 11.82 (2.9); the
+  lighting replaced by the bare colour 13.23 (1.5); no fill 14.35
+  (0.35). The prepass ran all of `turfStrand` (the walk, the flower
+  search and the colour) to answer one yes or no. `fs_turfDepth` now
+  calls `turfKept`: the walk without the colour, and the flowers only
+  where a head could cover half the pixel (it can't once the pixel's
+  half-extents are both at least 1/8 and multiply to more than 1/16,
+  which from high up is every pixel). High: opaque 14.70 to 12.75, frame
+  29.07 to 27.09. Sea: opaque 7.89 to 7.52, frame 21.34 to 21.08.
+  Screenshot diffs can't show it is exact (two runs of the same build
+  differ in about 30% of pixels), so it was checked in the shader: a
+  debug build kept a layer in the prepass if either test kept it and
+  painted the lit pass bright where they disagreed. 0 pixels at the
+  high, sea and meadow spots; with the check inverted, every turf pixel
+  lit up (blown to white by the tone map, not magenta: look for white).
+  What is left of the prepass is the walk (up to 6 cells) and its
+  discard; the lit pass still walks and searches for flowers again.
 
 ### O17. What the water costs (the sea from the hill, 2026-11-29)
 
@@ -1272,6 +1306,16 @@ world has no edge.
 One line per learning that matters beyond its own item, newest first, with
 the item it came from.
 
+- **A prepass that only needs yes or no shouldn't work out the colour.**
+  The turf's prepass ran the lit pass's whole strand search; asking only
+  "is anything here" (and skipping flower heads too small to keep a
+  pixel) saved 2 ms of 10 from high up, with the same pixels. Check such
+  changes in the shader (paint where the old and new answers differ),
+  not by diffing screenshots. (O16)
+- **The block faces are a fifth to a quarter of the opaque pass; the grass
+  is the rest.** Chunk faces 2.9 to 3.8 ms, plants 0.8 to 2.6, the turf
+  2.4 at the sea and 10.1 from high up (1920x1080). Meshing and culling
+  items (O3 to O8) can only work on the first. (O16)
 - **A turf layer's cost is mostly its prepass `discard`, not its walk.** A
   layer that walks nothing cost as much as one that does (5 ms at the
   overlook) until drawn apart with no discard (1.8 ms). Thinning the far

@@ -2080,8 +2080,54 @@ fn turfFlower(in: VertexOutput, walk: TurfWalk, pixel: TurfPixel, h: f32, talles
 
 @fragment
 fn fs_turfDepth(in: VertexOutput) {
-    let across = min(length(dpdx(in.relative)), length(dpdy(in.relative)));
-    if (turfStrand(in, across, turfPixel(in)).a < 0.5) { discard; }
+    if (!turfKept(in)) { discard; }
+}
+
+// The prepass's question alone (2026-12-01): does turfStrand find anything
+// at this texel? The same answer, for less: a strand met keeps it whatever
+// the flowers do, and no colour is worked out. Where no strand is met, only
+// a flower head covering half the pixel or more keeps it (turfStrand), and
+// a head (headRadius 2/16, counted twice: turfFlowerStandOut) can't once
+// the pixel's half-extents, held to half a block as turfFlower holds them,
+// are both at least 1/8 and multiply to more than 1/16: then the flowers
+// aren't looked for at all. From high up that is every pixel. The strand
+// walk and the flower search were each about 3 ms of the turf's 10 from
+// 77 blocks up, run in the prepass and again in the lit pass.
+fn turfKept(in: VertexOutput) -> bool {
+    let tuft = (in.flags & tuftAboveFlag) != 0u;
+    let tallest = select(turfBareHeight, turfTuftHeight, tuft);
+    let here = vec2f(in.blockPos.xz) + in.inBlock.xz;
+    let footprint = min(length(dpdx(in.relative)), length(dpdy(in.relative)));
+    let pixel = turfPixel(in);
+    let size = clamp(exp2(round(log2(max(footprint * 16.0, 1.0)))), 1.0, 16.0);
+    let h = in.shell.x;
+    if (in.shell.z < turfFillMark + 0.5) { return true; }
+    let walk = turfWalk(in, h, tallest);
+    if (turfStrandFound(in, walk, here, size, h, tallest, tuft)) { return true; }
+    let ext = min(pixel.extent, vec2f(0.5));
+    if (ext.x >= 0.125 && ext.y >= 0.125 && ext.x * ext.y > 0.0625) { return false; }
+    let mean = toLinear(pictureMean(in.layer).rgb);
+    return turfFlower(in, walk, pixel, h, tallest, tuft, pictureGreen(mean) < 0.5).cover >= 0.5;
+}
+
+// turfStrandMet's walk, only whether it meets a strand.
+fn turfStrandFound(in: VertexOutput, walk: TurfWalk, here: vec2f, size: f32, h: f32, tallest: f32,
+        tuft: bool) -> bool {
+    let run = walk.run;
+    let heading = walk.heading;
+    let steps = u32(clamp(ceil(run * 16.0 / size), 1.0, f32(turfSteps)));
+    let a = bladeClumpAt(here);
+    var b = a;
+    if (run > 0.25 * curvedClumpSpacing) { b = bladeClumpAt(here + heading * run); }
+    let lush = smoothstep(0.25, 0.75, bladePatch(here + heading * run * 0.5));
+    for (var i = 0u; i < steps; i++) {
+        let along = run * f32(i) / f32(steps);
+        let at = here + heading * along;
+        let height = h - along * walk.fall;
+        let cell = turfCell(floor((at + 0.5) * 16.0 / size), size, a, b, lush, tuft, in.shell.w, tallest);
+        if (cell.s >= height) { return true; }
+    }
+    return false;
 }
 
 // Far turf light (2026-11-30): in a chunk on two layers or one, where the
