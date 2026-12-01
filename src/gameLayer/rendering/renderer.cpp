@@ -2917,6 +2917,17 @@ void Renderer::renderFromBakedData(ChunkSystem &chunkSystem, Camera &c,
 		}();
 		if (environmentHalf >= 0) { lighting.ssrHalf = environmentHalf != 0; }
 	}
+	// O17: those rays marching a depth pyramid (the menu's "Rays: HI-Z");
+	// OURCRAFT_SSR_HIZ=0|1 sets it for one run, not saved.
+	lighting.ssrHiz = getShadingSettings().hizReflections != 0;
+	{
+		static const int environmentHiz = []()
+		{
+			const char *env = std::getenv("OURCRAFT_SSR_HIZ");
+			return env ? std::atoi(env) : -1;
+		}();
+		if (environmentHiz >= 0) { lighting.ssrHiz = environmentHiz != 0; }
+	}
 	// Milestone 18: under water.
 	lighting.underWaterColor = shadingSettings.underWaterColor;
 	lighting.underwaterDarkenStrength = shadingSettings.underwaterDarkenStrength;

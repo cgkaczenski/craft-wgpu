@@ -95,6 +95,9 @@ struct ShadingSettings
 	// O17: the water's, glass's and ice's reflections at half size (about a
 	// quarter of the work; a little softer). 0 brings back each pixel's own.
 	int halfSizeReflections = 1;
+	// O17 (2026-12-01): the half-size reflections' rays march a depth
+	// pyramid (1, Hi-Z); 0 brings back the steps.
+	int hizReflections = 1;
 
 	float toneMapSaturation = 1;
 	float toneMapVibrance = 1;

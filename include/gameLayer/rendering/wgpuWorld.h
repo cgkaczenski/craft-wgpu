@@ -528,6 +528,10 @@ namespace wgpuWorld
 		// size in a pass of their own (the setting "Half size"); off, each
 		// pixel's own, as before.
 		bool ssrHalf = true;
+		// O17 (2026-12-01): those half-size rays march last frame's depth
+		// as a pyramid (Hi-Z), skipping open space a cell at a time; off,
+		// in steps as before. The setting "Rays".
+		bool ssrHiz = true;
 
 		// Milestone 18: under water (`underWater` above), GL's shading
 		// settings for the darkening (used as GL uses them, unconverted).

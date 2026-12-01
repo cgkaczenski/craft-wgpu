@@ -34,6 +34,8 @@
 //   0  the peel: only what lies beyond the nearest water surface
 //   1  the final pass, water reading the peel (what is under it)
 //   2  the final pass without a peel (the game's waterType 0)
+//   3  fs_reflect, the half-size reflections, marching ssrRayMarch's steps
+//   4  fs_reflect, marching the depth pyramid (ssrHizMarch)
 // Group 1 holds the copies the peel reads: depth and color, read texel by
 // texel at the fragment's own pixel, as GL samples them at the pixel center.
 //
@@ -133,6 +135,9 @@
 // And group 2 of the reflection pass: last frame's view depth at half size
 // (in r), what its rays march instead of the positions.
 @group(2) @binding(3) var lastHalfDepth: texture_2d<f32>;
+// Or, with the Hi-Z march (the reflection pass's passMode 4), this frame's
+// depth without the nearest water, as a pyramid (hiz.wgsl).
+@group(2) @binding(4) var hizDepth: texture_2d<f32>;
 
 override passMode: u32 = 1u;
 
@@ -1610,6 +1615,102 @@ fn ssrRayMarch(depths: texture_2d<f32>, dir: vec3f, start: vec3f, worldNormal: v
     return result;
 }
 
+// O17's Hi-Z march (2026-12-01), for the half-size reflection pass (passMode
+// 4): the same ray as ssrRayMarch's, walked across this frame's screen
+// through the depth pyramid (hiz.wgsl), which has everything drawn so far
+// but the nearest water. Where the whole stretch of ray over a cell is
+// nearer than anything in it, the ray skips the cell and tries one a level
+// up; where it is not, a level down; at level 0 it hits where it passes
+// behind what is there (by no more than ssrMaxRayDelta), else goes on.
+// Nothing drawn is far, so a ray goes on over the sky to the screen's edge
+// (ssrRayMarch stopped there). The colour is last frame's, where the hit
+// point was on last frame's screen (ssrLast), as ssrRayMarch's is. Level 0
+// is a quarter of the screen each way. A ray that has found nothing in 32
+// reads finds nothing (the sky shows): each 32 pixels the GPU runs together
+// wait for their slowest ray, and the few that took more (along the far
+// hills' outline, behind the cliffs) cost the rest as much again.
+const hizLevels = 7;
+const hizMaxIterations = 32;
+const hizStartLevel = 1;
+const hizRayLength = 2000.0;
+
+// A point of this frame's view on the pyramid's level 0 (texels, y down),
+// its depth (0..1), and one over its distance. All three run straight
+// across the screen along a ray.
+fn hizScreen(q: vec3f, size0: vec2f) -> vec4f {
+    let c = u.projection * vec4f(q, 1.0);
+    let ndc = c.xyz / c.w;
+    return vec4f(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * size0, ndc.z, 1.0 / c.w);
+}
+
+// The distance at a depth (0..1), by this frame's projection.
+fn hizDistance(depth: f32) -> f32 {
+    return u.projection[3][2] / (depth + u.projection[2][2]);
+}
+
+fn ssrHizMarch(pyramid: texture_2d<f32>, dir: vec3f, start: vec3f) -> RayHit {
+    var result: RayHit;
+    result.coord = vec2f(0.0);
+    result.hit = false;
+    let size0 = vec2f(textureDimensions(peelDepth)) * 0.25;
+    let last = vec2i(textureDimensions(pyramid)) - 1;
+    // Kept in front of the near plane.
+    var rayLength = hizRayLength;
+    let nearZ = -u.planes.x * 1.01;
+    if (dir.z > 0.0) { rayLength = min(rayLength, (nearZ - start.z) / dir.z); }
+    if (rayLength <= 0.0) { return result; }
+    let end = start + dir * rayLength;
+    let p0 = hizScreen(start, size0);
+    let p1 = hizScreen(end, size0);
+    let delta = p1.xy - p0.xy;
+    // Where the ray leaves the screen.
+    var sMax = 1.0;
+    if (delta.x > 0.0) { sMax = min(sMax, (size0.x - p0.x) / delta.x); }
+    if (delta.x < 0.0) { sMax = min(sMax, -p0.x / delta.x); }
+    if (delta.y > 0.0) { sMax = min(sMax, (size0.y - p0.y) / delta.y); }
+    if (delta.y < 0.0) { sMax = min(sMax, -p0.y / delta.y); }
+    let texelS = 1.0 / max(max(abs(delta.x), abs(delta.y)), 1e-4);
+    // Per texel of x and y, the s it takes (huge where the ray runs along
+    // the other axis), and which side of a cell it leaves by.
+    let perTexel = 1.0 / select(delta, vec2f(1e-6), abs(delta) < vec2f(1e-6));
+    let leaving = step(vec2f(0.0), delta);
+    // Off the face it leaves: a block along the ray, and two texels.
+    let pStart = hizScreen(start + dir, size0);
+    var s = max(distance(pStart.xy, p0.xy) / max(distance(p1.xy, p0.xy), 1e-4), 2.0 * texelS);
+    var level = hizStartLevel;
+    for (var i = 0; i < hizMaxIterations; i++) {
+        if (s >= sMax) { break; }
+        let p = p0.xy + delta * s;
+        let cellSize = f32(1u << u32(level));
+        let cell = floor(p / cellSize);
+        let toEdges = abs(((cell + leaving) * cellSize - p) * perTexel);
+        let sExit = min(s + min(toEdges.x, toEdges.y) + texelS * 0.01, sMax);
+        let depthIn = mix(p0.z, p1.z, s);
+        let depthOut = mix(p0.z, p1.z, sExit);
+        let levelLast = max(last >> vec2u(u32(level)), vec2i(0));
+        let surface = textureLoad(pyramid, clamp(vec2i(cell), vec2i(0), levelLast), level).r;
+        if (max(depthIn, depthOut) < surface) {
+            s = sExit;
+            level = min(level + 1, hizLevels - 1);
+        } else if (level > 0) {
+            level -= 1;
+        } else if (hizDistance(min(depthIn, depthOut)) <= hizDistance(surface) + ssrMaxRayDelta) {
+            // Where it crosses that depth, within the texel; that point in
+            // view space (perspective-correct), and where last frame had it.
+            var sHit = s;
+            if (abs(p1.z - p0.z) > 1e-12) { sHit = clamp((surface - p0.z) / (p1.z - p0.z), s, sExit); }
+            let k = mix(p0.w, p1.w, sHit);
+            let hit = mix(start * p0.w, end * p1.w, sHit) / k;
+            result.coord = ssrLast(hit).coord;
+            result.hit = true;
+            break;
+        } else {
+            s = sExit; // behind what is there: on past it
+        }
+    }
+    return result;
+}
+
 // GL's murmurHash33 and hash33: three random floats in 0..1 from a position's bits.
 fn murmurHash33(source: vec3u) -> vec3u {
     let M = 0x5bd1e995u;
@@ -1661,6 +1762,29 @@ fn ssr(depths: texture_2d<f32>, viewPos: vec3f, N: vec3f, roughness: f32, wp: ve
     if (reflected.z > 0.0) { return r; }
     let jitter = computeJitter(wp, viewSpaceNormal, roughness);
     let march = ssrRayMarch(depths, normalize((jitter + reflected) * max(ssrMinRayStep, -viewPos.z)), viewPos, N, viewDir);
+    return ssrFound(march, reflected);
+}
+
+// The same ray marched through the depth pyramid (ssrHizMarch): the
+// half-size pass's with the Hi-Z march on.
+fn ssrHiz(viewPos: vec3f, roughness: f32, wp: vec3f, viewSpaceNormal: vec3f) -> Reflection {
+    var r: Reflection;
+    r.color = vec3f(0.0);
+    r.found = false;
+    r.amount = 0.0;
+    let reflected = normalize(reflect(normalize(viewPos), viewSpaceNormal));
+    if (reflected.z > 0.0) { return r; }
+    let jitter = computeJitter(wp, viewSpaceNormal, roughness);
+    return ssrFound(ssrHizMarch(hizDepth, normalize(jitter + reflected), viewPos), reflected);
+}
+
+// What a march found: last frame's colour where it landed, faded at the
+// screen's edge; or nothing.
+fn ssrFound(march: RayHit, reflected: vec3f) -> Reflection {
+    var r: Reflection;
+    r.color = vec3f(0.0);
+    r.found = false;
+    r.amount = 0.0;
     if (!march.hit) { return r; }
     let dCoords = smoothstep(vec2f(0.2), vec2f(0.6), abs(vec2f(0.5) - march.coord));
     let screenEdgeFactor = clamp(1.0 - (dCoords.x + dCoords.y), 0.0, 1.0);
@@ -1848,16 +1972,16 @@ fn fs_reflect(in: VertexOutput, @builtin(front_facing) frontFacing: bool) -> Ref
     var out: ReflectionOutput;
     out.color = vec4f(0.0);
     out.distance = max(-viewPos.z, 0.0001);
-    if (water) {
-        // waterColour's ray.
-        let found = ssr(lastHalfDepth, viewPos, select(-in.normal, in.normal, frontFacing), waterRoughness * waterRoughness,
-            in.relative, V, viewSpaceNormal);
-        if (found.found) { out.color = vec4f(found.color, found.amount); }
+    // waterColour's ray, or reflectSurface's.
+    let N = select(s.normal, select(-in.normal, in.normal, frontFacing), water);
+    let roughness = select(s.roughness * s.roughness, waterRoughness * waterRoughness, water);
+    var found: Reflection;
+    if (passMode == 4u) {
+        found = ssrHiz(viewPos, roughness, in.relative, viewSpaceNormal);
     } else {
-        // reflectSurface's.
-        let found = ssr(lastHalfDepth, viewPos, s.normal, s.roughness * s.roughness, in.relative, V, viewSpaceNormal);
-        if (found.found) { out.color = vec4f(found.color, 1.0); }
+        found = ssr(lastHalfDepth, viewPos, N, roughness, in.relative, V, viewSpaceNormal);
     }
+    if (found.found) { out.color = vec4f(found.color, select(1.0, found.amount, water)); }
     return out;
 }
 

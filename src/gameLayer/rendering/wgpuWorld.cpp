@@ -331,6 +331,9 @@ namespace
 	// The depth convention: 0..1, near at 0, Less (docs/roadmap.md).
 	constexpr TextureFormat depthFormat = TextureFormat::Depth32Float;
 	constexpr float depthClear = 1.0f;
+	// O17's Hi-Z march: the depth pyramid's levels (chunkFaces.wgsl's
+	// hizLevels): its top cells are 64 level-0 texels (256 pixels).
+	constexpr int hizLevels = 7;
 
 	// Milestone 11: fboMain's targets (docs/roadmap.md, "Render targets"),
 	// in defaultShader.frag's output order, less one. WebGPU limits what a
@@ -488,6 +491,22 @@ namespace
 		BindGroupLayout reflectionSourceBindGroupLayout = nullptr;
 		BindGroup reflectionSourceBindGroup = nullptr;
 		PipelineLayout reflectionPipelineLayout = nullptr;
+		// O17's Hi-Z march (2026-12-01): the reflection pass with passMode 4,
+		// its rays walking this frame's depth (after the peel: without the
+		// nearest water) as a pyramid of nearest depths (hiz.wgsl; binding
+		// 4 of its group 2) instead of last frame's half-size depth. Level
+		// 0 is a quarter of the screen each way, padded to a multiple of 64
+		// (far past the screen) so that each level is exactly half the last.
+		RenderPipeline reflectionHizPipeline = nullptr;
+		RenderPipeline hizFirstPipeline = nullptr;
+		RenderPipeline hizDownPipeline = nullptr;
+		PipelineLayout hizPipelineLayout = nullptr;
+		BindGroupLayout hizBindGroupLayout = nullptr; // the depth, a finer level
+		Texture hizTexture = nullptr;
+		std::vector<TextureView> hizViews; // one a level, to draw into
+		std::vector<BindGroup> hizGroups;  // one a level's pass each
+		TextureView hizAllView = nullptr;  // every level, for the rays
+		bool frameHizReflections = false;  // this frame's setting
 
 		// Milestone 10a: dropped block cubes, the crack decal, gizmo lines.
 		RenderPipeline cubePipeline = nullptr;
@@ -1438,12 +1457,14 @@ namespace
 		if (!w.reflectionBindGroupLayout) { return false; }
 		// And group 2 of the reflection pass: last frame's half-size depth
 		// (binding 3, lastHalfDepth), sampled as the positions are.
-		BindGroupLayoutEntry reflectionSourceEntry = reflectionEntries[0];
-		reflectionSourceEntry.binding = 3;
-		reflectionSourceEntry.texture.sampleType = TextureSampleType::Float;
+		// And binding 4: the Hi-Z march's pyramid, read with textureLoad.
+		BindGroupLayoutEntry reflectionSourceEntries[2] = { reflectionEntries[0], reflectionEntries[0] };
+		reflectionSourceEntries[0].binding = 3;
+		reflectionSourceEntries[0].texture.sampleType = TextureSampleType::Float;
+		reflectionSourceEntries[1].binding = 4;
 		reflectionLayoutDesc.label = StringView("world reflection source bind group layout");
-		reflectionLayoutDesc.entryCount = 1;
-		reflectionLayoutDesc.entries = &reflectionSourceEntry;
+		reflectionLayoutDesc.entryCount = 2;
+		reflectionLayoutDesc.entries = reflectionSourceEntries;
 		w.reflectionSourceBindGroupLayout = wgpuDevice().createBindGroupLayout(reflectionLayoutDesc);
 		if (!w.reflectionSourceBindGroupLayout) { return false; }
 
@@ -2183,6 +2204,10 @@ namespace
 		reflection.cull = CullMode::None;
 		reflection.passMode = 3;
 		w.reflectionPipeline = createFacePipeline(module, reflection);
+		// And the same marching the depth pyramid (ssrHizMarch).
+		reflection.label = "world transparent reflections, hi-z";
+		reflection.passMode = 4;
+		w.reflectionHizPipeline = createFacePipeline(module, reflection);
 
 		// The crack decal: drawn after the world with GL_LEQUAL, culled, and
 		// zpass.vert's bias.
@@ -2200,7 +2225,7 @@ namespace
 		const bool invalid = scope.failed(); // a rejected pipeline can still be non-null
 		module.release();
 		return w.pipeline && w.waterDepthPipeline && w.peelPipeline && w.finalPeelPipeline
-			&& w.finalPlainPipeline && w.reflectionPipeline && w.decalPipeline && w.shadowPipelines[0] && w.shadowPipelines[1]
+			&& w.finalPlainPipeline && w.reflectionPipeline && w.reflectionHizPipeline && w.decalPipeline && w.shadowPipelines[0] && w.shadowPipelines[1]
 			&& w.shadowPipelines[2] && w.bladePipeline && w.bladeEqualPipeline && w.bladePrepassPipeline && w.bladeShadowPipeline
 			&& w.bushPipeline && w.bushEqualPipeline && w.bushPrepassPipeline && w.bushShadowPipeline
 			&& w.shellPipeline && w.shellEqualPipeline && w.shellPrepassPipeline
@@ -3428,7 +3453,8 @@ namespace
 		Extent3D size = { (uint32_t)w.depthWidth, (uint32_t)w.depthHeight, 1 };
 		encoder.copyTextureToTexture(from, to, size);
 		// O17: the half-size reflections' rays march its depth at half size.
-		if (w.frameHalfReflections && w.lastHalfDepthView && w.positionSourceGroup)
+		// (Not with the Hi-Z march, which walks this frame's depth.)
+		if (w.frameHalfReflections && !w.frameHizReflections && w.lastHalfDepthView && w.positionSourceGroup)
 		{
 			fullscreenPass(encoder, w.lastHalfDepthView, false, w.lastHalfDepthPipeline, w.positionSourceGroup,
 				"world last frame depth, half");
@@ -4430,6 +4456,12 @@ namespace
 		{
 			if (*texture) { texture->destroy(); texture->release(); *texture = nullptr; }
 		}
+		for (BindGroup &group : w.hizGroups) { if (group) { group.release(); } }
+		for (TextureView &view : w.hizViews) { if (view) { view.release(); } }
+		w.hizGroups.clear();
+		w.hizViews.clear();
+		if (w.hizAllView) { w.hizAllView.release(); w.hizAllView = nullptr; }
+		if (w.hizTexture) { w.hizTexture.destroy(); w.hizTexture.release(); w.hizTexture = nullptr; }
 		for (int i = 0; i < GBufferSlots; i++)
 		{
 			if (w.gBufferViews[i]) { w.gBufferViews[i].release(); w.gBufferViews[i] = nullptr; }
@@ -4573,13 +4605,78 @@ namespace
 			TextureFormat::R16Float, TextureAspect::All, reflectionUsage);
 		if (!w.lastHalfDepthView) { return false; }
 		w.positionSourceGroup = bloomGroup(w.gBufferViews[GPosition], "world last frame depth source: positions");
-		BindGroupEntry reflectionSourceEntry = Default;
-		reflectionSourceEntry.binding = 3;
-		reflectionSourceEntry.textureView = w.lastHalfDepthView;
+		// The Hi-Z march's pyramid: a quarter size, padded to a multiple of 64.
+		{
+			const int levels = hizLevels;
+			const int pad = 1 << (levels - 1);
+			const int hizWidth = ((width + 3) / 4 + pad - 1) / pad * pad;
+			const int hizHeight = ((height + 3) / 4 + pad - 1) / pad * pad;
+			TextureDescriptor desc = Default;
+			desc.label = StringView("world reflection depth pyramid");
+			desc.usage = TextureUsage::RenderAttachment | TextureUsage::TextureBinding;
+			desc.dimension = TextureDimension::_2D;
+			desc.size = { (uint32_t)hizWidth, (uint32_t)hizHeight, 1 };
+			desc.format = TextureFormat::R32Float;
+			desc.mipLevelCount = (uint32_t)levels;
+			desc.sampleCount = 1;
+			desc.viewFormatCount = 0;
+			desc.viewFormats = nullptr;
+			w.hizTexture = wgpuDevice().createTexture(desc);
+			if (!w.hizTexture) { return false; }
+			// A view a level, and each level's pass's group: the depth
+			// (level 0 reads it) and the level before (the others do).
+			for (int m = 0; m < levels; m++)
+			{
+				TextureViewDescriptor viewDesc = Default;
+				viewDesc.label = StringView("world reflection depth pyramid level");
+				viewDesc.format = TextureFormat::R32Float;
+				viewDesc.dimension = TextureViewDimension::_2D;
+				viewDesc.baseMipLevel = (uint32_t)m;
+				viewDesc.mipLevelCount = 1;
+				viewDesc.baseArrayLayer = 0;
+				viewDesc.arrayLayerCount = 1;
+				viewDesc.aspect = TextureAspect::All;
+				viewDesc.usage = TextureUsage::RenderAttachment | TextureUsage::TextureBinding;
+				w.hizViews.push_back(w.hizTexture.createView(viewDesc));
+				if (!w.hizViews.back()) { return false; }
+			}
+			for (int m = 0; m < levels; m++)
+			{
+				BindGroupEntry hizEntries[2] = { Default, Default };
+				hizEntries[0].binding = 0;
+				hizEntries[0].textureView = w.peelDepthView;
+				hizEntries[1].binding = 1;
+				hizEntries[1].textureView = w.hizViews[m == 0 ? levels - 1 : m - 1]; // level 0 reads none
+				BindGroupDescriptor hizDesc = Default;
+				hizDesc.label = StringView("world reflection depth pyramid level");
+				hizDesc.layout = w.hizBindGroupLayout;
+				hizDesc.entryCount = 2;
+				hizDesc.entries = hizEntries;
+				w.hizGroups.push_back(wgpuDevice().createBindGroup(hizDesc));
+				if (!w.hizGroups.back()) { return false; }
+			}
+			TextureViewDescriptor allDesc = Default;
+			allDesc.label = StringView("world reflection depth pyramid, every level");
+			allDesc.format = TextureFormat::R32Float;
+			allDesc.dimension = TextureViewDimension::_2D;
+			allDesc.baseMipLevel = 0;
+			allDesc.mipLevelCount = (uint32_t)levels;
+			allDesc.baseArrayLayer = 0;
+			allDesc.arrayLayerCount = 1;
+			allDesc.aspect = TextureAspect::All;
+			allDesc.usage = TextureUsage::TextureBinding;
+			w.hizAllView = w.hizTexture.createView(allDesc);
+			if (!w.hizAllView) { return false; }
+		}
+		BindGroupEntry reflectionSourceEntries[2] = { Default, Default };
+		reflectionSourceEntries[0].binding = 3;
+		reflectionSourceEntries[0].textureView = w.lastHalfDepthView;
+		reflectionSourceEntries[1].binding = 4;
+		reflectionSourceEntries[1].textureView = w.hizAllView;
 		reflectionDesc.label = StringView("world reflection source bind group");
 		reflectionDesc.layout = w.reflectionSourceBindGroupLayout;
-		reflectionDesc.entryCount = 1;
-		reflectionDesc.entries = &reflectionSourceEntry;
+		reflectionDesc.entryCount = 2;
+		reflectionDesc.entries = reflectionSourceEntries;
 		w.reflectionSourceBindGroup = wgpuDevice().createBindGroup(reflectionDesc);
 		if (!w.positionSourceGroup || !w.reflectionSourceBindGroup || scope.failed()) { return false; }
 
@@ -5116,6 +5213,58 @@ namespace
 		w.bloomApplyBindGroupLayout = wgpuDevice().createBindGroupLayout(layoutDesc);
 		if (!w.bloomBindGroupLayout || !w.bloomApplyBindGroupLayout) { return false; }
 		return !scope.failed();
+	}
+
+	// O17's Hi-Z march: the depth pyramid's passes (hiz.wgsl). Its group's
+	// layout is made once, with the first.
+	bool createHiz()
+	{
+		if (!w.hizBindGroupLayout)
+		{
+			BindGroupLayoutEntry entries[2] = { textureEntry(0, TextureSampleType::Depth),
+				textureEntry(1, TextureSampleType::UnfilterableFloat) };
+			w.hizBindGroupLayout = makeLayout("world reflection depth pyramid layout", entries, 2);
+			if (!w.hizBindGroupLayout) { return false; }
+		}
+		ShaderModule module = wgpuCreateShaderModuleFromFile(RESOURCES_PATH "shaders/webgpu/hiz.wgsl");
+		if (!module) { return false; }
+		ErrorScope scope("world reflection depth pyramid");
+		w.hizPipelineLayout = createPipelineLayout("world reflection depth pyramid pipeline layout",
+			&w.hizBindGroupLayout, 1);
+		auto pass = [&](const char *label, const char *fragmentEntry)
+		{
+			ColorTargetState target = Default;
+			target.format = TextureFormat::R32Float;
+			target.blend = nullptr;
+			target.writeMask = ColorWriteMask::All;
+			FragmentState fragment = Default;
+			fragment.module = module;
+			fragment.entryPoint = StringView(fragmentEntry);
+			fragment.targetCount = 1;
+			fragment.targets = &target;
+			RenderPipelineDescriptor desc = Default;
+			desc.label = StringView(label);
+			desc.layout = w.hizPipelineLayout;
+			desc.vertex.module = module;
+			desc.vertex.entryPoint = StringView("vs_fullscreen");
+			desc.vertex.bufferCount = 0;
+			desc.vertex.buffers = nullptr;
+			desc.primitive.topology = PrimitiveTopology::TriangleList;
+			desc.primitive.stripIndexFormat = IndexFormat::Undefined;
+			desc.primitive.frontFace = FrontFace::CCW;
+			desc.primitive.cullMode = CullMode::None;
+			desc.depthStencil = nullptr;
+			desc.fragment = &fragment;
+			desc.multisample.count = 1;
+			desc.multisample.mask = 0xFFFFFFFFu;
+			desc.multisample.alphaToCoverageEnabled = false;
+			return wgpuDevice().createRenderPipeline(desc);
+		};
+		w.hizFirstPipeline = pass("world reflection depth pyramid, first", "fs_hizFirst");
+		w.hizDownPipeline = pass("world reflection depth pyramid, down", "fs_hizDown");
+		const bool invalid = scope.failed();
+		module.release();
+		return w.hizPipelineLayout && w.hizFirstPipeline && w.hizDownPipeline && !invalid;
 	}
 
 	bool createBloom()
@@ -6808,7 +6957,7 @@ namespace
 	bool createPipelineSet()
 	{
 		return createPipelines() && createEntityPipelines() && createViewPipelines() && createSky()
-			&& createPost() && createBloom() && createHbao() && createRaysAndWarp() && createTaa() && createDof() && createPrecipitation()
+			&& createPost() && createBloom() && createHiz() && createHbao() && createRaysAndWarp() && createTaa() && createDof() && createPrecipitation()
 			&& createWeather() && createSnow();
 	}
 
@@ -6820,13 +6969,14 @@ namespace
 	{
 		RenderPipeline *const pipelines[] = {
 			&w.pipeline, &w.prepassPipeline, &w.solidLessPipeline, &w.waterDepthPipeline, &w.peelPipeline,
-			&w.finalPeelPipeline, &w.finalPlainPipeline, &w.reflectionPipeline, &w.decalPipeline,
+			&w.finalPeelPipeline, &w.finalPlainPipeline, &w.reflectionPipeline, &w.reflectionHizPipeline, &w.decalPipeline,
 			&w.cubePipeline, &w.linePipeline, &w.modelPipeline, &w.itemPipeline,
 			&w.skyBakePipeline, &w.skyPipeline, &w.sunPipeline, &w.sunRaysPipeline,
 			&w.toneMapToTexturePipeline, &w.toneMapToSurfacePipeline, &w.fxaaPipeline,
 			&w.bloomFilterPipeline, &w.bloomDownPipeline, &w.bloomTentPipeline, &w.bloomUpPipeline,
 			&w.bloomBlurPipelines[0], &w.bloomBlurPipelines[1], &w.bloomApplyPipeline, &w.exposurePipeline,
-			&w.lastColorPipeline, &w.lastHalfDepthPipeline, &w.hbaoPipeline, &w.hbaoApplyPipeline,
+			&w.lastColorPipeline, &w.lastHalfDepthPipeline, &w.hizFirstPipeline, &w.hizDownPipeline,
+			&w.hbaoPipeline, &w.hbaoApplyPipeline,
 			&w.rayMaskPipeline, &w.rayBlurPipeline, &w.warpPipeline, &w.taaResolvePipeline, &w.taaCopyPipeline,
 			&w.dofPipelines[0], &w.dofPipelines[1], &w.dofPipelines[2], &w.dofPipelines[3], &w.dofPipelines[4],
 			&w.precipitationPipeline,
@@ -6850,7 +7000,7 @@ namespace
 			&w.hbaoPipelineLayout, &w.hbaoApplyPipelineLayout, &w.rayMaskPipelineLayout, &w.rayBlurPipelineLayout,
 			&w.warpPipelineLayout, &w.taaPipelineLayout, &w.taaCopyPipelineLayout, &w.dofPipelineLayout, &w.precipitationPipelineLayout,
 			&w.weatherComputePipelineLayout, &w.weatherDrawPipelineLayout, &w.snowPipelineLayout,
-			&w.bladePipelineLayout, &w.countPipelineLayout };
+			&w.bladePipelineLayout, &w.countPipelineLayout, &w.hizPipelineLayout };
 		for (PipelineLayout *layout : layouts) { onLayout(*layout); }
 	}
 
@@ -7408,6 +7558,8 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 		drawShadows ? shadows : 0, lighting.ssr ? (lighting.ssrHalf ? 2 : 1) : 0);
 	// O17: 2, the transparent surfaces' reflections from the half-size pass.
 	w.frameHalfReflections = lighting.ssr && lighting.ssrHalf;
+	// O17's Hi-Z march for those (the setting "Rays").
+	w.frameHizReflections = lighting.ssrHiz;
 	uniforms.projection = projection;
 	// The reflections march through last frame's positions and take last
 	// frame's colour (recordLastFrame). They look a point of the ray up
@@ -8727,6 +8879,17 @@ void renderTransparent()
 		// what its reflected ray lands on and the face's view depth.
 		if (w.frameHalfReflections && finalCount)
 		{
+			// The Hi-Z march's pyramid, from the depth as it is now.
+			if (w.frameHizReflections && w.hizViews.size() == (size_t)hizLevels)
+			{
+				fullscreenPass(encoder, w.hizViews[0], false, w.hizFirstPipeline, w.hizGroups[0],
+					"world reflection depth pyramid");
+				for (int m = 1; m < hizLevels; m++)
+				{
+					fullscreenPass(encoder, w.hizViews[m], false, w.hizDownPipeline, w.hizGroups[m],
+						"world reflection depth pyramid");
+				}
+			}
 			RenderPassColorAttachment colors[2] = { Default, Default };
 			const TextureView views[2] = { w.reflectionColorView, w.reflectionDistanceView };
 			for (int i = 0; i < 2; i++)
@@ -8756,7 +8919,7 @@ void renderTransparent()
 			passDesc.occlusionQuerySet = nullptr;
 			passDesc.timestampWrites = timePass("world reflection pass");
 			RenderPassEncoder pass = encoder.beginRenderPass(passDesc);
-			bindFaces(pass, w.reflectionPipeline, true);
+			bindFaces(pass, w.frameHizReflections ? w.reflectionHizPipeline : w.reflectionPipeline, true);
 			pass.setBindGroup(2, w.reflectionSourceBindGroup, 0, nullptr);
 			drawRecords(pass, mode, finalFirst, finalCount);
 			pass.end();
@@ -9590,7 +9753,7 @@ void shutdown()
 	releaseTargets();
 	releaseDepthUpscale();
 	for (RenderPipeline *pipeline : { &w.pipeline, &w.waterDepthPipeline, &w.peelPipeline,
-		&w.finalPeelPipeline, &w.finalPlainPipeline, &w.reflectionPipeline })
+		&w.finalPeelPipeline, &w.finalPlainPipeline, &w.reflectionPipeline, &w.reflectionHizPipeline })
 	{
 		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
 	}
@@ -9666,11 +9829,11 @@ void shutdown()
 	{
 		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
 	}
-	for (PipelineLayout *layout : { &w.bloomPipelineLayout, &w.bloomApplyPipelineLayout })
+	for (PipelineLayout *layout : { &w.bloomPipelineLayout, &w.bloomApplyPipelineLayout, &w.hizPipelineLayout })
 	{
 		if (*layout) { layout->release(); *layout = nullptr; }
 	}
-	for (BindGroupLayout *layout : { &w.bloomBindGroupLayout, &w.bloomApplyBindGroupLayout })
+	for (BindGroupLayout *layout : { &w.bloomBindGroupLayout, &w.bloomApplyBindGroupLayout, &w.hizBindGroupLayout })
 	{
 		if (*layout) { layout->release(); *layout = nullptr; }
 	}
@@ -9680,7 +9843,8 @@ void shutdown()
 	}
 	if (w.dirtSampler) { w.dirtSampler.release(); w.dirtSampler = nullptr; }
 	// Milestone 17.
-	for (RenderPipeline *pipeline : { &w.hbaoPipeline, &w.hbaoApplyPipeline, &w.lastColorPipeline, &w.lastHalfDepthPipeline })
+	for (RenderPipeline *pipeline : { &w.hbaoPipeline, &w.hbaoApplyPipeline, &w.lastColorPipeline, &w.lastHalfDepthPipeline,
+		&w.hizFirstPipeline, &w.hizDownPipeline })
 	{
 		if (*pipeline) { pipeline->release(); *pipeline = nullptr; }
 	}

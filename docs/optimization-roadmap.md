@@ -947,6 +947,56 @@ groups now give the water's depth pass and peel pass their own columns
   time runs in seconds, so a faster build reaches a frame earlier in the
   day (16:36 against 16:40 at frame 1500), and before frame ~2600 fewer far
   chunks are drawn, which shows as the far hills' outline changing.
+- 2026-12-01, optimization (tried, reverted): stopping a rising ray once
+  it is above the highest block of the visible chunks (ChunkRange::maxY,
+  this frame's and last's, plus 3) saved nothing. GPU frame at the sea spot
+  23.23 to 23.19 ms (reflections 4.05 to 4.02), and hovering at
+  217,140,-63 looking 331.3,-35 29.65 to 29.66 (1920x1080 borderless,
+  vsync off, no cap, 2,400 frames after 300, OURCRAFT_GPU_TIMING). A debug
+  view of each ray (hit, steps, cut) shows why: the open sea's long rays
+  do hit, on the far shore and the hills at the horizon, after many steps.
+  They don't climb past the hills before then, so a height cut never fires
+  where the cost is. The cost is the march's length to a real hit, which
+  only a march that skips open space (a depth pyramid) or fewer rays can
+  cut.
+- 2026-12-01, optimization (built, uncommitted, "Rays: HI-Z|STEPS" under
+  Screen Space Reflections, OURCRAFT_SSR_HIZ=0|1): the half-size pass's rays
+  march a depth pyramid (Hi-Z, hiz.wgsl, ssrHizMarch). Mixed result, GPU at
+  1920x1080 borderless, vsync off, no cap, 2,400 frames after 300:
+  reflections at the sea spot 3.93 to 3.05 ms (frame 23.15 to 22.19), but
+  at the high spot (217,140,-63 looking 331.3,-35) 2.68 to 3.42 ms (frame
+  29.59 to 30.24). The fs_reflect pass with no march at all is 1.03 ms, so
+  the march is about 3 ms of the sea's 4.
+  - The pyramid must not hold the water itself. First built from last
+    frame's positions (which have the water surface), a ray skimming off
+    open water never cleared a cell: the water just below it in the same
+    cell is nearer. Built instead from this frame's depth after the peel
+    (opaque plus what is beyond the nearest water, which is drawn later),
+    with the hit's colour taken from last frame where the hit point was.
+  - Fewer reads did not mean faster. Steps take 12-23 march reads plus 20
+    halvings on the open sea; Hi-Z took 24-39 at half size, 12-23 at a
+    quarter, and was still slower until capped. Each Hi-Z read depends on
+    the last, and each 32 pixels wait for their slowest ray: the few that
+    take 40-64 (along the far hills' outline, behind the cliff's overhang)
+    set the cost. Capping at 32 reads (a miss after that: the sky shows) is
+    what made it win at the sea: 4.42 to 3.20 ms in a short run.
+  - Looking steeply down, Steps is cheap (its step grows with |N.V|, up to
+    150 blocks, and stops at the first sky pixel) and Hi-Z walks the rays
+    to the top of the screen: that is the high spot's loss.
+  - Tried, reverted: Hi-Z for shallow rays only, Steps for steep ones, by
+    |N.V| (both depth inputs built). Reflections, sea / high spot, clear
+    weather: Steps 3.92 / 2.68, Hi-Z alone 3.05 / 3.42; the mix at 0.35 by
+    the waves' normal 3.53 / 2.93, by the face's flat normal 3.48 / 2.88,
+    at 0.2 flat 3.62 / 2.83. It never beat the better of its two parts at
+    either spot: where both marches run in the same 32 pixels they pay for
+    both, and |N.V| doesn't predict which march is cheaper (the sea spot's
+    near, steeper water was cheaper with Hi-Z too).
+  - Look: the open sea nearly the same (a few darker far-hill reflections
+    with Hi-Z, whose rays go on over the sky). The pool under the sea
+    spot's cliff goes dark (its rays run out under the overhang) where
+    Steps showed it bright.
+  - Weather is random per run in test2: OURCRAFT_WEATHER=clear for look
+    comparisons.
 
 ---
 
@@ -1285,3 +1335,7 @@ the item it came from.
 - **Check how the window got full screen before reading frame pacing.**
   macOS's own full screen (the green button) took two refreshes in 41% of
   frames where the game's borderless one took 0.1%, same work. (O16)
+- **A ray march that reads less isn't faster if each read waits on the
+  last.** The Hi-Z reflections took fewer reads than the step march and
+  were slower until capped: dependent reads, and each 32 pixels wait for
+  their slowest ray. Count the worst rays, not the average. (O17)
