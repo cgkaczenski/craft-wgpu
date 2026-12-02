@@ -122,15 +122,16 @@ namespace
 		glm::vec4 ripples[64];       // the rings on the water, two each (Lighting's ripples); animation.w how many
 		glm::vec4 grassFar;          // the far grass cards (faceVertex): x where they start fading, y where they are gone, in blocks; y 0 keeps them all; z the far tuft's first row, w the blade cards' (M7, 0 none)
 		glm::vec4 grassSwitches;     // roadmap G1: x the grass techniques' switches as bits (chunkFaces.wgsl's grassSwitch*); yz the bush model's middle (M0); w the blade cards' faces (M7)
-		glm::vec4 flowerSetup;       // roadmap M6: x the flower kinds loaded (0 none), y the most quads of any kind; z the far turf walk's most steps (O16)
+		glm::vec4 flowerSetup;       // roadmap M6: x the flower kinds loaded (0 none), y the most quads of any kind; z the far turf walk's most steps (O16); w the far cards' options as bits
 		glm::vec4 flowerKinds[4];    // roadmap M6: each kind's x first corner row, y quads, z height in blocks
 		glm::mat4 farShadowBefore;   // the far cascade's map before its last redraw, as shadowMatrices (farShadow)
 		glm::vec4 farShadow;         // x how far the far shadows are from that map to the new one, 0..1 (1: the new one alone); y where the middle cascade ends, z its blend (blocks)
 		glm::vec4 grassBands;        // roadmap M8: x, y where a tuft's blades start and finish giving way to the far cards, shares of the reach (y 0: the old 0.62 to 0.95)
 		glm::mat4 lastFrameView;       // this frame's view space to last frame's (the reflections' rays, 2026-11-30)
 		glm::mat4 lastFrameProjection; // last frame's projection, as it drew (its jitter too)
+		glm::vec4 farCardTune[5];    // FarCardTune (2026-12-01): world.wgsl's farCardTune
 	};
-	static_assert(sizeof(Uniforms) == 2192, "uniform layout must match world.wgsl");
+	static_assert(sizeof(Uniforms) == 2272, "uniform layout must match world.wgsl");
 
 	// The PSX look's lines down the screen: the PlayStation's usual 240.
 	constexpr float psxLines = 240.f;
@@ -7620,18 +7621,36 @@ void render(Camera &camera, const std::vector<Chunk *> &visibleChunks, const std
 			| (t.bladeColour ? 512u : 0u) | (t.bladeShapes ? 1024u : 0u)
 			| (t.bladeLight ? 2048u : 0u) | (t.clumpShade ? 4096u : 0u) | (t.flowers ? 8192u : 0u)
 			| (t.bladeCards ? 16384u : 0u) | (t.steadyBlades ? 32768u : 0u) | (t.farPaint ? 65536u : 0u)
-			| (t.turf && t.curvedBlades ? 131072u : 0u);
+			| (t.turf && t.curvedBlades ? 131072u : 0u) | (t.groundFade ? 262144u : 0u);
 		// yz: the bush model's middle in its own xz, which each copy is
 		// shifted back by (grass.wgsl's clumpModelCentre): the card clump's
 		// cards lean to one side; the low-poly clump is centred on export.
 		const glm::vec2 centre = w.clumpInUse ? glm::vec2(0.f) : glm::vec2(0.075f, 0.002f);
 		// w: the blade cards' faces (roadmap M7, setGrassFarCardModels).
 		uniforms.grassSwitches = glm::vec4((float)bits, centre.x, centre.y, (float)w.bladeCardsFaces);
-		// z: the far turf walk's most steps (grass.wgsl's turfStepsHere).
-		uniforms.flowerSetup = glm::vec4((float)w.flowerKinds, (float)w.flowerMaxQuads, (float)t.farTurfSteps, 0.f);
+		// z: the far turf walk's most steps (grass.wgsl's turfStepsHere); w
+		// the far cards' options as bits (grass.wgsl's bladeCardOption).
+		const unsigned farCardBits = (t.farCardThick ? 1u : 0u) | (t.farCardMatched ? 2u : 0u);
+		uniforms.flowerSetup = glm::vec4((float)w.flowerKinds, (float)w.flowerMaxQuads, (float)t.farTurfSteps,
+			(float)farCardBits);
 		// Roadmap M8: where a tuft's curved blades give way to the far cards.
 		uniforms.grassBands = bandsOn() ? glm::vec4(bandShares(), 0.f, 0.f) : glm::vec4(0.f);
 		for (int k = 0; k < grassFlowerKindsMax; k++) { uniforms.flowerKinds[k] = w.flowerKindData[k]; }
+		// The far cards' live tuning (grass.wgsl's farCardTune*): -1 a
+		// hand-over or fade left as it is.
+		const FarCardTune &f = farCardTune();
+		const int loaded = std::max(w.bladeCardsFaces / 2, 1);
+		uniforms.farCardTune[0] = glm::vec4(f.brightness[0], f.saturation[0], f.brightness[1], f.saturation[1]);
+		uniforms.farCardTune[1] = glm::vec4(f.brightness[2], f.saturation[2], glm::clamp(f.light, 0.f, 2.f),
+			std::max(f.spread, 0.f));
+		uniforms.farCardTune[2] = f.handOver
+			? glm::vec4(f.cardsFrom, std::max(f.cardsTo, f.cardsFrom + 0.1f), f.bladesFrom,
+				std::max(f.bladesTo, f.bladesFrom + 0.1f))
+			: glm::vec4(-1.f);
+		uniforms.farCardTune[3] = glm::vec4(f.bladeDensity[0], f.bladeDensity[1], f.bladeDensity[2],
+			(float)glm::clamp(f.cards, 1, loaded));
+		uniforms.farCardTune[4] = glm::vec4(f.width, f.height, 0.f, 0.f);
+		if (f.fadeOut) { uniforms.grassFar.x = f.fadeFrom; uniforms.grassFar.y = std::max(f.fadeTo, f.fadeFrom + 0.1f); }
 	}
 	// The weather's fog, and the PSX look on a grid of psxLines
 	// lines, as wide as the screen's aspect makes it. Indoors the grid goes
@@ -9346,6 +9365,53 @@ void setGrassTechniques(const GrassTechniques &techniques)
 }
 void setGrassBushKeepFar(float share) { w.bushKeepFar = glm::clamp(share, 0.f, 1.f); }
 void setGrassFarCards(float fadeStart, float gone) { w.grassFar = glm::vec2(std::max(fadeStart, 0.f), std::max(gone, 0.f)); }
+glm::vec2 grassFarCardsFade() { return w.grassFar; }
+
+// OURCRAFT_FAR_CARD_TUNE holds FarCardTune for test runs, "name=value"
+// pairs split by commas: bright0..2, sat0..2, blades0..2 (0 green, 1 dry,
+// 2 snowy), light, spread, cards, width, height, handover=cardsFrom:cardsTo:
+// bladesFrom:bladesTo, fade=from:to.
+static FarCardTune farCardTuneFromEnvironment()
+{
+	FarCardTune f;
+	const char *env = std::getenv("OURCRAFT_FAR_CARD_TUNE");
+	if (!env) { return f; }
+	std::string all(env);
+	size_t at = 0;
+	while (at <= all.size())
+	{
+		const size_t end = std::min(all.find(',', at), all.size());
+		const std::string pair = all.substr(at, end - at);
+		at = end + 1;
+		const size_t eq = pair.find('=');
+		if (eq == std::string::npos) { continue; }
+		const std::string name = pair.substr(0, eq);
+		const char *value = pair.c_str() + eq + 1;
+		const float v = (float)std::atof(value);
+		if (name.size() == 7 && name.compare(0, 6, "bright") == 0) { f.brightness[glm::clamp(name[6] - '0', 0, 2)] = v; }
+		else if (name.size() == 4 && name.compare(0, 3, "sat") == 0) { f.saturation[glm::clamp(name[3] - '0', 0, 2)] = v; }
+		else if (name.size() == 7 && name.compare(0, 6, "blades") == 0) { f.bladeDensity[glm::clamp(name[6] - '0', 0, 2)] = v; }
+		else if (name == "light") { f.light = v; }
+		else if (name == "spread") { f.spread = v; }
+		else if (name == "cards") { f.cards = (int)v; }
+		else if (name == "width") { f.width = v; }
+		else if (name == "height") { f.height = v; }
+		else if (name == "handover")
+		{
+			f.handOver = std::sscanf(value, "%f:%f:%f:%f", &f.cardsFrom, &f.cardsTo, &f.bladesFrom, &f.bladesTo) == 4;
+		}
+		else if (name == "fade") { f.fadeOut = std::sscanf(value, "%f:%f", &f.fadeFrom, &f.fadeTo) == 2; }
+	}
+	std::cout << "OURCRAFT_FAR_CARD_TUNE: " << all << "\n";
+	return f;
+}
+
+FarCardTune &farCardTune()
+{
+	static FarCardTune tune = farCardTuneFromEnvironment();
+	return tune;
+}
+int farCardsLoaded() { return w.bladeCardsFaces / 2; }
 
 GrassCounts grassCounts()
 {

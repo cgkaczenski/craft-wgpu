@@ -765,6 +765,18 @@ namespace wgpuWorld
 		// a chunk on two layers or one (grass.wgsl's turfStepsHere). 6 is
 		// the old walk, as near.
 		int farTurfSteps = 2;
+		// The far cards' thick pictures (32 blades a tuft, not 16) and their
+		// colour matched to the curved blades' (2026-12-01; grass.wgsl's
+		// bladeCardThick and bladeCardMatched). Off: the old pictures, in
+		// their own colour.
+		bool farCardThick = true;
+		bool farCardMatched = true;
+		// The ground under the grass darkened less as the eye is higher above
+		// it (2026-12-01; grass.wgsl's groundShadeKept): all of its shade and
+		// roots' colour within 3 blocks, none past 12. From up high the
+		// blades' area read as a dark circle round the player. Off: darkened
+		// from every height, as before.
+		bool groundFade = true;
 		// Not the grass's own, but here for the bench: the PSX look's cells
 		// each the average of the screen pixels under them (post.wgsl's
 		// psxCellAverage), Karis-weighted so a bright speck does not light
@@ -794,6 +806,47 @@ namespace wgpuWorld
 	// are not drawn past it, in the shadow maps too. `gone` 0 keeps them
 	// all (OURCRAFT_GRASS_FAR=start,end overrides it).
 	void setGrassFarCards(float fadeStart, float gone);
+	// The far cards' current fade, start and end in blocks (setGrassFarCards
+	// or OURCRAFT_GRASS_FAR), for the Grass bench's sliders.
+	glm::vec2 grassFarCardsFade();
+
+	// Live tuning of the far cards and the tufts' blades they take over from
+	// (2026-12-01, the Grass bench's "Far cards" section). The defaults draw
+	// what the game draws without it. Biomes: 0 green, 1 dry (yellow), 2
+	// snowy, as grass.wgsl's bladeCardBiome.
+	struct FarCardTune
+	{
+		// The far cards' colour, on top of the matched one (Far card colour):
+		// brightness and saturation, 1 as it is.
+		float brightness[3] = {1.f, 1.f, 1.f};
+		float saturation[3] = {1.f, 1.f, 1.f};
+		// How much of the sun the far cards take: 1 as a sun-facing blade
+		// (farCardNormal, as before), 0 none, only the sky's light.
+		float light = 1.f;
+		// The hand-over on tall grass, in blocks: where the far cards come
+		// in, and where the tufts' blades (and near bush) go. Off: both at
+		// once, where they always were (0.62 to 0.95 of the reach, or the
+		// Grass bands' 24 to 29.5).
+		bool handOver = false;
+		float cardsFrom = 30.f, cardsTo = 46.f;
+		float bladesFrom = 30.f, bladesTo = 46.f;
+		// Each tuft's hand-over moved by up to this many blocks nearer or
+		// farther (its own hash), so the cards and blades mix, not a line.
+		float spread = 0.f;
+		// Where the far cards fade out (they and the turf under them), in
+		// blocks. Off: setGrassFarCards's.
+		bool fadeOut = false;
+		float fadeFrom = 47.f, fadeTo = 67.f;
+		// The tufts' blades kept, a share of them, per biome.
+		float bladeDensity[3] = {1.f, 1.f, 1.f};
+		// Cards drawn a tuft (no more than the model's, farCardsLoaded), and
+		// their width and height.
+		int cards = 3;
+		float width = 1.f, height = 1.f;
+	};
+	FarCardTune &farCardTune();
+	// The crossed cards in the loaded far-card model (grassFarCards.glb).
+	int farCardsLoaded();
 
 	// What the grass drew in the last frame: the cells in view (tufts and
 	// bare tops), the instances and triangles the vertex stage makes

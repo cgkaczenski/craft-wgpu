@@ -38,6 +38,13 @@ namespace grassBench
 	// F7 the next bookmark (Shift+F7 the one before), F8 lets the camera go.
 	void handleKeys();
 
+	// F5 (fn+F5 on a Mac): the Grass bench panel on and off. While it is
+	// open the player stands still and the mouse is free for it, as with
+	// F6's colour panel; Escape closes it too.
+	void handlePanelKey();
+	bool panelOpen();
+	void closePanel();
+
 	// While the camera is held: where the eye is (the feet 1.5 below) and
 	// its yaw and pitch in degrees (yaw 0 toward -Z, 90 toward -X; pitch up
 	// positive), as OURCRAFT_LOOK takes them.

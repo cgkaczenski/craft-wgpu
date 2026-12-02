@@ -209,6 +209,21 @@ struct ShadingSettings
 	// three, 2 two (2026-12-01, roadmap O16). Nearer turf keeps six. Two
 	// by default: the user saw no difference from six, and it is the fastest.
 	int grassFarTurfWalk = 2;
+	// The far cards' pictures (GrassTechniques::farCardThick, 2026-12-01):
+	// 0 the old ones (16 blades a tuft), 1 the thick ones (32), so a far
+	// clump is as full as the blades near it. Thick by default.
+	int grassFarCardThick = 1;
+	// The far cards' colour (GrassTechniques::farCardMatched, 2026-12-01):
+	// 0 the picture's own (OLD), 1 matched to the curved blades' at the
+	// same distance, a factor for each of green, dry and snowy grass
+	// (grass.wgsl's bladeCardColour). Matched by default.
+	int grassFarCardColour = 1;
+	// The ground under the grass seen from above (GrassTechniques::groundFade,
+	// 2026-12-01): 0 darkened from every height (DARK, as before), 1 its
+	// shade and roots' colour fading out from 3 to 12 blocks above it, so
+	// from up high the blades' area is no dark circle round the player.
+	// Faded by default.
+	int grassGroundFade = 1;
 	// Roadmap F5: vsync 1 on (no tearing, the frame rate in steps of the
 	// refresh), 0 off; with it off, a frame cap: 0 none, 1 the display's
 	// refresh rate, 2 60.

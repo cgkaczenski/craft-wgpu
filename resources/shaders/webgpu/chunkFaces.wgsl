@@ -273,6 +273,11 @@ const movesFlag = 16777216u;
 // A leaf block's face (Chunk::bake sets bit 14 of the position's y; past
 // the flags byte): its sides catch the sun as a canopy's do (sunFacing).
 const leafFlag = 32768u;
+// The same bit on a grass top (bladeGroundFlag, never a leaf) or a far tuft
+// (tallGrassFlag): tall grass on 3 or more of the blocks round it
+// (Chunk::bake), thick tall grass, as
+// tuftNearFlag (2026-12-01; grass.wgsl's turfAmongCards).
+const tuftNearFlag = 67108864u;
 const grassDecalFirst = 88;
 // Half-detail water's surface: how much deeper than it is the water is
 // drawn, in half blocks (Chunk::bake), in flag bits 12-13 here.
@@ -747,9 +752,11 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     let light = u32(face.position.y >> 16) & 0xFFu;
     let aboveY = (u32(face.position.y) >> 8u) & 0xFFu;
     // (On water only the flag byte's two low bits are flags.)
-    let flags = (u32(face.position.y >> 24) & select(0xFFu, 0x3u, water))
+    let flagByte = u32(face.position.y >> 24) & select(0xFFu, 0x3u, water);
+    let groundTop = (flagByte & (bladeGroundFlag | tallGrassFlag)) != 0u;
+    let flags = flagByte
         | select(select(0u, tuftAboveFlag, (aboveY & 0x80u) != 0u)
-            | select(0u, leafFlag, (aboveY & 0x40u) != 0u), aboveY << 16u, water);
+            | select(0u, select(leafFlag, tuftNearFlag, groundTop), (aboveY & 0x40u) != 0u), aboveY << 16u, water);
 
     let corner = stripToCorner[vertexIndex];
     let facePosition = vec3f(blockPosition);
@@ -764,6 +771,12 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         if (bladeCard >= 0) { orientation = i32(u.grassFar.w) + (orientation - i32(u.grassFar.z)); }
     }
     var shape = animatedCorner(orientation, corner, facePosition, surface, tuft);
+    // The Grass bench's card width and height (u.farCardTune[4]), from the
+    // ground up.
+    if (bladeCard >= 0) {
+        let size = u.farCardTune[4].xy;
+        shape = vec3f(shape.x * size.x, -0.5 + (shape.y + 0.5) * size.y, shape.z * size.x);
+    }
     // The corner before a merged face's stretch, for the normal.
     let flatShape = shape;
     var mergedUV = vec2f(0.0);
@@ -801,7 +814,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
     var dissolve = 0.0;
     if ((flags & tallGrassFlag) != 0u && u.grass.x > 0.0 && (!forShadow || shadowCascade == 0u)) {
         let away = length(vec2f(blockPosition.xz - u.positionInt.xz) - u.positionFloat.xz);
-        var spriteShare = bladeSpriteShare(away);
+        var spriteShare = tuftCardShare(away, blockPosition);
         if (forShadow) { spriteShare = max(spriteShare, 1.0 - bladeShadowShare(away)); }
         dissolve = 1.0 - spriteShare;
         if (dissolve >= 1.0) { shape = vec3f(0.0, -0.5, 0.0); }
@@ -882,7 +895,7 @@ fn faceVertex(vertexIndex: u32, face: FaceInput, forShadow: bool) -> VertexOutpu
         out.layer = textureLayers[slot] & layerMask;
         out.normalLayer = textureLayers[slot + 1u] & layerMask;
         out.materialLayer = textureLayers[slot + 2u] & layerMask;
-        out.blade.w = bladeCardMark;
+        out.blade.w = bladeCardMark + 0.002 * f32(bladeCardBiome(textureIndex));
     }
     return out;
 }
@@ -1236,7 +1249,16 @@ fn sunFacing(in: VertexOutput) -> vec3f {
     // on average (farCardNormal), so the far field takes the sun as the
     // blades do where they hand over; straight up, it was darker than they
     // are with the sun anywhere but high.
-    if (isBladeCard(in)) { return farCardNormal(); }
+    if (isBladeCard(in)) {
+        // The Grass bench's sun taken (u.farCardTune[1].z): 1 farCardNormal,
+        // 0 a normal square to the sun (only the sky's light).
+        let k = u.farCardTune[1].z;
+        if (abs(k - 1.0) < 0.001) { return farCardNormal(); }
+        let toSun = normalize(u.sunDirection.xyz);
+        let square = vec3f(0.0, 1.0, 0.0) - toSun * toSun.y;
+        let none = select(vec3f(0.0, 1.0, 0.0), normalize(square), length(square) > 0.001);
+        return normalize(mix(none, farCardNormal(), k));
+    }
     if (in.blade.x > 0.0 && grassSwitch(grassSwitchCurved)) {
         let n = normalize(in.normal);
         let toSun = n * select(-1.0, 1.0, dot(n, u.sunDirection.xyz) >= 0.0);

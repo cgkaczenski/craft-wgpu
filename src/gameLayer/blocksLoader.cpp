@@ -187,6 +187,23 @@ const char *texturesNames[] = {
 	"grassFarCards/snow2",	//157
 	"grassFarCards/snow3",	//158
 
+	// The thick set (2026-12-01): the same tufts with 32 blades, not 16
+	// (build_far_cards.py --blades 32 --suffix Thick), so a far clump reads as
+	// full as the blades near it. grass.wgsl's bladeCardThickFirst; the Far
+	// card pictures setting picks between the two sets.
+	"grassFarCards/greenThick0",	//159
+	"grassFarCards/greenThick1",	//160
+	"grassFarCards/greenThick2",	//161
+	"grassFarCards/greenThick3",	//162
+	"grassFarCards/yellowThick0",	//163
+	"grassFarCards/yellowThick1",	//164
+	"grassFarCards/yellowThick2",	//165
+	"grassFarCards/yellowThick3",	//166
+	"grassFarCards/snowThick0",	//167
+	"grassFarCards/snowThick1",	//168
+	"grassFarCards/snowThick2",	//169
+	"grassFarCards/snowThick3",	//170
+
 };
 
 //front

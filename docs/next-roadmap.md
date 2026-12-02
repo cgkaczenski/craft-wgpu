@@ -198,17 +198,75 @@ sharpness.
 
 From `roadmap.md`'s Meadow, Performance and gap sections:
 
-- **Next: the middle band (the user, 2026-12-01).** Seen from a hill, a band
-  of grass partway out looks different from the grass nearer and farther:
-  another colour and less dense. Probably there before the turf speed work
-  (the user saw it with Far turf walk at 6, the old walk). Bug snapshot
-  `bugSnapshots/2026-12-01_17-17-49` (frame.png, info.txt):
-  `OURCRAFT_WORLD=test2Tmp OURCRAFT_SPAWN=328,105,81 OURCRAFT_LOOK=177.9,-36.0`,
-  grass reach 48, LOD 5, view distance 50. Not looked into yet. Suspects:
-  the hand-over from the blades to the turf, and the turf's tiers (four
-  layers near, two past 48 blocks: Far turf LIGHT). Toggling Far turf
-  FULL|LIGHT and Grass turf OFF|ON at that spot should tell which. Ask
-  before changing how either looks.
+- **The middle band (the user, 2026-12-01): the far cards.** Seen from a hill
+  and from `bugSnapshots/2026-12-01_17-39-47` (356,76,113 looking
+  108.3,-12.2), a band partway out looked another colour and less dense.
+  Tinting each piece (blades, near bush, far cards, ground, turf) showed it
+  was the far cards (M7): the dry ones much darker than the straw blades
+  before them, the green ones a greener green, and thin clumps. Changing the
+  48 to 96 block turf instead made it worse; the user wants the turf as it
+  is. Fix (2026-12-01): thick pictures (32 blades a tuft, not
+  16; `build_far_cards.py --blades 32 --suffix Thick`, slots 159 to 170)
+  and a colour factor for each biome (grass.wgsl's `bladeCardColour`),
+  measured on screen against blades drawn at the same distance
+  (`OURCRAFT_GRASS_REACH=96 OURCRAFT_GRASS_FAR_CARDS=0`). Screen colour
+  isn't linear in albedo (grading), so the factors took two rounds. Snowy
+  cards: thick, colour as before (no snowy grass near the test spots).
+  Settings Far card pictures OLD|THICK and Far card colour OLD|MATCHED.
+  Live tuning: the Grass bench's Far cards section (F5 opens
+  it in any run, as F6 the grading panel), with Copy values; the far tuft
+  model holds at most 4 cards (its 8 faces), so `grassFarCards.glb` has 4
+  and 3 are drawn by default. What the band was, measured later the same
+  day (pixels sorted by a tinted run, by hue; the old sorter missed most
+  card pixels): at eye level the cards' own pixels are within about 5% of
+  blades drawn there instead, but the turf between them is about 25%
+  darker than blades would be, so the cards read as light clumps on a
+  dark floor. Not fixed; the user is to choose bigger cards or lighter
+  turf under them.
+- **The dark circle from above (the user's video, 2026-12-01).** From 30
+  blocks up over the test2 lawn (301,107,-56 looking 198.9,-41.1) the
+  blades' area was much darker than the turf past it, its edge moving with
+  the player. Tinted, the dark area was the ground between the blades:
+  from above it is most of what is seen, and it is darkened on purpose
+  (`bladeGroundShadeOf`, `grassGroundTint`). Fix: both fade
+  by how high the eye is above that ground, all kept within 3 blocks, none
+  past 12 (`groundShadeKept`); from above the area went from about 40 to
+  60 in brightness, and at eye level changed by 5 levels at most. Setting
+  Grass ground from above DARK|FADED, `OURCRAFT_GROUND_FADE=0|1`.
+- **The band brighter than the blades (2026-12-01).** After the
+  fade the far cards' band (30 to 67 blocks) was still brighter than the
+  blades from above: against blades drawn out to reach 96 with no cards,
+  5 to 9% brighter on average at 28 to 48 blocks, up to 25% in places. Two
+  changes, both only with Far card colour MATCHED:
+  - The far cards are darker the steeper they are looked down on (the
+    sine 0.1 to 0.6), as a field of blades seen from above is mostly
+    blades in each other's shade: x(0.66, 0.71, 0.72) in thick tall grass,
+    x(0.85, 0.88, 0.95) for a tuft with one or two round it, green and dry,
+    not snowy (`bladeCardColour`). A far tuft with tall grass on 3 or more
+    of the 8 blocks round it gets bit 14 (the leaf bit, never on grass;
+    `tuftNearFlag` in the shaders, Chunk::bake's far tuft and grass top).
+  - The turf on a grass top with 3 or more tufts round it is darkened the
+    same way from above, green only, x(0.82, 0.85, 0.75), fading out as the
+    cards do; at eye level past the cards it is brightened (x1.4 green,
+    x1.7 to 1.8 dry while the view is flatter than sine 0.05 to 0.25), as
+    the tall grass's lit sides fill the view there (`turfAmongCards`).
+  After: from above, 0.95 to 1.00 of the blades' brightness at every
+  4-block ring from 28 to 56 blocks (1920x1080, test2 301,107,-56 looking
+  198.9,-41.1, time 0.25); at eye level (356,76,113 looking 108.3,-12.2,
+  time 0.44) the band's rows within 0 to 9%. What's left: from above it is
+  still +5 to 13% on the raised ground in the middle and -8% on the low
+  ground at the bottom left, at the same distances and the same tuft
+  density (one tuft in about three blocks there), so neither distance nor
+  density tells them apart; tried a stronger darkening on tufts only
+  (r12), plain tops marked at 5 tufts instead of 3 (r13), and the
+  darkening ramped in over the hand-over (r11), none moved it. At eye
+  level the far rows past the cards (60 to 88+ blocks) are 10 to 20%
+  darker than the reference, as before this work, but there the reference
+  draws blades the game at reach 48 never does.
+  Measuring: a run with the turf and cards painted a colour for their
+  distance (cyan 24 to magenta 88 blocks) gives each pixel's distance, and
+  the band compared ring by ring is far steadier than by screen region.
+  Picture: `docs/lookCandidates/bandColour_above_and_eyeLevel.png`.
 - **M4.** Gusts that travel: a brighter band of bent blades crossing the field.
   Still nothing moves with sway off (F6).
 - **M9 / S4.** Grass that parts where the player and creatures walk, and rises

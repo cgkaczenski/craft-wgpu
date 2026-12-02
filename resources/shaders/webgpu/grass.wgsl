@@ -74,6 +74,8 @@ const grassSwitchFlowers = 8192u;   // roadmap M6: flowers and seed heads among 
 const grassSwitchBladeCards = 16384u; // roadmap M7: the far cards pictured from the curved blades (bladeCardFace, bladeColour, sunFacing)
 const grassSwitchSteadyBlades = 32768u; // a cell's curved blades the same at every distance (curvedCount)
 const grassSwitchFarPaint = 65536u;  // the far grass painted on the ground past the blades (farPaintShare, farPaintColour)
+// (131072 is the turf, wgpuWorld's bits.)
+const grassSwitchGroundFade = 262144u; // the ground under the blades darkened less seen from above (groundShadeKept)
 fn grassSwitch(bit: u32) -> bool { return (u32(u.grassSwitches.x) & bit) != 0u; }
 
 // Roadmap M2: the blade kinds' table (bladeShapeTable and the rest),
@@ -220,6 +222,31 @@ fn bladeCellShare(away: f32, tuft: bool) -> f32 {
     return select(bladeBareShare(away), bladeSpriteShare(away), tuft);
 }
 
+// The Grass bench's far-card tuning (2026-12-01, u.farCardTune): a tuft's
+// hand-over moved nearer or farther by its own hash (by its column, so its
+// blades and its card agree), up to u.farCardTune[1].w blocks.
+fn tuftHandOverShift(cell: vec3i) -> f32 {
+    let spread = u.farCardTune[1].w;
+    if (spread <= 0.0) { return 0.0; }
+    return (bladeHash(vec3i(cell.x, 0, cell.z), 6203u).x * 2.0 - 1.0) * spread;
+}
+// How far a tuft's far card has come in, `away` blocks out: its own
+// from-to when tuned (u.farCardTune[2].xy), else as its blades go.
+fn tuftCardShare(away: f32, cell: vec3i) -> f32 {
+    let t = u.farCardTune[2];
+    let a = away + tuftHandOverShift(cell);
+    if (t.x < 0.0) { return bladeSpriteShare(a); }
+    return smoothstep(t.x, t.y, a);
+}
+// How far a tuft's blades and near bush have gone: u.farCardTune[2].zw
+// when tuned, else as before.
+fn tuftBladesGone(away: f32, cell: vec3i) -> f32 {
+    let t = u.farCardTune[2];
+    let a = away + tuftHandOverShift(cell);
+    if (t.z < 0.0) { return bladeSpriteShare(a); }
+    return smoothstep(t.z, t.w, a);
+}
+
 // A blade giving way to its sprite: whether this piece of it has gone yet.
 // A piece is a texel high (16 to a block, the sprite's own grain), and each
 // has its own turn, the same on every frame: the blade is not seen to
@@ -245,6 +272,21 @@ fn spriteDissolved(in: VertexOutput) -> bool {
 // a little more in the lush patches. Shown in whole texels: by the clumps
 // (bladeGroundShadeOf, roadmap M5), or as a dither (bladeGroundShaded),
 // darker or not, as the held light's bands are.
+// How much of the ground's darkening under the grass (its shade and the
+// roots' colour) is kept, 1..0, by how high the eye is above this ground
+// (2026-12-01, the Grass ground setting). Standing in the grass the ground
+// shows between the blades side on, and its shade gives them depth. From
+// above it is most of what is seen, and the blades' area read as a dark
+// circle round the player, its edge moving with them, against the turf past
+// it (the user's video, 30 blocks up over the test2 lawn). All of it up to
+// groundFadeFrom blocks above, none past groundFadeTo.
+const groundFadeFrom = 3.0;
+const groundFadeTo = 12.0;
+fn groundShadeKept(in: VertexOutput) -> f32 {
+    if (!grassSwitch(grassSwitchGroundFade)) { return 1.0; }
+    return 1.0 - smoothstep(groundFadeFrom, groundFadeTo, -in.relative.y);
+}
+
 fn bladeGroundCover(in: VertexOutput) -> f32 {
     if (!grassSwitch(grassSwitchGroundShade)) { return 0.0; }
     if ((in.flags & bladeGroundFlag) == 0u || u.grass.x <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
@@ -267,7 +309,8 @@ fn bladeGroundCover(in: VertexOutput) -> f32 {
         // grass tops meet, so the shade holds there too.
         cover = mix(0.7, 0.88, cellLush) * (1.0 - smoothstep(0.72, 1.05, length(at)));
     }
-    return clamp(cover * mix(0.8, 1.0, cellLush), 0.0, 1.0) * shown * min(u.grass.z * 1.5, 1.0);
+    return clamp(cover * mix(0.8, 1.0, cellLush), 0.0, 1.0) * shown * min(u.grass.z * 1.5, 1.0)
+        * groundShadeKept(in);
 }
 
 // Whether this texel of the ground is one of the shaded ones: the cover
@@ -305,7 +348,7 @@ fn bladeGroundClumpCover(in: VertexOutput, at: vec2f, relative: vec2f) -> f32 {
         cover = max(1.0 - smoothstep(0.2, 0.6, length(in.inBlock.xz)), bare);
     }
     let lush = smoothstep(0.25, 0.75, bladePatch(at));
-    return cover * mix(0.8, 1.0, lush) * shown * min(u.grass.z * 1.5, 1.0);
+    return cover * mix(0.8, 1.0, lush) * shown * min(u.grass.z * 1.5, 1.0) * groundShadeKept(in);
 }
 
 // Roadmap M5: the ground's shade follows the clumps the curved blades grow
@@ -474,7 +517,11 @@ const grassRootHeight = 0.32;
 // it under a tuft (whose cards are drawn at every distance, near bush or far
 // cards), and on a bare top while the short grass is drawn on it, less as
 // that grass gives way to nothing toward the edge of its reach.
+// Less seen from above (groundShadeKept).
 fn grassGroundTint(in: VertexOutput) -> f32 {
+    return grassGroundTintNear(in) * groundShadeKept(in);
+}
+fn grassGroundTintNear(in: VertexOutput) -> f32 {
     if ((in.flags & bladeGroundFlag) == 0u || !grassSwitch(grassSwitchGroundTint)) { return 0.0; }
     if ((in.flags & tuftAboveFlag) != 0u) { return 1.0; }
     if (u.grass.x <= 0.0 || u.grass.w <= 0.0 || u.grass.z <= 0.0) { return 0.0; }
@@ -501,7 +548,7 @@ fn grassDecalTint(in: VertexOutput, albedo: vec3f) -> vec3f {
         tint = 1.0 - bladeBareShare(length(cellRelative.xz));
     }
     let mean = toLinear(pictureMean(in.layer).rgb);
-    tint *= pictureGreen(mean);
+    tint *= pictureGreen(mean) * groundShadeKept(in);
     if (tint <= 0.0) { return albedo; }
     let luma = vec3f(0.2126, 0.7152, 0.0722);
     let pattern = clamp(dot(albedo, luma) / max(dot(mean, luma), 0.001), 0.6, 1.6);
@@ -539,6 +586,17 @@ fn pictureGreen(mean: vec3f) -> f32 {
 const bladeCardFirst = 147u;
 const bladeCardVariants = 4u;
 const bladeCardMark = 1.25; // blade.w of a blade card (a far sprite card is 1)
+// The thick set (2026-12-01): the same tufts with 32 blades, not 16, so a
+// far clump is as full as the blades near it. u.flowerSetup.w's bits: 1 the
+// thick pictures (the Far card pictures setting), 2 their colour matched to
+// the blades' (bladeCardColour, the Far card colour setting).
+const bladeCardThickFirst = 159u;
+const bladeCardThick = 1u;
+const bladeCardMatched = 2u;
+
+fn bladeCardOption(bit: u32) -> bool {
+    return (u32(u.flowerSetup.w) & bit) != 0u;
+}
 
 fn bladeCardsDrawn() -> bool {
     return grassSwitch(grassSwitchBladeCards) && grassSwitch(grassSwitchCurved) && u.grassFar.w > 0.0
@@ -552,6 +610,10 @@ fn bladeCardFace(orientation: i32) -> i32 {
     if (!bladeCardsDrawn()) { return -1; }
     let face = orientation - i32(u.grassFar.z);
     if (face < 0 || face >= i32(u.grassSwitches.w)) { return -2; }
+    // The Grass bench's cards a tuft (u.farCardTune[3].w): a card past them
+    // (fronts first, then backs) is not drawn.
+    let loaded = max(u32(u.grassSwitches.w) / 2u, 1u);
+    if (u32(face) % loaded >= u32(max(u.farCardTune[3].w, 1.0))) { return -2; }
     return face;
 }
 
@@ -576,20 +638,74 @@ fn bladeCardSlot(textureIndex: u32, blockPosition: vec3i, face: u32) -> u32 {
     if (textureIndex == 97u * 4u) { biome = 1u; }
     if (textureIndex == 82u * 4u) { biome = 2u; }
     let pick = min(u32(bladeHash(blockPosition, 6131u + card).x * f32(bladeCardVariants)), bladeCardVariants - 1u);
-    return (bladeCardFirst + biome * bladeCardVariants + pick) * 4u;
+    let first = select(bladeCardFirst, bladeCardThickFirst, bladeCardOption(bladeCardThick));
+    return (first + biome * bladeCardVariants + pick) * 4u;
+}
+
+// A blade card's biome (0 green, 1 yellow, 2 snowy), as bladeCardSlot picks
+// it, carried to the fragment in blade.w's last digits (bladeCardMark +
+// 0.002 a biome, inside isBladeCard's 0.01).
+fn bladeCardBiome(textureIndex: u32) -> u32 {
+    if (textureIndex == 97u * 4u) { return 1u; }
+    if (textureIndex == 82u * 4u) { return 2u; }
+    return 0u;
 }
 
 fn isBladeCard(in: VertexOutput) -> bool {
     return in.blade.x <= 0.0 && abs(in.blade.w - bladeCardMark) < 0.01;
 }
 
+// The far cards' colour matched to the curved blades' (2026-12-01, the Far
+// card colour setting): the picture (linear) times a factor for its biome,
+// measured on screen where the blades and the cards stand at the same
+// distance in the same light (the blades drawn out past the cards' reach,
+// OURCRAFT_GRASS_REACH=96, against the cards). Measured 2026-12-01 at
+// 1920x1080 in test2 (356,76,113, looking 108.3,-12.2, clear, 0.44), the
+// thick pictures: the dry cards were much darker than the straw blades
+// (screen 134,84,36 against 166,110,52), the green ones a greener,
+// brighter green than the olive blades (65,79,3 against 61,65,~). The
+// snowy ones weren't measured (no snowy grass near the test spots): as
+// they were.
+const bladeCardMatchGreen = vec3f(0.9, 0.78, 1.0);
+const bladeCardMatchDry = vec3f(1.43, 1.32, 1.2);
+const bladeCardMatchSnow = vec3f(1.0, 1.0, 1.0);
+const bladeCardAbove = vec3f(0.72, 0.76, 0.85);       // in thick tall grass (tuftNearFlag)
+const bladeCardAboveLone = vec3f(0.85, 0.88, 0.95);   // a tuft with one or two round it
+const bladeCardSteepFrom = 0.1;
+const bladeCardSteepTo = 0.6;
+
+fn bladeCardColour(in: VertexOutput, albedo: vec3f) -> vec3f {
+    let biome = u32(round((in.blade.w - bladeCardMark) / 0.002));
+    var toBlades = bladeCardMatchGreen;
+    if (biome == 1u) { toBlades = bladeCardMatchDry; }
+    if (biome == 2u) { toBlades = bladeCardMatchSnow; }
+    if (!bladeCardOption(bladeCardMatched)) { toBlades = vec3f(1.0); }
+    // The Grass bench's brightness and saturation, biome by biome.
+    var look = vec2f(u.farCardTune[1].x, u.farCardTune[1].y);
+    if (biome == 0u) { look = u.farCardTune[0].xy; }
+    if (biome == 1u) { look = u.farCardTune[0].zw; }
+    // Looked down on, a field of blades is mostly blades in each other's
+    // shade, the cards' faces lit: darker as the view steepens (the sine
+    // of the angle the eye looks down at the card).
+    var steep = 0.0;
+    if (bladeCardOption(bladeCardMatched) && biome != 2u) {
+        steep = smoothstep(bladeCardSteepFrom, bladeCardSteepTo, clamp(-normalize(in.relative).y, 0.0, 1.0));
+    }
+    let above = select(bladeCardAboveLone, bladeCardAbove, (in.flags & tuftNearFlag) != 0u);
+    let c = albedo * toBlades * look.x * mix(vec3f(1.0), above, steep);
+    let grey = vec3f(dot(c, vec3f(0.2126, 0.7152, 0.0722)));
+    return clamp(mix(grey, c, look.y), vec3f(0.0), vec3f(1.0));
+}
+
 // A far green card (blade.w 1, blade.z from grassSpriteGreen) recoloured to
 // cardColour, by the ratio of that to the sprite's mean, so the sprite's own
 // light and dark stay. Yellow and snow tufts, and a painted one, keep the
 // sprite. A generated blade's w is which blade it is, so blade.x stays out.
-// A blade card (M7) has its colour in its picture.
+// A blade card (M7) has its colour in its picture, matched to the blades'
+// by bladeCardColour.
 fn farGrassColour(in: VertexOutput, albedo: vec3f) -> vec3f {
-    if (!grassSwitch(grassSwitchFarRecolour) || isBladeCard(in)) { return albedo; }
+    if (isBladeCard(in)) { return bladeCardColour(in, albedo); }
+    if (!grassSwitch(grassSwitchFarRecolour)) { return albedo; }
     if (in.blade.x > 0.0 || in.blade.w < 0.5 || in.blade.w >= 1.5 || in.blade.z <= 0.0
         || in.colors != 0u) { return albedo; }
     let mean = max(toLinear(pictureMean(in.layer).rgb), vec3f(0.004));
@@ -950,7 +1066,7 @@ fn bushVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput 
     let cellRelative = vec3f(cell.xyz - u.positionInt.xyz) - u.positionFloat.xyz;
     let away = length(cellRelative.xz);
     if (u.grass.x <= 0.0 || away >= u.grass.x) { return out; }
-    var gone = max(bladeSpriteShare(away), bushCardGone(quad, quads, away));
+    var gone = max(select(bladeSpriteShare(away), tuftBladesGone(away, cell.xyz), tuft), bushCardGone(quad, quads, away));
     if (forShadow) { gone = max(gone, 1.0 - bladeShadowShare(away)); }
     // Roadmap P5: a bare top's share of the sixteen or the four copies.
     if (!tuft) {
@@ -1272,7 +1388,7 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
     // How much of each has gone to the sprite, by how far the middle of the
     // block is, so it changes as one: wholly gone, no blade.
     let cellAway = length(cellRelative.xz);
-    let gone = bladeCellShare(cellAway, tuft);
+    let gone = select(bladeBareShare(cellAway), tuftBladesGone(cellAway, cell.xyz), tuft);
     var count = u.grass.z * select(u.grass.w, bladeTuftCount, tuft);
     // The curved blades thin out with distance instead (curvedCount); the
     // last of them shrinks away rather than going at once, and those left
@@ -1286,6 +1402,8 @@ fn bladeVertex(vertexIndex: u32, instance: u32, forShadow: bool) -> VertexOutput
         partial = clamp(count - f32(number), 0.0, 1.0);
         widen = clamp(sqrt(select(curvedClumpCount.x, curvedTuftCount.x, tuft) / max(kept, 1.0)), 1.0, 2.0);
     }
+    // The Grass bench's tufts' blades kept, per biome (u.farCardTune[3]).
+    if (tuft) { count *= u.farCardTune[3][bladeCardBiome(textureIndex)]; }
     if (f32(number) >= count || gone >= 1.0) { return out; }
 
     // One texel of the tall grass's picture, its own: the next of a few
@@ -1765,7 +1883,7 @@ fn vs_turf(@builtin(vertex_index) vertexIndex: u32, face: FaceInput) -> VertexOu
     out.position = psxSnap(u.viewProjection * vec4f(out.relative, 1.0));
     out.normal = vec3f(0.0, 1.0, 0.0);
     // Not the ground: shade leaves a strand's colour alone.
-    out.flags = out.flags & (tuftAboveFlag | halfDetailFlag);
+    out.flags = out.flags & (tuftAboveFlag | halfDetailFlag | tuftNearFlag);
     out.blade = vec4f(0.0);
     // z: minus the layers it stands for: -1 a near chunk's layer, -2 a far
     // one's (every other layer drawn), -4 and -7 the Far turf light's, and
@@ -2173,11 +2291,53 @@ fn fs_turfFill(input: VertexOutput) -> GBuffer {
     return turfLit(input, strand);
 }
 
+// The turf among and past the far cards, to the curved blades drawn there
+// instead (2026-12-01, with the far cards' colour matched; measured at
+// 1920x1080 in test2, row by row and by piece in a tinted run):
+// Both only on a top with tall grass on 3 or more of the 8 blocks round it
+// (tuftNearFlag, a tuft or a bare top); round one or two it matched.
+// - Looked down on (30 blocks up over the lawn), such a top's turf came
+//   out about 1.13 of the
+//   blades on screen where the cards stood thick: the tall blades lean over
+//   the tops round them and shade them. Where the tall grass was sparse it
+//   matched. So green tops' turf there is darkened as the view steepens
+//   (as the cards are, bladeCardColour), among the cards only (fading out
+//   as they do, u.grassFar). Dry blades looked down on are light straw:
+//   no change.
+// - Seen across the field (the eye low over it), past the cards the turf on
+//   and beside tall grass was darker than the tall blades drawn there
+//   instead (dry about 0.75 on screen, green 0.8), which stand over the
+//   short grass round them and are what is seen. Where the cards stand
+//   they do that, and it matched. So it is brightened from about where the
+//   cards start to fade (u.grassFar.x, 6 blocks either side) and past
+//   them, only while the view is that flat.
+// A snowy top's turf is left as it was (not measured).
+const turfAboveGreen = vec3f(0.82, 0.85, 0.75);
+const turfOnTuftFlatGreen = vec3f(1.4, 1.3, 1.4);
+const turfOnTuftFlatDry = vec3f(1.8, 1.7, 1.7);
+const turfFlatFrom = 0.05;   // the sine of the view's angle down: all of it below
+const turfFlatTo = 0.25;     // none above
+fn turfAmongCards(in: VertexOutput) -> vec3f {
+    if (!bladeCardOption(bladeCardMatched) || !bladeCardsDrawn()) { return vec3f(1.0); }
+    if ((in.flags & tuftNearFlag) == 0u) { return vec3f(1.0); }
+    let mean = toLinear(pictureMean(in.layer).rgb);
+    if (mean.b > 0.3) { return vec3f(1.0); }
+    let green = pictureGreen(mean);
+    let sine = clamp(-normalize(in.relative).y, 0.0, 1.0);
+    let band = 1.0 - smoothstep(u.grassFar.x, u.grassFar.y, length(in.relative.xz));
+    let steep = smoothstep(bladeCardSteepFrom, bladeCardSteepTo, sine);
+    var f = mix(vec3f(1.0), turfAboveGreen, steep * band * green);
+    let flat = mix(turfOnTuftFlatDry, turfOnTuftFlatGreen, green);
+    let past = smoothstep(u.grassFar.x - 6.0, u.grassFar.x + 6.0, length(in.relative.xz));
+    f *= mix(vec3f(1.0), flat, past * (1.0 - smoothstep(turfFlatFrom, turfFlatTo, sine)));
+    return f;
+}
+
 fn turfLit(input: VertexOutput, strand: vec4f) -> GBuffer {
     let footprint = max(length(dpdx(input.relative)), length(dpdy(input.relative)));
     let in = turfMetAt(input, strand.a - 1.0);
     var t: Texels;
-    t.albedo = vec4f(fromLinear(strand.rgb), 1.0);
+    t.albedo = vec4f(fromLinear(clamp(strand.rgb * turfAmongCards(input), vec3f(0.0), vec3f(1.0))), 1.0);
     t.normalMap = vec3f(0.5, 0.5, 1.0);
     t.material = vec3f(0.05, 0.0, 0.0);
     t.ao = 1.0;

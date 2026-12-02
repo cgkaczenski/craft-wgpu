@@ -253,6 +253,15 @@ good performance.\n-Fancy: significant performance cost but looks very nice.");
 	programData.ui.menuRenderer.toggleOptions("Far turf walk: ", "6|3|2",
 		&getShadingSettings().grassFarTurfWalk, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
 		"The most strands each far turf layer (past 48 blocks) looks at. Fewer is faster from up high, the turf a little thinner. 6 is the old look.");
+	programData.ui.menuRenderer.toggleOptions("Far card pictures: ", "OLD|THICK",
+		&getShadingSettings().grassFarCardThick, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"The far grass cards' pictures. Thick: twice the blades in each clump, so the far grass is as full as the near blades. Old is the old look.");
+	programData.ui.menuRenderer.toggleOptions("Far card colour: ", "OLD|MATCHED",
+		&getShadingSettings().grassFarCardColour, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"The far grass cards' colour. Matched: the colour of the near blades at the same distance, for green, dry and snowy grass. Old is the old look.");
+	programData.ui.menuRenderer.toggleOptions("Grass ground from above: ", "DARK|FADED",
+		&getShadingSettings().grassGroundFade, true, Colors_White, 0, programData.ui.buttonTexture, Colors_Gray,
+		"The ground under the blades is darkened. Faded: less so the higher you are above it, so from up high the blades are no dark circle round you. Dark is the old look.");
 
 	programData.ui.menuRenderer.EndMenu();
 #pragma endregion
@@ -1266,6 +1275,9 @@ void saveShadingSettings()
 	SET_INT(grassTurf);
 	SET_INT(grassTurfThin);
 	SET_INT(grassFarTurfWalk);
+	SET_INT(grassFarCardThick);
+	SET_INT(grassFarCardColour);
+	SET_INT(grassGroundFade);
 	// Saved as grassStyleV2 (2026-11-22): the newest grass work is the
 	// default, so a value saved before curved blades became it is left
 	// behind and everyone opens on the default once.
@@ -1407,6 +1419,9 @@ void loadShadingSettings()
 		GET_INT(grassTurf);
 		GET_INT(grassTurfThin);
 		GET_INT(grassFarTurfWalk);
+		GET_INT(grassFarCardThick);
+		GET_INT(grassFarCardColour);
+		GET_INT(grassGroundFade);
 		data.getInt("grassStyleV2", shadingSettings.grassStyle);
 		GET_INT(vsync);
 		GET_INT(frameCap);
@@ -2318,6 +2333,9 @@ void ShadingSettings::normalize()
 	grassTurf = glm::clamp(grassTurf, 0, 1);
 	grassTurfThin = glm::clamp(grassTurfThin, 0, 1);
 	grassFarTurfWalk = glm::clamp(grassFarTurfWalk, 0, 2);
+	grassFarCardThick = glm::clamp(grassFarCardThick, 0, 1);
+	grassFarCardColour = glm::clamp(grassFarCardColour, 0, 1);
+	grassGroundFade = glm::clamp(grassGroundFade, 0, 1);
 	grassStyle = glm::clamp(grassStyle, 0, 2);
 	vsync = glm::clamp(vsync, 0, 1);
 	fullScreen = glm::clamp(fullScreen, 0, 1);

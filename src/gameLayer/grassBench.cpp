@@ -53,6 +53,35 @@ namespace
 		return steps[std::clamp(getShadingSettings().grassFarTurfWalk, 0, 2)];
 	}
 
+	// The Far card pictures and Far card colour settings
+	// (GrassTechniques::farCardThick, farCardMatched); OURCRAFT_FAR_CARD_THICK
+	// and OURCRAFT_FAR_CARD_COLOUR=0|1 hold them for test runs.
+	int fromEnvironmentFlag(const char *name)
+	{
+		const char *env = std::getenv(name);
+		return env ? (std::atoi(env) != 0) : -1;
+	}
+
+	bool farCardThickSetting()
+	{
+		static const int fromEnvironment = fromEnvironmentFlag("OURCRAFT_FAR_CARD_THICK");
+		return (fromEnvironment >= 0 ? fromEnvironment : getShadingSettings().grassFarCardThick) != 0;
+	}
+
+	bool farCardMatchedSetting()
+	{
+		static const int fromEnvironment = fromEnvironmentFlag("OURCRAFT_FAR_CARD_COLOUR");
+		return (fromEnvironment >= 0 ? fromEnvironment : getShadingSettings().grassFarCardColour) != 0;
+	}
+
+	// The Grass ground from above setting (GrassTechniques::groundFade);
+	// OURCRAFT_GROUND_FADE=0|1 holds it for test runs.
+	bool groundFadeSetting()
+	{
+		static const int fromEnvironment = fromEnvironmentFlag("OURCRAFT_GROUND_FADE");
+		return (fromEnvironment >= 0 ? fromEnvironment : getShadingSettings().grassGroundFade) != 0;
+	}
+
 	// ---- Presets and bookmarks --------------------------------------------
 
 	// Every grass switch the bench knows, by name. The renderer's own
@@ -372,8 +401,20 @@ namespace
 	constexpr int sheetSteadyFrames = 90;
 	constexpr int sheetLoadLimitFrames = 7200;
 
+	// The renderer's grass values as the game started them, before any
+	// preset (Back to my settings).
+	struct MySettings
+	{
+		bool taken = false;
+		float density = 1.f;
+		float clumps = 1.f;
+		ShellSettings shells;
+		bool zprepass = false;
+	};
+
 	struct Bench
 	{
+		MySettings mine;
 		bool loaded = false;
 		std::string path = RESOURCES_PATH "grassBench.txt";
 		std::vector<Preset> presets;
@@ -596,10 +637,43 @@ namespace
 		return -1;
 	}
 
+	// The player's own grass values, kept once the game has set them (its
+	// first frames run the renderer's environment overrides) and before a
+	// preset changes them.
+	void keepMySettings(Renderer &renderer)
+	{
+		Bench &b = bench();
+		if (b.mine.taken || b.on) { return; }
+		b.mine.taken = true;
+		b.mine.density = renderer.grassDensity;
+		b.mine.clumps = renderer.grassClumps;
+		b.mine.shells = renderer.shells;
+		b.mine.zprepass = renderer.zprepass;
+	}
+
+	// Back to my settings: the bench off (its switches, view distance, LOD
+	// and grass detail give way to the player's), the camera let go, and the
+	// renderer's grass values as the game started them. The far cards'
+	// tuning is left as it is (its own Reset).
+	void backToMySettings(Renderer &renderer)
+	{
+		Bench &b = bench();
+		keepMySettings(renderer);
+		b.on = false;
+		b.holdCamera = false;
+		renderer.grassDensity = b.mine.density;
+		renderer.grassClumps = b.mine.clumps;
+		renderer.shells = b.mine.shells;
+		renderer.zprepass = b.mine.zprepass;
+		b.message = "Back to your settings";
+		wgpuWorld::resetGpuTimes();
+	}
+
 	void applyPreset(int index, Renderer &renderer)
 	{
 		Bench &b = bench();
 		if (index < 0 || index >= (int)b.presets.size()) { return; }
+		keepMySettings(renderer);
 		const Preset &p = b.presets[index];
 		b.current = p;
 		renderer.grassRadius = p.reach;
@@ -1063,6 +1137,7 @@ void update(Renderer &renderer)
 		load();
 		followEnvironment(renderer);
 	}
+	if (b.frame == 10) { keepMySettings(renderer); }
 	stepSheet(renderer);
 
 	if (b.on)
@@ -1114,6 +1189,9 @@ void update(Renderer &renderer)
 			t.turf = p.turf != 0;
 			t.turfThin = turfThinSetting();
 			t.farTurfSteps = farTurfStepsSetting();
+			t.farCardThick = farCardThickSetting();
+			t.farCardMatched = farCardMatchedSetting();
+			t.groundFade = groundFadeSetting();
 			t.psxAverage = p.psxAverage != 0;
 			t.taa = p.taa != 0;
 			t.dof = p.dof != 0;
@@ -1203,6 +1281,9 @@ void update(Renderer &renderer)
 			t.turf = (turfFromEnvironment >= 0 ? turfFromEnvironment : getShadingSettings().grassTurf) != 0;
 			t.turfThin = turfThinSetting();
 			t.farTurfSteps = farTurfStepsSetting();
+			t.farCardThick = farCardThickSetting();
+			t.farCardMatched = farCardMatchedSetting();
+			t.groundFade = groundFadeSetting();
 			// The PSX pixels setting (1 averaged, 0 one sample);
 			// OURCRAFT_PSX_AVERAGE=0|1 holds it for test runs.
 			static const int psxAverageFromEnvironment = []()
@@ -1296,6 +1377,15 @@ bool heldWeather(int &weather)
 
 bool &windowOpen() { return bench().window; }
 
+void handlePanelKey()
+{
+	if (platform::isKeyReleased(platform::Button::F5)) { bench().window = !bench().window; }
+}
+
+bool panelOpen() { return bench().window && !bench().sheet.active; }
+
+void closePanel() { bench().window = false; }
+
 bool sheetRunning() { return bench().sheet.active; }
 
 bool wantsQuit() { return bench().quit; }
@@ -1308,11 +1398,99 @@ static void heading(const char *text)
 	ImGui::Separator();
 }
 
+// The far cards' live tuning (wgpuWorld::FarCardTune, 2026-12-01): the
+// far cards from 30 to 67 blocks against the tall grass's blades. Each
+// control starts at the game's own look; Copy puts the values on the
+// clipboard (and in the log) to be made the defaults.
+static void farCardsSection(Renderer &renderer)
+{
+	wgpuWorld::FarCardTune &f = wgpuWorld::farCardTune();
+	if (!ImGui::CollapsingHeader("Far cards (live tuning)", ImGuiTreeNodeFlags_DefaultOpen)) { return; }
+	ImGui::PushItemWidth(200);
+	const char *biomes[3] = {"green", "dry", "snowy"};
+	ImGui::TextDisabled("Colour, on top of Far card colour");
+	for (int k = 0; k < 3; k++)
+	{
+		ImGui::PushID(k);
+		ImGui::SliderFloat("##bright", &f.brightness[k], 0.3f, 2.5f, "brightness %.2f");
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(170);
+		ImGui::SliderFloat("##sat", &f.saturation[k], 0.f, 2.f, "saturation %.2f");
+		ImGui::SameLine();
+		ImGui::TextUnformatted(biomes[k]);
+		ImGui::PopID();
+	}
+	ImGui::SliderFloat("Sun on the cards", &f.light, 0.f, 1.5f, "%.2f (1: as before)");
+
+	ImGui::TextDisabled("Tall grass: blades near, cards far");
+	if (ImGui::Checkbox("Tune the hand-over", &f.handOver) && f.handOver)
+	{
+		const float r = renderer.grassRadius;
+		f.cardsFrom = f.bladesFrom = r * 0.62f;
+		f.cardsTo = f.bladesTo = r * 0.95f;
+	}
+	if (f.handOver)
+	{
+		ImGui::DragFloatRange2("Cards come in", &f.cardsFrom, &f.cardsTo, 0.2f, 0.f, 96.f, "%.1f", "to %.1f blocks");
+		ImGui::DragFloatRange2("Blades go", &f.bladesFrom, &f.bladesTo, 0.2f, 0.f, 96.f, "%.1f", "to %.1f blocks");
+		ImGui::TextDisabled("  Blades stop at the reach (%.0f blocks) whatever this says.", renderer.grassRadius);
+	}
+	ImGui::SliderFloat("Mix (each tuft +- blocks)", &f.spread, 0.f, 16.f, "%.1f");
+	if (ImGui::Checkbox("Tune the cards' fade out", &f.fadeOut) && f.fadeOut)
+	{
+		const glm::vec2 fade = wgpuWorld::grassFarCardsFade();
+		f.fadeFrom = fade.x;
+		f.fadeTo = fade.y;
+	}
+	if (f.fadeOut)
+	{
+		ImGui::DragFloatRange2("Cards fade out", &f.fadeFrom, &f.fadeTo, 0.2f, 0.f, 128.f, "%.1f", "to %.1f blocks");
+	}
+	for (int k = 0; k < 3; k++)
+	{
+		char label[64];
+		std::snprintf(label, sizeof(label), "Blades kept, %s tall grass", biomes[k]);
+		ImGui::SliderFloat(label, &f.bladeDensity[k], 0.f, 1.f, "%.2f");
+	}
+
+	ImGui::TextDisabled("Cards");
+	const int loaded = std::max(wgpuWorld::farCardsLoaded(), 1);
+	ImGui::SliderInt("Cards a tuft", &f.cards, 1, loaded);
+	ImGui::SliderFloat("Card width", &f.width, 0.5f, 2.f, "%.2f");
+	ImGui::SliderFloat("Card height", &f.height, 0.5f, 2.f, "%.2f");
+
+	if (ImGui::Button("Copy values"))
+	{
+		std::ostringstream o;
+		o.setf(std::ios::fixed);
+		o.precision(2);
+		o << "far cards tune:";
+		for (int k = 0; k < 3; k++)
+		{
+			o << " " << biomes[k] << " brightness " << f.brightness[k] << " saturation " << f.saturation[k]
+				<< " blades kept " << f.bladeDensity[k] << ";";
+		}
+		o << " sun " << f.light << "; mix " << f.spread << ";";
+		if (f.handOver)
+		{
+			o << " cards in " << f.cardsFrom << "-" << f.cardsTo << ", blades go " << f.bladesFrom << "-" << f.bladesTo << ";";
+		}
+		if (f.fadeOut) { o << " fade out " << f.fadeFrom << "-" << f.fadeTo << ";"; }
+		o << " cards " << f.cards << " width " << f.width << " height " << f.height << "; reach "
+			<< renderer.grassRadius;
+		ImGui::SetClipboardText(o.str().c_str());
+		std::cout << o.str() << "\n";
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Reset")) { f = wgpuWorld::FarCardTune(); }
+	ImGui::PopItemWidth();
+}
+
 void panel(Renderer &renderer)
 {
 	Bench &b = bench();
 	if (!b.window || b.sheet.active) { return; }
-	ImGui::SetNextWindowSize({460, 640}, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize({600, 760}, ImGuiCond_FirstUseEver);
 	if (!ImGui::Begin("Grass bench", &b.window))
 	{
 		ImGui::End();
@@ -1320,6 +1498,13 @@ void panel(Renderer &renderer)
 	}
 
 	ImGui::Checkbox("Bench on: hold the day time, wind, clock and bookmark", &b.on);
+	ImGui::SameLine();
+	if (ImGui::Button("Back to my settings")) { backToMySettings(renderer); }
+	if (ImGui::IsItemHovered())
+	{
+		ImGui::SetTooltip("Undoes the presets: the bench off, your grass settings and the renderer's grass\n"
+			"values as the game started. The Far cards sliders keep their values (their own Reset).");
+	}
 
 	// Presets.
 	heading("Presets");
@@ -1361,6 +1546,8 @@ void panel(Renderer &renderer)
 	if (!b.message.empty()) { ImGui::TextDisabled("%s", b.message.c_str()); }
 
 	// The switches held, and the renderer's own.
+	farCardsSection(renderer);
+
 	heading("Switches");
 	ImGui::TextDisabled("Held while the bench is on; last applied: %s",
 		b.current.name.empty() ? "(none)" : b.current.name.c_str());

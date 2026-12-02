@@ -68,6 +68,32 @@ texture pack. It is a Python script with its own requirements; the top of
 cd tools/photo2psx && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
+### How the grass is drawn
+
+The grass is drawn in layers, each one handing over to the next as it gets
+farther from the camera. The distances are measured across the ground from
+the camera. R is the **Grass reach** setting. The blocks column is for
+reach 48 with **Grass bands** set to ALL BLADES (the default is BLADES NEAR,
+below the table).
+
+| Layer | Distance (R = reach) | At reach 48 | What it is | How it stays fast | Settings |
+|---|---|---|---|---|---|
+| Ground | everywhere | everywhere | The grass block's own top texture, under everything else. Under the grass it is darkened (shade under the clumps, the roots' colour), less the higher the eye is above it: all within 3 blocks, none past 12. | One face per block, merged by the greedy mesher. | Grass ground from above (DARK or FADED) |
+| Curved blades | 0 to 0.62 R, then thinning out to 0.95 R | 0 to 30, gone by 46 | Blades made in the vertex shader on every grass top: tall ones on tall grass (tufts), short ones on bare grass tops. Coloured from root to tip. | Each cell keeps the same blades at every distance, so blades never grow or die back as you move. Past 0.62 R they go a texel at a time, not all at once. | Grass, Grass style, Grass detail, Grass reach, Grass bands, Grass blade count, Grass sway, Grass sun glow, Grass shadows |
+| Near bush | full to 0.2 R, thinning to 0.62 R | full to 10, thin by 30 | A clump of crossed cards (128 quads) in each tuft that fills in under the blades. | Cards drop out one by one from 0.2 R, smallest first. | Grass detail |
+| Flowers | with the blades | with the blades | Small models (daisy, buttercup, bellflower, seed head) in the grass. | A handful of quads each. | Grass flowers |
+| Far cards | appear as a tuft's blades go (0.62 R to 0.95 R), fade from 0.7 G to G, G = max(64, 1.4 R) | 30 to 46 in, 47 to 67 out | Three crossed cards per tall-grass block. Their pictures are the curved blades rendered in Blender (`tools/blender/build_far_cards.py`), four tufts each for green, dry and snowy grass. Their colour is matched to the blades' (green and dry), darker the more they are looked down on, as blades from above are mostly in each other's shade. | Three quads stand for a whole tuft of blades. Same chunk faces as the old sprites, so switching needs no rebake. | Grass far cards, Far card pictures (OLD or THICK), Far card colour (OLD or MATCHED) |
+| Turf | from where the blades or cards go, to the view distance | from 30 (short grass) or 47 (tufts) outward | Shell layers over each grass top: thin strands seen from above, taking over when the blades and cards have gone. | 4 of its 7 layers near, 2 plus a fill layer past 48 blocks, 1 plus a fill past 96 (whole chunks). A depth prepass only asks whether a strand is there. Each far layer looks at no more than 2 strands. | Grass turf, Far turf (FULL or LIGHT), Far turf walk (6, 3 or 2) |
+| Painted far grass | past the blades, out to the view distance | past 30 | The grass painted onto the grass tops' ground, where the turf doesn't cover it. On by default. | No geometry: a colour on the ground faces. | Grass painted far |
+
+With **Grass bands** set to BLADES NEAR, a tuft's blades hand over to the far
+cards earlier, from 24 to 29.5 blocks, and only the short grass keeps its
+blades out to 0.95 R. Most of the code is in
+`resources/shaders/webgpu/grass.wgsl` and `chunkFaces.wgsl`, with the switches
+in `src/gameLayer/grassBench.cpp` and `wgpuWorld.cpp`. The Grass bench panel
+(`OURCRAFT_GRASS_BENCH=1`) has a "Far cards" section that tunes the far
+cards and the tall grass's blades while the game runs.
+
 Features and todos:
 
 - [ ] Rendering system

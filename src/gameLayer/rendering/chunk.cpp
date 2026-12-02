@@ -899,6 +899,23 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 						&& (type == BlockTypes::grassBlock || type == BlockTypes::yellowGrass)))
 					{
 						(*currentVector)[currentVector->size() - 2] |= (1 << 27) | (tuft ? (1 << 15) : 0);
+						// A top in thick tall grass (on 3 or more of the eight
+						// blocks round it, a level up): bit 14 (the leaf bit,
+						// never on a grass top; chunkFaces.wgsl's
+						// tuftNearFlag). The tufts' blades lean over it and
+						// shade it; its turf among the far cards is shaded
+						// as they would (grass.wgsl's turfAmongCards). Beside
+						// one or two tufts it matched the blades as it was.
+						{
+							static const int over[8] = {UP_FRONT, UP_BACK, UP_LEFT, UP_RIGHT,
+								UP_FRONTLEFT, UP_FRONTRIGHT, UP_BACKLEFT, UP_BACKRIGHT};
+							int tufts = 0;
+							for (int n : over)
+							{
+								if (sides[n] && sides[n]->getType() == BlockTypes::grass) { tufts++; }
+							}
+							if (tufts >= 3) { (*currentVector)[currentVector->size() - 2] |= (1 << 14); }
+						}
 					}
 				}
 
@@ -2594,6 +2611,21 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 			texture = YELLOW_GRASS_TEXTURE_INDEX * 4;
 		}
 
+		// Thick tall grass (3 or more of the eight blocks round it): bit 14
+		// (the leaf bit; chunkFaces.wgsl's tuftNearFlag on a tuft). Its far
+		// cards, looked down on, are darkened as the tufts shade each other
+		// (grass.wgsl's bladeCardColour); a lone tuft's blades are lit.
+		bool thick = false;
+		{
+			static const int around[8] = {FRONT, BACK, LEFT, RIGHT, FRONTLEFT, FRONTRIGHT, BACKLEFT, BACKRIGHT};
+			int tufts = 0;
+			for (int n : around)
+			{
+				if (sides[n] && sides[n]->getType() == BlockTypes::grass) { tufts++; }
+			}
+			thick = tufts >= 3;
+		}
+
 		const Renderer::BlockGeometryIndex &geometry = renderer.blockGeometry[ModelsManager::grassBushFarModel];
 		for (int i = 0; i < geometry.componentCount; i++)
 		{
@@ -2607,7 +2639,7 @@ bool Chunk::bakeAndDontSendDataToOpenGl(Chunk *left,
 				pushFlagsLightAndPosition(*currentVector, position,
 					0, 0, b.getSkyLight(), b.getLight(), 0);
 			}
-			(*currentVector)[currentVector->size() - 2] |= (1 << 26);
+			(*currentVector)[currentVector->size() - 2] |= (1 << 26) | (thick ? (1 << 14) : 0);
 		}
 	};
 

@@ -680,10 +680,12 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 	// F6 (fn+F6 on a Mac): the color correction panel, which frees the mouse.
 	colorCorrection::handleKeys();
+	// F5 (fn+F5 on a Mac): the Grass bench panel, which frees the mouse too.
+	grassBench::handlePanelKey();
 
 	bool stopMainInput = gameData.escapePressed || gameData.killed || gameData.insideInventoryMenu ||
 		gameData.isInsideMapView || gameData.isInsideChat || gameData.interaction.blockInteractionType != 0
-		|| colorCorrection::panelOpen();
+		|| colorCorrection::panelOpen() || grassBench::panelOpen();
 
 	static float moveSpeed = 7.f;
 	float isPlayerMovingSpeed = 0;
@@ -3981,6 +3983,13 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 			colorCorrection::closePanel();
 		}
 	}
+	else if (grassBench::panelOpen())
+	{
+		if (platform::isKeyReleased(platform::Button::Escape))
+		{
+			grassBench::closePanel();
+		}
+	}
 	else
 	{
 		if (platform::isKeyReleased(platform::Button::Escape) && !gameData.escapePressed)
@@ -4076,7 +4085,7 @@ bool gameplayFrame(float deltaTime, int w, int h, ProgramData &programData)
 
 	platform::showMouse(gameData.escapePressed || gameData.insideInventoryMenu ||
 		gameData.killed || gameData.isInsideMapView || gameData.interaction.blockInteractionType
-		|| colorCorrection::panelOpen());
+		|| colorCorrection::panelOpen() || grassBench::panelOpen());
 
 
 #pragma endregion

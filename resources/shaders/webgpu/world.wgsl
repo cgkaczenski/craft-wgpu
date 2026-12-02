@@ -163,6 +163,14 @@ struct Uniforms {
     // this frame's projection with OURCRAFT_SSR_REPROJECT=0.
     lastFrameView: mat4x4f,
     lastFrameProjection: mat4x4f,
+    // The far cards' live tuning (2026-12-01, wgpuWorld's FarCardTune, the
+    // Grass bench's Far cards section; grass.wgsl's farCardTune*): [0]
+    // green brightness, saturation, dry brightness, saturation; [1] snowy
+    // brightness, saturation, the sun taken, the hand-over's spread; [2]
+    // where the cards come in and the tufts' blades go (blocks; -1 as
+    // before); [3] the tufts' blades kept per biome, w the cards drawn; [4]
+    // the cards' width and height.
+    farCardTune: array<vec4f, 5>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 

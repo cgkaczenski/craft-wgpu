@@ -39,6 +39,13 @@ faceVertex, u.grassFar.zw), so a chunk needs no rebake to switch.
 
 Run headless, from the repository root:
   Blender -b --factory-startup --python tools/blender/build_far_cards.py -- [--no-export]
+      [--blades N] [--suffix NAME]
+--blades sets BLADES; --suffix writes the pictures as <biome>NAME<n>.png and
+the sheet as grassFarCardsNAME_sheet.png, and leaves grassFarCards.glb
+alone (the cards are the same). The thick set (2026-12-01, the user: fuller
+far clumps): --blades 32 --suffix Thick. --cards N --model-only writes only
+grassFarCards.glb with N cards (2026-12-01: 4, the most the far tuft's 8 faces
+hold; the Grass bench's Cards a tuft draws the first 1 to 4).
 or in the live connector:
   exec(compile(open(path).read(), path, "exec"), {"__name__": "__mcp__", "__file__": path})
 then main(). Writes resources/assets/blocks/grassFarCards/*.png,
@@ -65,8 +72,7 @@ PICTURE = 32          # texels a side
 SUPERSAMPLE = 8       # render pixels a texel, each way
 CARD_SIZE = 1.25      # blocks, wide and tall: 25.6 texels a block
 COVER = 0.35          # a texel's share covered by blades to be opaque
-CARDS = 3             # crossed cards a tuft, CARD_TURN degrees apart
-CARD_TURN = 60.0
+CARDS = 3             # crossed cards a tuft, 180 / CARDS degrees apart (--cards)
 VARIANTS = 4
 BIOMES = ("green", "yellow", "snow")
 
@@ -527,8 +533,12 @@ def cards_mesh():
     me = bpy.data.meshes.new("grassFarCards")
     verts, faces, uvs = [], [], []
     h = CARD_SIZE * 0.5
-    for k in range(CARDS):
-        a = math.radians(CARD_TURN * k)
+    # 180 degrees shared out; with five (2026-12-01) every other one first,
+    # so the game's Cards a tuft (the first 3 or 4 of them) stay spread.
+    turn = 180.0 / CARDS
+    order = list(range(0, CARDS, 2)) + list(range(1, CARDS, 2))
+    for k in order:
+        a = math.radians(turn * k)
         along = Vector((math.cos(a), math.sin(a), 0.0))
         start = len(verts)
         for (s, z, uv) in ((-h, 0.0, (0.0, 0.0)), (h, 0.0, (1.0, 0.0)),
@@ -567,12 +577,33 @@ def export(obj, path):
 def parse_args(argv=None):
     if argv is None:
         argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    return {"export": "--no-export" not in argv}
+    opts = {"export": "--no-export" not in argv, "blades": BLADES, "suffix": "",
+            "cards": CARDS, "model_only": "--model-only" in argv}
+    if "--cards" in argv:
+        opts["cards"] = int(argv[argv.index("--cards") + 1])
+    if "--blades" in argv:
+        opts["blades"] = int(argv[argv.index("--blades") + 1])
+    if "--suffix" in argv:
+        opts["suffix"] = argv[argv.index("--suffix") + 1]
+    return opts
 
 
 def main(argv=None):
+    global BLADES, CARDS
     opts = parse_args(argv)
+    BLADES = opts["blades"]
+    CARDS = opts["cards"]
+    suffix = opts["suffix"]
     root = repo_root()
+    if opts["model_only"]:
+        # Only the cards' model (--cards N --model-only), no pictures.
+        scene, col = scene_for_render()
+        cards = bpy.data.objects.new("grassFarCards", cards_mesh())
+        col.objects.link(cards)
+        path = os.path.join(root, "resources", "assets", "models", "grassFarCards.glb")
+        export(cards, path)
+        print("far cards: %d cards, %s" % (CARDS, path))
+        return {"model": path}
     if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
     shapes = read_shape_table(root)
@@ -607,9 +638,9 @@ def main(argv=None):
             texels = cut_down(px, size)
             pictures[(b, v)] = texels
             opaque = sum(1 for t in texels if t[3] > 0)
-            info["pictures"].append({"name": "%s%d" % (b, v), "opaque": opaque})
+            info["pictures"].append({"name": "%s%s%d" % (b, suffix, v), "opaque": opaque})
             if opts["export"]:
-                save_picture(texels, os.path.join(out_dir, "%s%d.png" % (b, v)))
+                save_picture(texels, os.path.join(out_dir, "%s%s%d.png" % (b, suffix, v)))
 
     # A contact sheet: biomes in rows, variants across, a texel's gap.
     gap = 2
@@ -623,7 +654,8 @@ def main(argv=None):
                 if t[3] > 0:
                     sheet[(oy + i // PICTURE) * sw + ox + i % PICTURE] = t
     if opts["export"]:
-        save_picture(sheet, os.path.join(root, "resources", "assets", "textures", "grassFarCards_sheet.png"), sw, sh)
+        save_picture(sheet, os.path.join(root, "resources", "assets", "textures",
+                                         "grassFarCards%s_sheet.png" % suffix), sw, sh)
 
     # Show them: the tufts in a row, and the cards beside them with the
     # first green picture on.
@@ -633,7 +665,7 @@ def main(argv=None):
     cards = bpy.data.objects.new("grassFarCards", cards_mesh())
     col.objects.link(cards)
     cards.location = (-2.5, 0.0, 0.0)
-    if opts["export"]:
+    if opts["export"] and not suffix:
         cards.location = (0.0, 0.0, 0.0)
         export(cards, os.path.join(root, "resources", "assets", "models", "grassFarCards.glb"))
         cards.location = (-2.5, 0.0, 0.0)
